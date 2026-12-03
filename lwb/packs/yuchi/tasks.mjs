@@ -35,8 +35,10 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+
+import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
 
 import { answerText, lastAssistant, recordSeq } from './fish.mjs'
 import { dateKey } from './memory.mjs'
@@ -378,10 +380,7 @@ export class Tasks {
     const next = normalizeTask({ ...task, updatedAt: this.now().toISOString() })
     const dir = this.taskDir(next.id)
     await mkdir(dir, { recursive: true })
-    const path = join(dir, 'task.json')
-    const temporary = `${path}.tmp-${randomUUID()}`
-    await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
-    await rename(temporary, path)
+    await writeJsonAtomic(join(dir, 'task.json'), next)
     this.cache.set(next.id, next)
     return next
   }

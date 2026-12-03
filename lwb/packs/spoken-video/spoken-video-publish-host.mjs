@@ -2,8 +2,10 @@ import { executionEvent, executionTransition } from './spoken-video-execution.mj
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { lstat, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+
+import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { spokenVideoDataPath } from './spoken-video-paths.mjs'
 import {
   buildPublishPrompt,
@@ -106,10 +108,7 @@ async function readTasks(root) {
   } catch { fail('SPOKEN_VIDEO_PUBLISH_FILE_INVALID', '发布任务文件不是有效 JSON。') }
 }
 async function writeTasks(root, data) {
-  const target = join(root, TASKS_FILE)
-  const temporary = join(root, `.${randomUUID()}.publish.tmp`)
-  await writeFile(temporary, `${JSON.stringify({ schemaVersion: 1, tasks: data.tasks.slice(0, 240) }, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
-  await rename(temporary, target)
+  await writeJsonAtomic(join(root, TASKS_FILE), { schemaVersion: 1, tasks: data.tasks.slice(0, 240) })
 }
 function contentInput(value) {
   const input = object(value, '发布内容')

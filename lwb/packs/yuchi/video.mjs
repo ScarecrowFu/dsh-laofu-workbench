@@ -29,8 +29,10 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { copyFile, mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+
+import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
 
 import { MediaError, readable } from './media-services.mjs'
 import { inspectProject } from './preflight.mjs'
@@ -206,11 +208,7 @@ export class VideoJobs {
   async save(job) {
     const dir = this.jobDir(job.id)
     await mkdir(dir, { recursive: true })
-    const body = `${JSON.stringify(job, null, 2)}\n`
-    const target = join(dir, JOB_FILE)
-    const temporary = `${target}.tmp-${randomUUID()}`
-    await writeFile(temporary, body, { encoding: 'utf8', mode: 0o600 })
-    await rename(temporary, target)
+    await writeJsonAtomic(join(dir, JOB_FILE), job)
     return job
   }
 

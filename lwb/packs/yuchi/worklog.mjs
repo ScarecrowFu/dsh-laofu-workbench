@@ -24,8 +24,10 @@
  * @module yuchi/worklog
  */
 
-import { appendFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+
+import { writeAtomic } from '../../pack-sdk/store.mjs'
 
 export const RECORD = Object.freeze({ runs: 'runs.md', notes: 'notes.md', summaries: 'runs' })
 
@@ -283,9 +285,7 @@ export async function writeNotes(dir, text) {
   const body = typeof text === 'string' ? text : ''
   await mkdir(dir, { recursive: true })
   const path = join(dir, RECORD.notes)
-  const temporary = `${path}.tmp-${process.pid}-${Date.now()}`
-  await writeFile(temporary, body.trim() ? body : NOTES_SKELETON, { encoding: 'utf8', mode: 0o600 })
-  await rename(temporary, path)
+  await writeAtomic(path, body.trim() ? body : NOTES_SKELETON, { encoding: 'utf8' })
   return readNotes(dir)
 }
 

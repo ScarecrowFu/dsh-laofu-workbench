@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, rename } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
+
+import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { spokenVideoDataPath } from './spoken-video-paths.mjs'
 import {
   DEPTH_LABEL,
@@ -77,9 +79,7 @@ async function readJsonFile(path, fallback) {
 
 async function writeJsonFile(path, value) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  const temp = join(dirname(path), `.${randomUUID()}.tmp`)
-  await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-  await rename(temp, path)
+  await writeJsonAtomic(path, value)
 }
 
 /**

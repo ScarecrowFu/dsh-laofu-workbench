@@ -3,6 +3,8 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, re
 import { tmpdir } from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+
+import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { spokenVideoDataPath } from './spoken-video-paths.mjs'
@@ -344,9 +346,7 @@ async function safeMediaTarget(root, relativePath, label, createDirectories = fa
 
 async function writeJson(path, value) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = join(dirname(path), `.${randomUUID()}.tmp`)
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-  await rename(temporary, path)
+  await writeJsonAtomic(path, value)
 }
 
 async function readJson(path, fallback) {
