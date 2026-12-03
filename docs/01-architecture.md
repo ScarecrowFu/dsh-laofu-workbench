@@ -1,6 +1,6 @@
 # 产品定位与总体架构
 
-老傅工作台（LWB）建立在锁定的 DeepSeek Harness（DSH）之上，提供“对话”“场景能力包”和“设置”。公开仓库包含口播视频与 AI 竞技台；官方完整发行版还可装配私有会员包。业务扩展优先放入独立能力包，基础 Profile 不引用具体业务包。
+老傅工作台（LWB）建立在锁定的 DeepSeek Harness（DSH）之上，提供“对话”“场景能力包”和“设置”。公开仓库包含全部四个场景能力包（口播视频、AI 竞技台、模型博主测评、鱼池）；官方发行版与公开仓库是同一批能力包，当前没有要求会员的能力包。业务扩展优先放入独立能力包，基础 Profile 不引用具体业务包。
 
 ## 职责分层
 
@@ -31,4 +31,4 @@ Loader 的 `group.data`、`fiber.inertia`、模块状态、slot、Profile id、F
 
 能力包由 Host 创建专属工作区，卸载保留文件、配置和归属。普通附件使用 DSH 原生上传和存储。新版本不自动读取旧数据，回滚需匹配代码、上游构建和数据副本，见[运行数据目录](31-runtime-data-layout.md)。
 
-Web 与 Desktop 不应同时运行两个 Host 写同一数据根。Desktop 发行需独立 app id、更新配置、签名和公证，不使用 DSH 官方生产更新服务。构建输入与验证范围见[双端说明](37-desktop-parity.md)。购买会员、积分或服务不授予源码商业使用权，见[许可证说明](licensing-and-commercial-use.md)。
+Web 与 Desktop 不应同时运行两个 Host 写同一数据根。Desktop 发行需独立 app id 与更新配置，走自己的更新通道而不是 DSH 官方生产更新服务；当前对外发布的是未签名便携包，签名与公证在有签名材料时另行处理。构建输入与验证范围见[双端说明](37-desktop-parity.md)。购买会员、积分或服务不授予源码商业使用权，见[许可证说明](licensing-and-commercial-use.md)。

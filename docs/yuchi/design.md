@@ -1,8 +1,8 @@
 # 鱼池（Yuchi）场景能力包 · 方案设计
 
 状态：基础场景已实现，完整真实端到端验收待补（2026-10-28）。当前范围及验证证据以 交付审查（私有笔记） 为准；下文保留原始完整设计，含尚未实现的能力。
-归属：商业能力包，源码在本私有仓库；不进入公开仓库
-前置文档：[能力包契约](../../dsh-laofu-workbench/docs/12-capability-packs.md)、[账号与媒体服务](../../dsh-laofu-workbench/docs/40-lwb-account-model-and-media-services.md)
+归属：公开能力包，源码在公开仓库 `lwb/packs/yuchi`；`community` 与 `commercial` 两个构建输入都随带，不要求会员
+前置文档：[能力包契约](../12-capability-packs.md)、[账号与媒体服务](../40-lwb-account-model-and-media-services.md)
 
 ## 1. 一句话
 
@@ -15,7 +15,7 @@
 ### 2.1 是什么
 
 - LWB 的第一个**人格型**能力包。已有能力包（口播视频、AI 竞技台、模型博主测评）都是"干活"的，鱼池用来证明能力包也能承载情感产品。
-- 一个**商业包**：`access.membershipRequired`，走 ATS 会员与积分。
+- 一个**公开包**：不声明 `access`，社区版与官方发行版都完整提供；它用到的模型与媒体服务仍按账号的积分和会员规则计费。
 
 ### 2.2 不是什么
 

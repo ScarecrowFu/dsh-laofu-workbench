@@ -187,8 +187,8 @@ export const inject = ['lwbPackClient', 'connection']
 
 ### 7.4 验证
 
-- `npm run test:yuchi`：154 项，含鱼池迁移/崩溃恢复/容量/并发领养/心跳轮转、多鱼隔离、放生接回、行为纯函数，以及真实客户端经真实网关完成孵化→抽屉嵌入该鱼会话。
-- `node test/live-yuchi.mjs --seed`：浏览器验收台。真实 `client.js`、宿主同版本 React、真实 Pond/Gateway/包服务，仅模型为脚本。页内调试面板可触发留话、换情绪、差一轮升级、8 天未来、昼夜与免打扰。截图存于 `.preview/yuchi-live/shots/`。
+- `npm run yuchi:test`：154 项，含鱼池迁移/崩溃恢复/容量/并发领养/心跳轮转、多鱼隔离、放生接回、行为纯函数，以及真实客户端经真实网关完成孵化→抽屉嵌入该鱼会话。
+- `node test/live-yuchi.mjs --seed`（私有库脚本，公开仓库没有）：浏览器验收台。真实 `client.js`、宿主同版本 React、真实 Pond/Gateway/包服务，仅模型为脚本。页内调试面板可触发留话、换情绪、差一轮升级、8 天未来、昼夜与免打扰。截图存于 `.preview/yuchi-live/shots/`。
 - 尚未做：真实宿主内的视觉验收（官方 `renderConversation` 嵌入抽屉后的高度与滚动）、真实模型下的人格表现。
 
 ## 8. 2026-10-28 改版：记忆与设置
@@ -220,8 +220,8 @@ export const inject = ['lwbPackClient', 'connection']
 
 ### 8.4 验证
 
-- `npm run test:yuchi`：171 项，新增日记替换与追加并发、里程碑写入与老鱼推断、换人格（占用冲突、专属音色跟随、记忆保留、性格重置）、合并原因、PNG 导出往返、免打扰开关。
-- 真实宿主（`node test/yuchi-host-acceptance.mjs --serve`，真实工作台、真实账号与模型配置，在「场景能力包」中加载的鱼池）：改日记并保存、改长期记忆并保存（磁盘内容核对）、换人格（主题色与专属音色跟随）、免打扰关/开、醒来间隔、导出 PNG/JSON、通过文件选择器导入 PNG 卡并确认、鱼缸抽屉嵌入官方会话、760px 窄屏与深色。验收前整份备份鱼池工作区，结束后原样还原。截图存于 `.preview/yuchi-host/`。
+- `npm run yuchi:test`：171 项，新增日记替换与追加并发、里程碑写入与老鱼推断、换人格（占用冲突、专属音色跟随、记忆保留、性格重置）、合并原因、PNG 导出往返、免打扰开关。
+- 真实宿主（私有库脚本 `node test/yuchi-host-acceptance.mjs --serve`，真实工作台、真实账号与模型配置，在「场景能力包」中加载的鱼池）：改日记并保存、改长期记忆并保存（磁盘内容核对）、换人格（主题色与专属音色跟随）、免打扰关/开、醒来间隔、导出 PNG/JSON、通过文件选择器导入 PNG 卡并确认、鱼缸抽屉嵌入官方会话、760px 窄屏与深色。验收前整份备份鱼池工作区，结束后原样还原。截图存于 `.preview/yuchi-host/`。
 - 宿主把所有圆角统一成 superellipse；包内对头像、蛋、圆环等真圆形元素在 `.yc-page` 范围内恢复 `corner-shape: round`。
 
 
