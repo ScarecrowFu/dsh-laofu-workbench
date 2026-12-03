@@ -71,7 +71,39 @@ function createShim(engine) {
       if (depsChanged(slot.deps, deps)) { slot.deps = deps ? [...deps] : null; slot.value = factory() }
       return slot.value
     },
+    // The host module declares one class component; nothing under test renders it.
+    Component: class { constructor(props) { this.props = props; this.state = {} } setState() {} },
   }
+}
+
+/**
+ * The host's own `ui` surface, loaded from the real bundle.
+ *
+ * The pack reaches shared behaviour through `require('@scitiger-ai/lwb-dsh-bundle')`.
+ * Answering that with a copy would test the copy; this evaluates the shipped
+ * module with the same React shim, so the dialog a page renders here is the one
+ * `ui.useDialog()` really is.
+ */
+function loadHostSurface(shim) {
+  let factory = null
+  const sandbox = {
+    console,
+    setTimeout, clearTimeout,
+    setInterval: () => 0,
+    clearInterval: () => {},
+    crypto: { getRandomValues: bytes => bytes.fill(1) },
+    document: { getElementById: () => null, addEventListener() {}, removeEventListener() {}, documentElement: { style: { removeProperty() {} } } },
+    window: { __ModuleLoader__: { load: ({ factory: register }) => { factory = register } }, addEventListener() {}, removeEventListener() {} },
+  }
+  sandbox.globalThis = sandbox
+  const hostUrl = new URL('../../../dsh-bundle/client.js', import.meta.url)
+  vm.runInNewContext(readFileSync(hostUrl, 'utf8'), sandbox, { filename: hostUrl.pathname })
+  if (!factory) throw new Error('the host bundle did not register itself with the module loader')
+  return factory(name => {
+    if (name === 'react') return shim
+    if (name === 'react-dom') return { createPortal: node => node }
+    return new Proxy({}, { get: (_target, key) => (typeof key === 'string' && /^[A-Z]/u.test(key) ? class {} : () => null) })
+  })
 }
 
 function depsChanged(previous, next) {
@@ -221,6 +253,7 @@ export function loadPack({ api, client = '../client.js' }) {
       },
     },
   }
+  const host = loadHostSurface(shim)
   let registered = null
   const sandbox = {
     console, setTimeout, clearTimeout,
@@ -256,7 +289,7 @@ export function loadPack({ api, client = '../client.js' }) {
       head: { append() {}, remove() {} },
     },
     window: {
-      __ModuleLoader__: { load: ({ factory }) => { plugin = factory(name => name === 'react' ? shim : {}) } },
+      __ModuleLoader__: { load: ({ factory }) => { plugin = factory(name => name === 'react' ? shim : name === '@scitiger-ai/lwb-dsh-bundle' ? host : {}) } },
       addEventListener: () => {},
       removeEventListener: () => {},
     },

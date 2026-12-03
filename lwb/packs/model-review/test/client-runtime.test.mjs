@@ -11,6 +11,9 @@ test('browser client exports a loadable DSH module without global CommonJS varia
         assert.equal(id, '@scitiger-ai/lwb-model-review')
         plugin = factory((name) => {
           if (name === 'react') return { createElement() {} }
+          // The one module a pack is expected to pull from the table; anything
+          // else would be a dependency the host does not guarantee.
+          if (name === '@scitiger-ai/lwb-dsh-bundle') return { ui: { api: () => {}, useDialog: () => ({}) } }
           throw new Error(`Unexpected browser dependency: ${name}`)
         })
       },
@@ -159,22 +162,24 @@ test('starting a run is a question the page asks, not a click it obeys', async (
   const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
   // Starting calls every selected model, records usage and leaves any earlier
   // task running; the click therefore has to be answerable.
-  assert.match(source, /function ConfirmDialog\(\{ title, description, notice, summary, confirmLabel, onResult, opener \}\)/u)
-  assert.match(source, /function useConfirm\(\)/u)
-  assert.match(source, /if \(pending\.current\) return Promise\.resolve\(false\)/u, 'a second request never stacks a second dialog')
-  assert.match(source, /const answered = await confirm\(\{/u, 'the start path waits for the answer')
+  // Focus, Tab, Escape and the one-dialog rule come from the host's
+  // `ui.useDialog()`; the pack owns what the dialog looks like. Those behaviour
+  // assertions moved to lwb/dsh-bundle/test/client-ui-surface.test.mjs with the
+  // code they describe.
+  assert.match(source, /function ConfirmDialog\(\{ dialog \}\)/u)
+  assert.match(source, /const dialog = ui\.useDialog\(\);/u)
+  assert.match(source, /\.\.\.panelProps/u, 'the pack renders its markup with the shared behaviour attached')
+  assert.match(source, /const answered = await dialog\.confirm\(\{/u, 'the start path waits for the answer')
   assert.match(source, /if \(!answered\) return;/u, 'cancelling starts nothing')
   assert.match(source, /title: '开始这次测评？'/u)
   assert.match(source, /confirmLabel: '确认开始'/u)
   assert.match(source, /已有 \$\{live\.length\} 个测评任务进行中/u, 'a task still running is named in the dialog')
   assert.match(source, /const live = liveTasks\(known\)/u, 'the count comes from the host task list, read again at click time')
   assert.match(source, /正在进行的任务在后台继续，可在「历史任务」中查看/u, 'the started notice says where the other task went')
-  // The same way out the arena offers: Escape, the × and 取消. The backdrop does
-  // not dismiss, or the second click of a double click would answer "no".
-  assert.match(source, /if \(event\.key === 'Escape'\) \{ onResult\(false\); return; \}/u)
-  assert.match(source, /button:not\(:disabled\)/u, 'Tab is kept inside the dialog')
+  // The backdrop does not dismiss, or the second click of a double click would
+  // answer "no"; Escape and 取消 are the ways out.
   assert.match(source, /className: 'mr-confirm-backdrop', 'aria-hidden': true \}/u, 'the backdrop is inert')
-  assert.match(source, /'aria-label': title, tabIndex: -1, ref: card/u, 'the dialog takes focus and names itself')
+  assert.match(source, /'aria-label': request\.title/u, 'the dialog names itself from the request')
   // The dialog sits above the drawer stack (90/91), because the drawer that
   // handed the question over can still be open behind it.
   assert.match(source, /\.mr-confirm-backdrop\{[^}]*z-index:100/u)

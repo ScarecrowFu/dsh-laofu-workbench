@@ -5,6 +5,9 @@ window.__ModuleLoader__.load({
     var module = { exports: {} };
     var exports = module.exports;
     const React = require('react');
+    // Behaviour every pack needs (dialog focus, Escape, one dialog at a time)
+    // lives in the host; the look stays here.
+    const { ui } = require('@scitiger-ai/lwb-dsh-bundle');
     const h = React.createElement;
     let connection;
 
@@ -939,62 +942,28 @@ ${closed}
      * The backdrop covers the very button that opened this, so the second click of
      * a double click would otherwise open and then instantly dismiss the question.
      */
-    function ConfirmDialog({ title, description, notice, summary, confirmLabel, onResult, opener }) {
-      const card = React.useRef(null);
-      React.useEffect(() => {
-        const element = card.current;
-        if (element?.focus) element.focus();
-        return () => { if (opener?.focus) opener.focus(); };
-      }, []);
-      React.useEffect(() => {
-        const onKey = event => {
-          if (event.key === 'Escape') { onResult(false); return; }
-          if (event.key !== 'Tab') return;
-          // Tab stays inside the dialog: the page behind it is not part of this
-          // answer, and focus wandering there would silently drop the question.
-          // The dialog itself takes focus when it opens, so that starting point
-          // is part of the cycle rather than something Tab can leave from.
-          const stops = card.current ? [...card.current.querySelectorAll('button:not(:disabled)')] : [];
-          const first = stops[0], last = stops.at(-1);
-          if (!first || !last) return;
-          const at = stops.indexOf(document.activeElement);
-          event.preventDefault();
-          if (event.shiftKey) (at <= 0 ? last : stops[at - 1]).focus();
-          else (at === -1 || at === stops.length - 1 ? first : stops[at + 1]).focus();
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-      }, [onResult]);
+    /**
+     * The page's dialog markup.
+     *
+     * Focus, Tab, Escape, opener restoration and the "one dialog at a time" rule
+     * come from the host's `ui.useDialog()`; what stays here is the look, which
+     * this pack and the others deliberately do not share.
+     */
+    function ConfirmDialog({ dialog }) {
+      const { request, resolve, panelProps } = dialog;
       return h(React.Fragment, null,
         h('div', { className: 'mr-confirm-backdrop', 'aria-hidden': true }),
-        h('div', { className: 'mr-confirm', role: 'dialog', 'aria-modal': true, 'aria-label': title, tabIndex: -1, ref: card },
+        h('div', { className: 'mr-confirm', 'aria-label': request.title, ...panelProps },
           h('div', { className: 'mr-confirm-head' },
-            h('h2', null, title),
-            h('button', { className: 'mr-icon', type: 'button', title: '取消', 'aria-label': '取消', onClick: () => onResult(false) }, '×')),
-          h('p', { className: 'mr-confirm-copy' }, description),
-          notice ? h('p', { className: 'mr-confirm-notice', role: 'status' }, notice) : null,
-          summary?.length ? h('dl', { className: 'mr-confirm-summary' }, summary.map((row, index) =>
+            h('h2', null, request.title),
+            h('button', { className: 'mr-icon', type: 'button', title: '取消', 'aria-label': '取消', onClick: () => resolve(false) }, '×')),
+          h('p', { className: 'mr-confirm-copy' }, request.description),
+          request.notice ? h('p', { className: 'mr-confirm-notice', role: 'status' }, request.notice) : null,
+          request.summary?.length ? h('dl', { className: 'mr-confirm-summary' }, request.summary.map((row, index) =>
             h('div', { key: index, className: 'mr-confirm-row' }, h('dt', null, row.label), h('dd', null, row.value)))) : null,
           h('div', { className: 'mr-confirm-actions' },
-            h('button', { className: 'mr-button', type: 'button', onClick: () => onResult(false) }, '取消'),
-            h('button', { className: 'mr-button primary', type: 'button', onClick: () => onResult(true) }, confirmLabel))));
-    }
-
-    /**
-     * `confirm(options)` is a promise the caller awaits; the node goes wherever the
-     * page already renders its overlays. A second request while one is pending is
-     * answered `false` instead of stacking a second dialog.
-     */
-    function useConfirm() {
-      const [request, setRequest] = React.useState(null);
-      const pending = React.useRef(null);
-      React.useEffect(() => () => { pending.current?.(false); pending.current = null; }, []);
-      const confirm = options => {
-        if (pending.current) return Promise.resolve(false);
-        return new Promise(resolve => { pending.current = resolve; setRequest({ ...options, opener: document.activeElement }); });
-      };
-      const finish = result => { const resolve = pending.current; pending.current = null; setRequest(null); resolve?.(result); };
-      return [confirm, request ? h(ConfirmDialog, { ...request, onResult: finish }) : null];
+            h('button', { className: 'mr-button', type: 'button', onClick: () => resolve(false) }, '取消'),
+            h('button', { className: 'mr-button primary', type: 'button', onClick: () => resolve(true) }, request.confirmLabel))));
     }
 
     /**
@@ -1552,7 +1521,7 @@ ${closed}
       const [starting, setStarting] = React.useState(false);
       const [drawer, setDrawer] = React.useState(false);
       const [compare, setCompare] = React.useState(false);
-      const [confirm, confirmation] = useConfirm();
+      const dialog = ui.useDialog();
       const all = data.value?.questions || [];
       const active = all.filter(question => question.status === 'active');
       const usage = usageOf(data.value?.tasks);
@@ -1655,7 +1624,7 @@ ${closed}
         const live = liveTasks(known);
         const watching = task && live.some(item => item.id === task.id);
         const names = selected.map(item => item.displayName || item.model);
-        const answered = await confirm({
+        const answered = await dialog.confirm({
           title: '开始这次测评？',
           description: `确认后将按「${question.title}」的原样提示词并行调用 ${selected.length} 个模型，各自建立独立会话与独立工作目录，并记录用量与产物。本次测评显示在本页，之前的任务可在「历史任务」中查看。`,
           notice: live.length
@@ -1726,7 +1695,7 @@ ${closed}
               : h(Empty, { glyph: '测', title: '还没有本次测评', copy: '选择题目与模型后点「开始测评」；每个模型会出现一张自己的对话卡片，产物在官方右侧栏查看。' }))),
         drawer ? h(QuestionDrawer, { questions: all, usage, value: questionId, onPick: setQuestionId, onClose: () => setDrawer(false) }) : null,
         compare && task ? h(AnswerCompareDrawer, { task, onClose: () => setCompare(false) }) : null,
-        confirmation);
+        dialog.request ? h(ConfirmDialog, { dialog }) : null);
     }
 
     /**
