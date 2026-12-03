@@ -40,3 +40,36 @@ test('dynamic group entries remain owned and removal awaits asynchronous service
   assert.equal(group.data.length, 0)
   assert.deepEqual(runtime.entriesFor('@test/pack'), [])
 })
+
+test('a membership-gated pack is refused at mount, before anything is linked', async () => {
+  // The gate runs before the pack is linked into the runtime, so a refused pack
+  // leaves nothing behind: no entries, no module links, no workspace. This is the
+  // load half of the membership policy — the request half is covered in
+  // pack-services.test.mjs.
+  let asked = null
+  const runtime = new LwbPackRuntime({
+    lwbPackRegistry: { list: () => [] },
+    lwbPackEntitlements: {
+      async assertAllowed(manifest) {
+        asked = manifest.id
+        throw Object.assign(new Error('当前 LWB 账号没有有效会员。'), { code: 'LWB_PACK_MEMBERSHIP_REQUIRED' })
+      },
+    },
+  }, { group: {} })
+  const manifest = { id: 'gated-pack', packageName: '@test/gated-pack', name: 'gated', access: { account: 'lwb', membershipRequired: true } }
+
+  await assert.rejects(runtime.mount({ manifest, available: true }), error => error.code === 'LWB_PACK_MEMBERSHIP_REQUIRED')
+  assert.equal(asked, 'gated-pack', 'the policy is asked about this pack')
+  assert.equal(runtime.isMounted('gated-pack'), false, 'a refused pack is not mounted')
+})
+
+test('a free pack reaches the linker when the policy allows it', async () => {
+  let asked = 0
+  const runtime = new LwbPackRuntime({ lwbPackRegistry: { list: () => [] }, lwbPackEntitlements: { async assertAllowed() { asked += 1; return { allowed: true, required: false } } } }, { group: {} })
+  const manifest = { id: 'free-pack', packageName: '@test/free-pack', name: 'free' }
+  // Nothing is linked in this harness, so the mount fails at the link step — that
+  // is the point: it got *past* the gate rather than being refused by it.
+  const failure = await runtime.mount({ manifest, available: true }).then(() => null, error => error)
+  assert.equal(asked, 1, 'the policy still runs for a pack without access')
+  assert.notEqual(failure?.code, 'LWB_PACK_MEMBERSHIP_REQUIRED')
+})

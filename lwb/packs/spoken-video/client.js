@@ -1519,17 +1519,10 @@ window.__ModuleLoader__.load({
       }, [request.kind, request.id, request.projectId, refresh]);
       React.useEffect(() => {
         const previous = document.activeElement; modal.current?.showModal(); root.current?.focus();
-        const key = (event) => {
-          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); }
-          if (event.key === 'Tab') {
-            const nodes = [...(root.current?.querySelectorAll('button:not(:disabled), a[href], summary, [tabindex="0"]') || [])].filter((node) => node.getClientRects().length);
-            if (!nodes.length) return;
-            if (event.shiftKey && (document.activeElement === nodes[0] || document.activeElement === root.current)) { event.preventDefault(); nodes.at(-1).focus(); }
-            else if (!event.shiftKey && document.activeElement === nodes.at(-1)) { event.preventDefault(); nodes[0].focus(); }
-          }
-        };
-        document.addEventListener('keydown', key, true);
-        return () => { document.removeEventListener('keydown', key, true); modal.current?.close(); if (previous?.isConnected) previous.focus(); };
+        // Escape and Tab are the platform's here: `<dialog>` opened with
+        // `showModal()` traps focus and reports Escape as `cancel`, which the
+        // element already handles. The hand-written copy of both was dead weight.
+        return () => { modal.current?.close(); if (previous?.isConnected) previous.focus(); };
       }, []);
       const record = detail?.record || {};
       const actor = detail?.sessions.length ? (['topic', 'script', 'account'].includes(detail.kind) ? 'DSH 会话' : 'DSH · 服务与本地处理') : request.kind === 'audio' ? '配音 / 字幕服务' : request.kind === 'publish' && record.coverKind ? '封面生图服务' : request.kind === 'source' ? '来源采集程序' : '任务执行';
@@ -3758,11 +3751,15 @@ window.__ModuleLoader__.load({
       return `已登录 LWB 账号，但${serviceName}服务暂未开放。请在「${location}」中查看详情，或配置百炼 API Key。`;
     }
     function ServiceConnectionDrawer({ open, onClose, image, lwbAccount, provider, setProvider, credential, apiKey, setApiKey, model, setModel, busy, save, clear, selected }) {
+      // Called before the early return: hooks cannot be conditional. It was a
+      // modal with no Escape handling at all; the shared behaviour adds it, plus
+      // focus and the scroll lock, without touching the markup.
+      const overlay = ui.useOverlay({ onClose, open });
       if (!open) return null;
       const title = image ? '封面生图配置' : '连接配置';
       return h(React.Fragment, null,
         h('button', { type: 'button', className: 'sv-drawer-backdrop', 'aria-label': `关闭${title}`, onClick: onClose }),
-        h('aside', { className: 'sv-drawer sv-media-config-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+        h('aside', { className: 'sv-drawer sv-media-config-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, ...overlay },
           h('div', { className: 'sv-drawer-head' }, h('div', null, h('h3', { className: 'sv-media-drawer-title' }, title), h('p', { className: 'sv-media-drawer-copy' }, '选择 LWB 账号服务，或使用自己的百炼账户。')), h('button', { type: 'button', className: 'lwb-plain-button', onClick: onClose }, '关闭')),
           h('div', { className: 'sv-media-drawer-body' },
             h('div', { className: 'sv-media-provider-picker', role: 'tablist', 'aria-label': title }, ['lwb', 'bailian'].map(id => h('button', { key: id, type: 'button', role: 'tab', 'aria-selected': provider === id, className: 'sv-media-provider-choice', 'data-active': provider === id ? 'true' : 'false', disabled: Boolean(busy), onClick: () => { setProvider(id); setApiKey(''); } }, id === 'lwb' ? 'LWB 账号' : '百炼'))),

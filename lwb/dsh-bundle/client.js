@@ -3207,19 +3207,27 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Modal behaviour for a pack's own drawer.
+     * Modal behaviour for a pack's own overlay — a drawer, a report, a panel.
      *
-     * The same split as `useDialog`: the panel element, its classes and what it
-     * contains belong to the pack; what travels with this is Escape, Tab staying
-     * inside the panel, focus moving in when it opens and back to the opener when
-     * it closes, and the page behind not scrolling while it is up.
+     * The same split as `useDialog`: the element, its classes and what it contains
+     * belong to the pack; what travels with this is Escape, Tab staying inside,
+     * focus moving in when it opens and back to the opener when it closes, and the
+     * page behind not scrolling while it is up.
+     *
+     * A pack that renders its overlay conditionally can call this unconditionally
+     * and pass `open`; one that mounts it only when open can omit `open`.
+     *
+     * Not for a native `<dialog>`: `showModal()` already supplies modality, focus
+     * management and Escape (delivered as `cancel`), and layering this on top would
+     * fight the platform.
      */
-    function useDrawer({ onClose } = {}) {
+    function useOverlay({ onClose, open = true } = {}) {
       const panel = React.useRef(null)
       const opener = React.useRef(null)
       const close = React.useRef(onClose)
       React.useEffect(() => { close.current = onClose }, [onClose])
       React.useEffect(() => {
+        if (!open) return undefined
         opener.current = document.activeElement
         const body = document.body
         const previousOverflow = body?.style?.overflow
@@ -3234,7 +3242,7 @@ window.__ModuleLoader__.load({
           if (body?.style) body.style.overflow = previousOverflow
           opener.current?.focus?.()
         }
-      }, [])
+      }, [open])
       const onKeyDown = React.useCallback(event => {
         if (event.key !== 'Tab') return
         if (cycleFocus(panel.current, event.shiftKey)) event.preventDefault()
@@ -3256,7 +3264,7 @@ window.__ModuleLoader__.load({
       version: 1,
       api: packApi,
       useDialog,
-      useDrawer,
+      useOverlay,
     }
 
     // The right Sidebar and the workspace-files namespace are looked up at use

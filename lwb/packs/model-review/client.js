@@ -916,7 +916,7 @@ ${closed}
     function Drawer({ title, subtitle, wide, onClose, children, footer }) {
       // Escape, Tab, focus and the page-scroll lock come from the host; the panel,
       // its classes and its contents stay here.
-      const panelProps = ui.useDrawer({ onClose });
+      const panelProps = ui.useOverlay({ onClose });
       return h(React.Fragment, null,
         h('div', { className: 'mr-drawer-backdrop', onClick: onClose, 'aria-hidden': true }),
         h('aside', { className: 'mr-drawer', 'data-wide': wide ? 'true' : 'false', role: 'dialog', 'aria-modal': true, 'aria-label': title, ...panelProps },
@@ -1704,12 +1704,10 @@ ${closed}
      * here is byte-for-byte what they would save.
      */
     function ReportOverlay({ report, onClose }) {
-      React.useEffect(() => {
-        const onKey = event => { if (event.key === 'Escape') onClose(); };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-      }, [onClose]);
-      return h('div', { className: 'mr-report', role: 'dialog', 'aria-modal': 'true', 'aria-label': '测评报告' },
+      // The report is a full-screen overlay, not a drawer, but the behaviour is the
+      // same one: Escape, focus in and back, Tab inside, no scrolling behind.
+      const panelProps = ui.useOverlay({ onClose });
+      return h('div', { className: 'mr-report', role: 'dialog', 'aria-modal': 'true', 'aria-label': '测评报告', ...panelProps },
         h('div', { className: 'mr-report-bar' },
           h('strong', null, '测评报告'),
           h('span', { className: 'mr-num' }, `${report.tasks} 道题 · ${report.models} 个模型 · ${bytesText(report.bytes)}`),
