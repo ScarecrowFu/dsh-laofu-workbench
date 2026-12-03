@@ -68,21 +68,30 @@ test('rejects invalid detail references and oversized or incomplete detail conte
 ]) assert.throws(() => validateLwbPackManifest({ ...manifest, market }), LwbPackManifestError)
 })
 
-test('normalizes optional service and entitlement declarations', () => {
+test('normalizes the optional service declarations', () => {
   const result = validateLwbPackManifest({
     ...manifest,
-    minHostVersion: '0.1.0',
     requiredServices: ['tts', 'cover-image'],
     providers: ['official', 'ats', 'custom'],
-    entitlements: ['pack.spoken-video', 'feature.cover-image'],
   })
-  assert.deepEqual(result.minHostVersion, '0.1.0')
   assert.deepEqual(result.requiredServices, ['tts', 'cover-image'])
   assert.deepEqual(result.providers, ['official', 'ats', 'custom'])
-  assert.deepEqual(result.entitlements, ['pack.spoken-video', 'feature.cover-image'])
   assert.equal(Object.isFrozen(result.requiredServices), true)
   assert.equal(Object.isFrozen(result.providers), true)
-  assert.equal(Object.isFrozen(result.entitlements), true)
+})
+
+test('drops the declarations nothing enforces instead of carrying them along', () => {
+  // `minHostVersion` was never compared against the running host and
+  // `entitlements` was never checked against the account; both read as policy
+  // in a manifest and were none. A manifest that still sends them loads, but the
+  // normalized value no longer claims they mean something.
+  const result = validateLwbPackManifest({
+    ...manifest,
+    minHostVersion: '9.9.9',
+    entitlements: ['pack.spoken-video'],
+  })
+  assert.equal('minHostVersion' in result, false)
+  assert.equal('entitlements' in result, false)
 })
 
 test('normalizes the host-enforced LWB membership access policy', () => {
@@ -94,12 +103,9 @@ test('normalizes the host-enforced LWB membership access policy', () => {
 
 test('rejects invalid service declarations and provider names', () => {
   for (const candidate of [
-    { minHostVersion: '1.0' },
-    { minHostVersion: 'latest' },
     { requiredServices: ['TTS'] },
     { requiredServices: ['tts', 'tts'] },
     { providers: ['bailian'] },
     { providers: ['official', 'official'] },
-    { entitlements: ['pack/spoken-video'] },
   ]) assert.throws(() => validateLwbPackManifest({ ...manifest, ...candidate }), LwbPackManifestError)
 })

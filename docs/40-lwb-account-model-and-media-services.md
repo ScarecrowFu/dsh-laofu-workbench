@@ -64,7 +64,7 @@ Host 私有凭据库保存两个独立条目：`lwb-ats-session`（登录会话�
 | `POST /api/lwb/v1/chat/completions` | API Key | 校验模型并进入现有 ProxyService 计费/流式处理 |
 | `POST /api/lwb/cover-images` | API Key | 服务端确定模型，进入现有图片任务代理 |
 
-音频、字幕、文件上传及任务查询复用 ATS 现有 `/api/v1/tts/jobs`、`/api/v1/subtitle/jobs`、`/api/v1/media/audio-uploads`、`/api/v1/tasks/:id`。`status().entitlements` 仍为 `null`，尚无独立的逐包权益端点。当前会员包通过 manifest 的 `access: { account: 'lwb', membershipRequired: true }` 启用 Host 校验：读取 ATS 会员套餐、状态与到期时间，在加载及业务请求时拒绝不符合条件的账号。会员状态短暂缓存，账号变化或刷新会失效；客户端菜单只显示结果，不是权限事实源。私有会员包源码独立分发，会员与服务购买不授予公开源码的商业使用权。
+音频、字幕、文件上传及任务查询复用 ATS 现有 `/api/v1/tts/jobs`、`/api/v1/subtitle/jobs`、`/api/v1/media/audio-uploads`、`/api/v1/tasks/:id`。`status().entitlements` 仍为 `null`，尚无独立的逐包权益端点。能力包要启用会员校验，在 manifest 声明 `access: { account: 'lwb', membershipRequired: true }`：Host 读取 ATS 会员套餐、状态与到期时间，在加载及业务请求时拒绝不符合条件的账号。当前四个随包能力包都没有声明它。会员状态短暂缓存，账号变化或刷新会失效；客户端菜单只显示结果，不是权限事实源。会员与服务购买不授予公开源码的商业使用权。
 
 ## 验证与维护
 

@@ -5,7 +5,6 @@
   "name": "鱼池",
   "version": "0.2.0",
   "description": "养一缸会记住你、也能替你跑腿的鱼：最多六条，各有性格。常来跟它们说话，它们就会慢慢长大，会自己留话，也能查资料、读文件、动手做事。",
-  "minHostVersion": "0.1.0",
   "requiredServices": ["tts", "cover-image", "subtitle"],
   "providers": ["official", "ats", "custom"],
   "market": {

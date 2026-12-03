@@ -5,9 +5,7 @@
   "name": "模型博主测评",
   "version": "0.2.1",
   "description": "建立自己的文本题库，选择多个可用模型并行执行测评，保留完整原始回答、产物与执行历史，可并排对比回答快照，并勾选任务导出只陈述事实的测评报告。",
-  "minHostVersion": "0.1.0",
   "providers": ["official", "ats", "custom"],
-  "entitlements": ["pack.model-review"],
   "market": {
     "category": "模型测评",
     "tags": ["题库", "模型对比", "原始回答", "博主测评", "测评报告"],

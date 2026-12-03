@@ -46,17 +46,17 @@ npm run pack:remove -- pack-id
 | `gettingStarted` | 1–8 条，每条最多 240 字符 |
 | `features` | 1–16 项；title ≤80、description ≤240、可选 icon ≤32 字符 |
 
-`features.menuId` 必须引用本包菜单且不重复；缺省从菜单生成卡片。图标支持 pack、target、signal、idea、write、audio、video、publish、calendar，未知名称回退通用图标。详情抽屉固定标题和操作，中部独立滚动，支持 Escape、遮罩关闭、焦点约束及返回入口。
+`features.menuId` 必须引用本包菜单且不重复；缺省从菜单生成卡片。图标支持 pack、target、signal、idea、write、audio、video、publish、calendar、book、history、fish、work、memory、settings；未列出的名称回退该菜单的字形（`glyph`）。清单校验只限制长度、不限制取值，这样为新 Host 写的包仍能在旧 Host 加载。详情抽屉固定标题和操作，中部独立滚动，支持 Escape、遮罩关闭、焦点约束及返回入口。
 
 可选服务字段：
 
 | 字段 | 语义 |
 |---|---|
-| `minHostVersion` | 最低 Host 语义版本 |
-| `requiredServices` | 逻辑服务，如 tts、subtitle、cover-image |
+| `requiredServices` | 逻辑服务，如 tts、subtitle、cover-image；未声明就调用会被 Host 拒绝 |
 | `providers` | 支持 official、ats、custom 来源 |
-| `entitlements` | ATS 权益声明，不授予权限 |
 | `access` | `{ account: 'lwb', membershipRequired: true }` 启用 Host 会员校验；当前四个随包能力包都没有声明它 |
+
+**会员只有 `access` 一个入口。** 清单里不再接受 `minHostVersion` 与 `entitlements`：前者从没和运行中的 Host 版本比较过，后者也从没和账号权益比对过，写进清单只会让人以为它们生效。兼容性由锁定的基座版本约束（见[基座锁定与升级](08-base-lock.md)），逐包权益目前没有服务端接口（`status().entitlements` 恒为 `null`）。
 
 Host 对声明了 `access` 的能力包在加载和业务请求时校验 ATS 会员状态；菜单禁用只是反馈。声明与本地校验不替代云端计费授权，也不能把任意 JavaScript 插件变成沙箱。接入见[账号与服务契约](40-lwb-account-model-and-media-services.md)。
 

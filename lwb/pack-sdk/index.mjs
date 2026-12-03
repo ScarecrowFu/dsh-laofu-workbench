@@ -2,7 +2,6 @@ const PACK_ID = /^[a-z][a-z0-9-]{1,62}$/u
 const MENU_ID = /^[a-z][a-z0-9-]{0,62}$/u
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*|[a-z0-9][a-z0-9._-]*)$/u
 const DECLARATION_ID = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/u
-const HOST_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u
 const TONES = new Set(['blue', 'green', 'orange', 'pink', 'red', 'violet'])
 /**
  * The feature icons this host knows how to draw.
@@ -164,13 +163,8 @@ export function validateLwbPackManifest(value) {
   const name = text(input.name, 'name', 120)
   const version = text(input.version, 'version', 64)
   const description = text(input.description, 'description', 500)
-  const minHostVersion = optionalText(input.minHostVersion, 'minHostVersion', 64)
-  if (minHostVersion !== undefined && !HOST_VERSION.test(minHostVersion)) {
-    throw new LwbPackManifestError('minHostVersion must be a semantic version')
-  }
   const requiredServices = optionalDeclarationList(input.requiredServices, 'requiredServices', 32, 64)
   const providers = optionalProviders(input.providers)
-  const entitlements = optionalDeclarationList(input.entitlements, 'entitlements', 32, 96)
   const access = optionalAccess(input.access)
   const market = optionalMarket(input.market)
   if (!Array.isArray(input.menus) || input.menus.length === 0 || input.menus.length > 16) {
@@ -206,10 +200,8 @@ export function validateLwbPackManifest(value) {
     name,
     version,
     description,
-    ...(minHostVersion === undefined ? {} : { minHostVersion }),
     ...(requiredServices === undefined ? {} : { requiredServices }),
     ...(providers === undefined ? {} : { providers }),
-    ...(entitlements === undefined ? {} : { entitlements }),
     ...(access === undefined ? {} : { access }),
     ...(market === undefined ? {} : { market }),
     menus,

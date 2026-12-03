@@ -458,17 +458,20 @@ GET  /api/v1/tts/jobs/:id          → result.audio_url
 - `app_secret` 存在包自己的作用域，不进 DSH 原生凭据
 - 群聊默认关闭，需显式开启并配白名单
 
-## 12. 商业与计费
+## 12. 计费
 
 ### 12.1 包清单
 
+鱼池是公开能力包：清单不声明 `access`，`community` 与 `commercial` 两个构建输入都随带，社区版与官方发行版都完整提供。
+
 ```json
 {
-  "entitlements": ["pack.yuchi"],
-  "access": { "account": "lwb", "membershipRequired": true },
+  "requiredServices": ["tts", "cover-image", "subtitle"],
   "providers": ["official", "ats", "custom"]
 }
 ```
+
+花钱的地方不在「能不能装」，而在用起来之后：模型、语音、字幕与封面按账户的积分和会员规则计费。
 
 ### 12.2 模型钱三路由
 
