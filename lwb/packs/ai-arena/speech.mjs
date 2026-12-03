@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { audioUrl, awaitLwbJob, downloadAudio, jobId, serviceData } from '../../pack-sdk/media.mjs'
 import { movesOf } from './presentation.mjs'
 import { HOST_VOICE_KEY, assignVoices, voiceFile } from './voices.mjs'
 import { hostNarrationLines } from './replay/data.mjs'
@@ -177,24 +178,6 @@ async function probeSeconds(path, signal) {
   return seconds
 }
 
-function lwbData(body, label) {
-  if (body?.success === true && body.data && typeof body.data === 'object') return body.data
-  // 提交接口答 202（后台合成）、轮询答 200，所以认整个 2xx 区间——只认 200 会把 202 判成失败。
-  const code = Number(body?.code)
-  if (Number.isInteger(code) && code >= 200 && code < 300 && body.data && typeof body.data === 'object') return body.data
-  const detail = body?.message || body?.error?.message || `${label}没有返回有效数据。`
-  throw new Error(String(detail))
-}
-
-function jobId(data) {
-  return [data.job_id, data.task_id, data.id].map(value => (typeof value === 'string' ? value.trim() : '')).find(Boolean) || ''
-}
-
-function audioUrl(data) {
-  const candidates = [data.result?.audio_url, data.audio_url, data.result?.url, data.url]
-  return candidates.find(value => typeof value === 'string' && /^https:\/\//u.test(value)) || ''
-}
-
 async function uploadVoice(request, profile, settings) {
   const store = await settings?.().catch(() => null)
   const bytes = await normalizeLoudness(profile.bytes, { label: '参考音色' })
@@ -206,7 +189,7 @@ async function uploadVoice(request, profile, settings) {
   if (typeof savedId === 'string' && ASSET_ID.test(savedId) && Number.isFinite(savedExpiry) && savedExpiry - Date.now() > VOICE_ASSET_MARGIN_MS) return savedId
   const form = new FormData()
   form.append('file', new Blob([bytes], { type: 'audio/mpeg' }), `${profile.key}.mp3`)
-  const data = lwbData(await request('/api/v1/media/audio-uploads', { method: 'POST', body: form }), '音色上传')
+  const data = serviceData(await request('/api/v1/media/audio-uploads', { method: 'POST', body: form }), '音色上传')
   const assetId = [data.asset_id, data.assetId].find(value => typeof value === 'string' && ASSET_ID.test(value))
   if (!assetId) throw new Error('音色上传没有返回资产标识。')
   // 上传应答带 expiresAt（实测 24 小时）。没给就保守按一小时算，宁可多传也别用到过期资产。
@@ -220,39 +203,29 @@ async function uploadVoice(request, profile, settings) {
 }
 
 async function synthesize(request, assetId, text, signal) {
-  const submitted = lwbData(await request('/api/v1/tts/jobs', {
+  const submitted = serviceData(await request('/api/v1/tts/jobs', {
     method: 'POST',
     // The service answers 202 and synthesizes in the background; `consent_accepted`
     // is required whenever a reference audio is sent (voice rights are recorded).
     body: JSON.stringify({ text, reference_audio_asset_id: assetId, output_format: 'mp3', consent_accepted: true }),
   }), 'LWB TTS 提交')
+  // A short clip can come back already finished in the submission's response.
+  const immediate = audioUrl(submitted, { httpsOnly: true })
+  if (immediate) return immediate
   const id = jobId(submitted)
   if (!id) throw new Error('LWB TTS 没有返回任务标识。')
-  const started = Date.now()
-  while (Date.now() - started < 180000) {
-    signal.throwIfAborted()
-    const data = lwbData(await request(`/api/v1/tts/jobs/${encodeURIComponent(id)}`, { method: 'GET' }), 'LWB TTS 状态')
-    const state = String(data.status || data.job_status || '').trim().toLowerCase()
-    if (['completed', 'succeeded', 'success'].includes(state)) {
-      const url = audioUrl(data)
-      if (!url) throw new Error('LWB TTS 没有返回完整音频地址。')
-      return url
-    }
-    if (['failed', 'cancelled', 'canceled'].includes(state)) throw new Error(`配音任务失败：${data.error_message || data.error?.message || '没有返回原因'}`)
-    if (!['queued', 'pending', 'processing', 'running', 'in_progress', ''].includes(state) && state) throw new Error('配音任务返回了未知状态。')
-    await new Promise(resolve => setTimeout(resolve, 1500))
-  }
-  throw new Error('配音任务超时。')
+  const completed = await awaitLwbJob({
+    request, path: `/api/v1/tts/jobs/${encodeURIComponent(id)}`, signal, pollMs: 1500, timeoutMs: 180000, label: '配音',
+  })
+  const finished = audioUrl(completed, { httpsOnly: true })
+  if (!finished) throw new Error('LWB TTS 没有返回完整音频地址。')
+  return finished
 }
 
 /** 向 LWB TTS 要一句并下载。大小按同一口径复核，不把半截响应写进缓存。 */
 async function downloadClip(service, fetch, assets, line, signal) {
   const url = await synthesize(service.request, assets.get(line.voice), line.text, signal)
-  const response = await fetch(url, { signal, redirect: 'error' })
-  if (!response.ok) throw new Error('配音下载失败。')
-  const bytes = Buffer.from(await response.arrayBuffer())
-  if (!bytes.length || bytes.length > 8 * 1024 * 1024) throw new Error('配音文件无效。')
-  return bytes
+  return downloadAudio({ fetch, url, signal })
 }
 
 /**

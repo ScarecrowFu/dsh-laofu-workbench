@@ -48,6 +48,7 @@ import { createHash } from 'node:crypto'
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { awaitLwbJob } from '../../pack-sdk/media.mjs'
 import { voiceManifest, voiceReferenceUrl } from './assets.mjs'
 import { parseTagged, speakFrom } from './emotion.mjs'
 import { defaultVoiceId } from './voices.mjs'
@@ -503,30 +504,22 @@ export async function synthesize({ scope, request, signal, pollMs = 1200, timeou
   if (!url && status && !['completed', 'succeeded', 'success'].includes(status)) {
     const id = jobIdOf(payload)
     if (!id) return { ok: false, reason: '语音服务没有返回音频地址。' }
-    const deadline = Date.now() + timeoutMs
+    // The wait itself lives in the SDK: three packs polled this endpoint, each
+    // with its own deadline, state list and timeout wording.
     let stage = jobStageOf(payload)
-    while (Date.now() < deadline) {
-      if (signal?.aborted) return { ok: false, reason: '已经取消了。' }
-      await new Promise((resolve) => setTimeout(resolve, pollMs))
-      let polled = null
-      try {
-        polled = await service.request(`/api/v1/tts/jobs/${encodeURIComponent(id)}`, { method: 'GET' })
-      } catch (error) {
-        return { ok: false, reason: error instanceof Error ? error.message : '查不到合成进度。' }
-      }
-      const state = jobStatusOf(polled)
-      stage = jobStageOf(polled) || stage
-      url = audioUrlOf(polled)
-      if (url && (!state || ['completed', 'succeeded', 'success'].includes(state))) {
-        payload = polled
-        break
-      }
-      if (['failed', 'cancelled', 'canceled'].includes(state)) {
-        const data = polled?.data && typeof polled.data === 'object' ? polled.data : polled
-        return { ok: false, reason: `合成失败：${data?.error_message || data?.error?.message || '没有给出原因'}` }
-      }
+    try {
+      const completed = await awaitLwbJob({
+        request: (path, init) => service.request(path, init),
+        path: `/api/v1/tts/jobs/${encodeURIComponent(id)}`,
+        signal, pollMs, timeoutMs, label: '合成',
+        onPoll: (polled) => { stage = jobStageOf(polled) || stage },
+      })
+      payload = completed
+      url = audioUrlOf(completed)
+    } catch (error) {
+      if (error?.code === 'LWB_JOB_TIMEOUT') return { ok: false, reason: `合成超时了（${stage === 'enrolling' ? '还在准备声音' : '还在合成'}）。` }
+      return { ok: false, reason: error instanceof Error ? error.message : '查不到合成进度。' }
     }
-    if (!url) return { ok: false, reason: `合成超时了（${stage === 'enrolling' ? '还在准备声音' : '还在合成'}）。` }
   }
   if (!url) return { ok: false, reason: '语音服务没有返回音频地址。' }
 
