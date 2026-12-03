@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { artifactSnapshot, changedArtifacts, readBuildRecord, reportArtifacts } from './package-report.mjs'
+import { artifactSnapshot, assertArtifactMatchesBuild, changedArtifacts, readBuildRecord, reportArtifacts } from './package-report.mjs'
 
 const PRODUCT = 'Laofu Workbench'
 
@@ -134,4 +134,14 @@ test('a build record for another target, or without its facts, is refused', asyn
   try {
     assert.throws(() => readBuildRecord({ directory: root, target: 'mac-arm64', productName: PRODUCT }), /No build record/u)
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('an artifact name has to agree with the build record it came from', () => {
+  // The unsigned build's archive carries the marker; a signed build's does not.
+  // Collecting the other one would publish bytes that do not match the record,
+  // which is how `package:desktop:official` used to be unable to reach a release.
+  assert.doesNotThrow(() => assertArtifactMatchesBuild('laofu-workbench-0.1.9-darwin-arm64-unsigned.zip', { unsigned: true }))
+  assert.doesNotThrow(() => assertArtifactMatchesBuild('laofu-workbench-0.1.9-darwin-arm64.zip', {}))
+  assert.throws(() => assertArtifactMatchesBuild('laofu-workbench-0.1.9-darwin-arm64.zip', { unsigned: true }), /does not match/u)
+  assert.throws(() => assertArtifactMatchesBuild('laofu-workbench-0.1.9-darwin-arm64-unsigned.zip', {}), /does not match/u)
 })

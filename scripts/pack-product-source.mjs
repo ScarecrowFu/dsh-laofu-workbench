@@ -11,6 +11,7 @@
  *   npm run snapshot:product -- --ref <commit>  # archive one revision
  *   npm run snapshot:product -- --worktree      # archive the working tree, uncommitted work included
  *   npm run snapshot:product -- --dry-run       # report what would be written
+ *   npm run snapshot:product -- --check         # exit 1 when .build is stale
  *
  * A committed snapshot is reproducible: the same revision produces the same
  * archive, so the recorded SHA-256 is a usable reference. A working-tree
@@ -42,6 +43,7 @@ Options:
   --worktree       archive the working tree, uncommitted changes included
   --out <dir>      destination directory (default ../dsh-laofu-workbench-commercial/.build)
   --dry-run        report the archive without writing it
+  --check          compare .build with this revision; exit 1 when it is stale
   -h, --help       show this message
 
 Next: commit .build in the private repository, push it, then trigger the
@@ -127,6 +129,7 @@ async function main() {
       worktree: { type: 'boolean' },
       out: { type: 'string' },
       'dry-run': { type: 'boolean' },
+      check: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   })
@@ -156,7 +159,18 @@ async function main() {
   if (current !== undefined) {
     console.log(`  replaces        ${current.productSnapshotCommit}  sha256 ${current.productArchiveSha256}`)
   }
-  if (snapshotIsCurrent(current, update)) {
+  const currentNow = snapshotIsCurrent(current, update)
+  if (values.check) {
+    // A snapshot nobody refreshes is a Windows build that silently ships an old
+    // tree: the archive is right there and looks fine. This makes the staleness
+    // something that can fail a command instead of something to remember.
+    console.log(currentNow
+      ? `\nSnapshot is current: ${snapshot.commit}`
+      : `\nSnapshot is stale: recorded ${current?.productSnapshotCommit ?? '(none)'}, ${snapshot.kind} would replace it`)
+    process.exitCode = currentNow ? 0 : 1
+    return
+  }
+  if (currentNow) {
     console.log('\nAlready current; nothing written.')
     return
   }

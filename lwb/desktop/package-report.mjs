@@ -67,6 +67,24 @@ export function readBuildRecord({ directory, target, productName }) {
   return build
 }
 
+/**
+ * The artifact name has to agree with the build record it came from.
+ *
+ * A build says whether it is unsigned; the archive says the same thing with a
+ * `-unsigned` marker in its name. Collecting a file that disagrees means
+ * describing one build with another build's bytes — the version is in the name
+ * too, so a mismatch is always a mistake worth stopping for.
+ * @param file - artifact file name.
+ * @param build - record read from the unpacked app.
+ * @returns nothing; throws when the name contradicts the record.
+ */
+export function assertArtifactMatchesBuild(file, build) {
+  const unsigned = Boolean(build?.unsigned)
+  if (file.includes('-unsigned.zip') !== unsigned) {
+    throw new Error(`Artifact ${file} does not match the build record (unsigned=${unsigned})`)
+  }
+}
+
 /** Byte size in a short human unit. */
 function readable(bytes) {
   const units = ['B', 'KB', 'MB', 'GB']

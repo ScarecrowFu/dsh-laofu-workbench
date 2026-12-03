@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { readBuildRecord } from '../lwb/desktop/package-report.mjs'
+import { assertArtifactMatchesBuild, readBuildRecord } from '../lwb/desktop/package-report.mjs'
 
 const { values } = parseArgs({ options: { edition: { type: 'string' }, target: { type: 'string' } } })
 if (!['community', 'commercial'].includes(values.edition) || !['mac-arm64', 'mac-x64', 'win-x64'].includes(values.target)) throw new Error('Specify a Desktop edition and supported test target')
@@ -22,8 +22,13 @@ const marker = `-${build.version}-${values.target}-`
 const files = (await readdir(directory)).filter(file => file.includes(marker) && extensions.some(ext => file.endsWith(ext))).sort()
 for (const ext of extensions) if (!files.some(file => file.endsWith(ext))) throw new Error(`Missing ${ext} Desktop artifact for ${build.version}`)
 const records = []
+// The build record says whether this app is unsigned, and the artifact name has
+// to agree with it. This used to demand `-unsigned` outright, which made
+// `package:desktop:official` — a signed build — unable to reach a release at all:
+// its archive is named the same way minus that marker.
+const unsigned = Boolean(build.unsigned)
 for (const file of files) {
-  if (!file.includes('-unsigned.zip')) throw new Error(`Expected an explicitly unsigned artifact: ${file}`)
+  assertArtifactMatchesBuild(file, build)
   const hash = createHash('sha256')
   let bytes = 0
   for await (const chunk of createReadStream(join(directory, file))) { hash.update(chunk); bytes += chunk.length }
@@ -36,7 +41,7 @@ const report = {
   // decided by the build record, and that is `release` itself. A `-test.N`
   // build reports false because it genuinely will not consult the channel —
   // reporting false for a release would be the opposite mistake.
-  unsigned: true, portable: true, notarized: false, autoUpdate: build.release,
+  unsigned, portable: true, notarized: false, autoUpdate: build.release,
   workflowCommit: process.env.GITHUB_SHA ?? null, upstream, artifacts: records,
   runner: process.env.RUNNER_NAME ?? null,
   packagedPackAcceptance: true,

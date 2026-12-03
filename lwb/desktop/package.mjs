@@ -1,5 +1,6 @@
 /** Package LWB around the unmodified official shell and verified runtime. */
 import { execFile, execFileSync, spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -11,7 +12,7 @@ import { desktopPnpmInvocation } from './toolchain.mjs'
 import { loadEditionManifest, resolveEdition } from './editions.mjs'
 import { assembleProductPayload } from './payload.mjs'
 import { relinkDarwinLibraries } from './darwin-library-paths.mjs'
-import { artifactDirectory, payloadInstallArguments, resolveHostTarget, resolveTargetArch, unsignedPackagingEnvironment } from './package-inputs.mjs'
+import { artifactDirectory, payloadInstallArguments, probeDownload, resolveElectronMirror, resolveHostTarget, resolveTargetArch, unsignedPackagingEnvironment } from './package-inputs.mjs'
 import { assembleLaunchPackage } from './launch-package.mjs'
 
 /**
@@ -139,13 +140,47 @@ if (process.platform === 'darwin' && arch !== process.arch) {
 }
 if (!unsigned) validateDesktopPackageEnvironment(env, { platform: process.platform, arch })
 if (values.check) { console.log(`LWB packaging environment passed for edition "${edition.name}" (${packList}).`); process.exit(0) }
+// The payload install near the end shells out to npm itself, so packaging needs
+// npm's own resolver. Say that now: this check used to sit after the Electron
+// download and the runtime pack, so a direct `node lwb/desktop/package.mjs` did
+// five minutes of work and then refused.
+if (!process.env.npm_execpath) throw new Error('Run Desktop packaging through npm run package:desktop.')
 const run = (command, args, cwd, environment = env) => new Promise((resolve, reject) => {
   const child = spawn(command, args, { cwd, env: environment, stdio: 'inherit' })
   child.once('error', reject)
   child.once('exit', code => code === 0 ? resolve() : reject(new Error(`Packaging step failed (${code})`)))
 })
 const pnpm = async (args) => { const invocation = desktopPnpmInvocation(appRoot, args); await run(invocation.command, invocation.args, appRoot) }
+
+/** The Electron version the prepared runtime will download, when it is readable. */
+async function electronVersion() {
+  const installed = join(DSH_ROOT, 'apps', 'desktop', 'node_modules', 'electron', 'package.json')
+  if (existsSync(installed)) return JSON.parse(readFileSync(installed, 'utf8')).version
+  const declared = JSON.parse(await readFile(join(DSH_ROOT, 'apps', 'desktop', 'package.json'), 'utf8'))
+  return declared.devDependencies?.electron?.replace(/^[^\d]*/u, '') || undefined
+}
+
+/**
+ * Resolve the Electron download source the same way the one-click entry does.
+ *
+ * Upstream's prepare step fetches Electron from the release host, and where that
+ * host is unreachable it dies with a bare "fetch failed" — after the runtime has
+ * already been packed. `scripts/package-desktop.mjs` probes the checksum and
+ * falls back to a mirror; doing it here too means the two entry points behave
+ * the same instead of one of them quietly not working on this network.
+ */
+async function resolveElectronDownload() {
+  const version = await electronVersion()
+  const resolved = await resolveElectronMirror({ env, version, probe: url => probeDownload(url) })
+  if (resolved.mirror !== undefined) env.ELECTRON_MIRROR = resolved.mirror
+  console.log(`Electron ${version ? `v${version}` : '(unknown version)'} from ${resolved.mirror ?? 'the release host'} (${resolved.source})`)
+  if (resolved.source === 'no reachable download source') {
+    console.log('  hint: neither the release host nor the mirror served the checksum; set ELECTRON_MIRROR to a reachable copy')
+  }
+  return resolved
+}
 // Upstream owns release packing, runtime preparation, dependency and native checks.
+await resolveElectronDownload()
 if (unsigned) await pnpm(['exec', 'tsx', fileURLToPath(new URL('./prepare-unsigned.mjs', import.meta.url))])
 else await pnpm(['run', 'prepare:package'])
 await mkdir(join(LWB_RUNTIME.projectRoot, '.tooling'), { recursive: true })
@@ -185,7 +220,6 @@ for (const path of ['package.json', 'package-lock.json']) await cp(join(LWB_RUNT
 // checkout node_modules, credentials, local state, or upstream source backups.
 // A cross-architecture build selects this target's optional packages instead of
 // the host's, so the payload never carries the other architecture's binaries.
-if (!process.env.npm_execpath) throw new Error('Run Desktop packaging through npm run package:desktop.')
 await run(process.execPath, [process.env.npm_execpath, 'ci', '--omit=dev', '--no-audit', '--no-fund',
   ...payloadInstallArguments(process.platform, arch)], payload)
 // The product signature below carries the hardened runtime, which refuses

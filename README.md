@@ -34,7 +34,7 @@
 产物分发有两条需要留意的纪律：
 
 - **macOS 官方发行版在本机构建：Apple Silicon 出 arm64 包；Intel 包在 Intel Mac 上原生构建，或在 Apple Silicon 上经 Rosetta 构建。**
-- **Windows 包由维护者的私有仓库构建。** 它的自托管 Windows x64 Runner 不克隆本仓库，而是取用签入私有仓库的**产品源码快照**。因此本仓库推送之后必须执行 `npm run snapshot:product` 刷新该快照，否则 Windows 包仍是上一版内容。
+- **Windows 包由维护者的私有仓库构建。** 它的自托管 Windows x64 Runner 不克隆本仓库，而是取用签入私有仓库的**产品源码快照**。因此本仓库推送之后必须执行 `npm run snapshot:product` 刷新该快照，否则 Windows 包仍是上一版内容。这一步没有自动化，但可以自查：`npm run snapshot:check` 会在快照与本地 `main` 不一致时退出 1。
 
 两端产物汇总到本仓库的同一个 Draft Release。构建输入、快照命令与发行边界见 [Desktop 与 Web](docs/37-desktop-parity.md)。
 
