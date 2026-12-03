@@ -609,6 +609,25 @@ export class SpokenVideoProjectStore {
     this.writes = new Map()
   }
 
+  /**
+   * Run one read-modify-write against a project after the previous one finished.
+   *
+   * Two writers reach the same `project.json`: a person editing in the drawer and
+   * a host-side stage committing an artifact. Interleaved, the second save would
+   * overwrite the first one's revision and the receipt that proves it. The queue
+   * is per workspace+project, and the last one out removes it so the map does not
+   * keep an entry for every project ever opened.
+   */
+  #serialized(writeKey, body) {
+    const previous = this.writes.get(writeKey) || Promise.resolve()
+    const result = previous.then(body)
+    const tail = result.catch(() => {})
+    this.writes.set(writeKey, tail)
+    return result.finally(() => {
+      if (this.writes.get(writeKey) === tail) this.writes.delete(writeKey)
+    })
+  }
+
   async list(agent) {
     const workspace = await workspaceForAgent(agent)
     const root = await projectsDirectory(workspace, false)
@@ -726,8 +745,7 @@ export class SpokenVideoProjectStore {
     const stage = stageName(input.stage)
     const expected = expectedRevision(input.expectedRevision)
     const writeKey = `${workspace}\u0000${id}`
-    const previous = this.writes.get(writeKey) || Promise.resolve()
-    const result = previous.then(async () => {
+    return this.#serialized(writeKey, async () => {
       const { root, project } = await readProject(workspace, id)
       const operation = `${stage}:${key}`
       const prior = project.receipts.find((receipt) => receipt.operation === operation)
@@ -769,13 +787,6 @@ export class SpokenVideoProjectStore {
       await writeJson(join(root, 'project.json'), project)
       return response
     })
-    const tail = result.catch(() => {})
-    this.writes.set(writeKey, tail)
-    try {
-      return await result
-    } finally {
-      if (this.writes.get(writeKey) === tail) this.writes.delete(writeKey)
-    }
   }
 
   /**
@@ -794,8 +805,7 @@ export class SpokenVideoProjectStore {
     const expected = expectedRevision(input.expectedRevision)
     const source = productionSource(input.source)
     const writeKey = `${workspace}\u0000${id}`
-    const previous = this.writes.get(writeKey) || Promise.resolve()
-    const result = previous.then(async () => {
+    return this.#serialized(writeKey, async () => {
       const { root, project } = await readProject(workspace, id)
       const operation = `${stage}:${key}`
       const prior = project.receipts.find((receipt) => receipt.operation === operation)
@@ -821,13 +831,6 @@ export class SpokenVideoProjectStore {
       await writeJson(join(root, 'project.json'), project)
       return response
     })
-    const tail = result.catch(() => {})
-    this.writes.set(writeKey, tail)
-    try {
-      return await result
-    } finally {
-      if (this.writes.get(writeKey) === tail) this.writes.delete(writeKey)
-    }
   }
 
   /**
@@ -845,8 +848,7 @@ export class SpokenVideoProjectStore {
     const id = projectId(input.projectId)
     const source = input.source === 'automation' ? 'automation' : 'manual'
     const writeKey = `${workspace}\u0000${id}`
-    const previous = this.writes.get(writeKey) || Promise.resolve()
-    const result = previous.then(async () => {
+    return this.#serialized(writeKey, async () => {
       const { root, project } = await readProject(workspace, id)
       const scriptPointer = project.artifacts.script
       if (!scriptPointer) throw failure('SPOKEN_VIDEO_STAGE_BLOCKED', '当前项目还没有口播稿，无法确认。')
@@ -854,13 +856,6 @@ export class SpokenVideoProjectStore {
       await writeJson(join(root, 'project.json'), project)
       return projectSummary(project)
     })
-    const tail = result.catch(() => {})
-    this.writes.set(writeKey, tail)
-    try {
-      return await result
-    } finally {
-      if (this.writes.get(writeKey) === tail) this.writes.delete(writeKey)
-    }
   }
 
   /** Keep a topic in or out of the writing queue before any script exists. */
@@ -870,8 +865,7 @@ export class SpokenVideoProjectStore {
     const id = projectId(input.projectId)
     if (typeof input.selected !== 'boolean') throw failure('SPOKEN_VIDEO_INVALID_INPUT', '待写稿状态必须是布尔值。')
     const writeKey = `${workspace}\u0000${id}`
-    const previous = this.writes.get(writeKey) || Promise.resolve()
-    const result = previous.then(async () => {
+    return this.#serialized(writeKey, async () => {
       const { root, project } = await readProject(workspace, id)
       if (!project.artifacts.topic) throw failure('SPOKEN_VIDEO_STAGE_BLOCKED', '项目尚未完成选题，不能调整待写稿状态。')
       if (!input.selected && project.artifacts.script) {
@@ -883,13 +877,6 @@ export class SpokenVideoProjectStore {
       await writeJson(join(root, 'project.json'), project)
       return projectSummary(project)
     })
-    const tail = result.catch(() => {})
-    this.writes.set(writeKey, tail)
-    try {
-      return await result
-    } finally {
-      if (this.writes.get(writeKey) === tail) this.writes.delete(writeKey)
-    }
   }
 
   /**

@@ -257,3 +257,22 @@ test('a topic can leave and re-enter the writing queue before writing begins', a
     /已有稿件/u,
   )
 })
+
+test('serializes two writers on one project so the second sees the first', async (t) => {
+  const cwd = await workspace(t)
+  const store = new SpokenVideoProjectStore()
+  const currentAgent = agent(cwd)
+  const project = await store.create(currentAgent, { title: '并发提交' })
+  // Both requests were formed against the same revision. A person editing in the
+  // drawer and a scheduled stage committing at the same moment is the case this
+  // guard exists for: without the queue both would read that revision, both would
+  // write, and the later write would silently drop the earlier receipt.
+  const [first, second] = await Promise.allSettled([
+    store.commit(currentAgent, request(project, 'signals', { source: 'manual', text: '第一条素材。' }, 'one')),
+    store.commit(currentAgent, request(project, 'signals', { source: 'manual', text: '第二条素材。' }, 'two')),
+  ])
+  assert.equal(first.status, 'fulfilled')
+  assert.equal(second.status, 'rejected')
+  assert.equal(second.reason.code, 'SPOKEN_VIDEO_REVISION_CONFLICT')
+  assert.equal(store.writes.size, 0, 'the queue entry is removed after the last writer')
+})
