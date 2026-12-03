@@ -1,23 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 
 export const MATCH_ID = /^[a-f0-9-]{36}$/u
 export const ACTIVE = new Set(['running', 'pausing'])
-export async function atomicJson(path, value) {
-  const temporary = `${path}.${randomUUID()}.tmp`
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
-  await rename(temporary, path)
-}
-
 export class ArenaStore {
-  constructor(workspacePath) { this.root = join(workspacePath, 'data', 'matches'); this.tail = Promise.resolve() }
+  constructor(workspacePath) { this.root = join(workspacePath, 'data', 'matches'); this.queue = new SerialQueue() }
   directory(id) { if (!MATCH_ID.test(id)) throw new Error('比赛标识无效。'); return join(this.root, id) }
-  async serial(operation) {
-    const next = this.tail.then(operation)
-    this.tail = next.catch(() => {})
-    return next
-  }
+  /** One key: this store has a single record set, so every write waits its turn. */
+  async serial(operation) { return this.queue.run('matches', operation) }
   async init() {
     await mkdir(this.root, { recursive: true, mode: 0o700 })
     for (const match of await this.list(true)) {
@@ -46,7 +38,7 @@ export class ArenaStore {
       const id = randomUUID(), now = new Date().toISOString()
       const match = { ...structuredClone(input), schemaVersion: 1, id, status: 'running', createdAt: now, updatedAt: now, revision: 1, activeTurn: null, pending: null, result: null, calls: 0, tokens: 0, usageUnknown: false, events: [], export: null }
       await mkdir(this.directory(id), { mode: 0o700 })
-      await atomicJson(join(this.directory(id), 'match.json'), match)
+      await writeJsonAtomic(join(this.directory(id), 'match.json'), match)
       return match
     })
   }
@@ -55,7 +47,7 @@ export class ArenaStore {
       const match = await this.get(id)
       await operation(match)
       match.updatedAt = new Date().toISOString(); match.revision += 1
-      await atomicJson(join(this.directory(id), 'match.json'), match)
+      await writeJsonAtomic(join(this.directory(id), 'match.json'), match)
       return match
     })
   }

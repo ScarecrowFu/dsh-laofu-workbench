@@ -9,7 +9,8 @@
   "exports": {
     ".": "./index.mjs",
     "./package.json": "./package.json",
-    "./execution": "./dsh-execution.mjs"
+    "./execution": "./dsh-execution.mjs",
+    "./store": "./store.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-llm": "0.2.1-rc.2"
