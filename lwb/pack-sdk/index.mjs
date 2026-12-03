@@ -4,9 +4,23 @@ const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*|[a-z0-9][a
 const DECLARATION_ID = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/u
 const HOST_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u
 const TONES = new Set(['blue', 'green', 'orange', 'pink', 'red', 'violet'])
+/**
+ * The feature icons this host knows how to draw.
+ *
+ * Not a validator: a manifest may name an icon from a newer host, and this one
+ * has to keep loading it (see the legacy-icon test below). The list is exported
+ * so the host's renderer can be held to it, and so a pack author can see the
+ * vocabulary rather than guess at it.
+ */
+const FEATURE_ICONS = new Set([
+  'pack', 'target', 'signal', 'idea', 'write', 'audio', 'video', 'publish', 'calendar',
+  'book', 'history', 'fish', 'work', 'memory', 'settings',
+])
 const PROVIDERS = new Set(['official', 'ats', 'custom'])
 
 export const LWB_PACK_SCHEMA_VERSION = 1
+/** Every `market.features[].icon` value a manifest may use. */
+export const LWB_PACK_FEATURE_ICONS = Object.freeze([...FEATURE_ICONS])
 
 export class LwbPackManifestError extends Error {
   constructor(message) {

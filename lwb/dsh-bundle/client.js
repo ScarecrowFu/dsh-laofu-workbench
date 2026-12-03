@@ -643,7 +643,7 @@ window.__ModuleLoader__.load({
           gettingStarted: Array.isArray(market.gettingStarted) ? market.gettingStarted.map((item) => normalizePackText(item, '', 240)).filter(Boolean).slice(0, 8) : [],
           features: pack.menus.map((menu) => {
             const feature = Array.isArray(market.features) ? market.features.find((item) => item?.menuId === menu.id) : null;
-            return { menuId: menu.id, title: normalizePackText(feature?.title, menu.label, 80), description: normalizePackText(feature?.description, '', 240), icon: normalizePackText(feature?.icon, 'pack', 32), tone: menu.tone };
+            return { menuId: menu.id, title: normalizePackText(feature?.title, menu.label, 80), description: normalizePackText(feature?.description, '', 240), icon: normalizePackText(feature?.icon, 'pack', 32), glyph: normalizePackText(menu.glyph, '', 8), tone: menu.tone };
           }),
           icon: normalizePackText(market.icon, pack.menus[0]?.glyph || '▦', 8),
           error: typeof candidate.error === 'string' ? candidate.error.slice(0, 500) : null,
@@ -978,7 +978,7 @@ window.__ModuleLoader__.load({
       .lwb-pack-feature > div { min-width:0; }
       .lwb-pack-feature h4 { margin:0 0 4px; color:var(--lwb-ink); font-size:14px; line-height:1.5; font-weight:650; }
       .lwb-pack-feature p { margin:0; color:var(--lwb-muted); font-size:14px; line-height:1.65; }
-      .lwb-pack-feature-icon { display:grid; flex:none; width:34px; height:34px; place-items:center; border-radius:9px; color:var(--lwb-blue); background:var(--lwb-blue-soft); }
+      .lwb-pack-feature-icon { display:grid; flex:none; width:34px; height:34px; place-items:center; border-radius:9px; color:var(--lwb-blue); background:var(--lwb-blue-soft); } .lwb-pack-feature-glyph { font-size:var(--lwb-text-md,15px); font-weight:800; line-height:1; }
       .lwb-pack-feature[data-tone="violet"] .lwb-pack-feature-icon { color:light-dark(#7653ba,#c4a7ff); background:light-dark(#f3eefb,#31263f); }
       .lwb-pack-feature[data-tone="orange"] .lwb-pack-feature-icon { color:light-dark(#b36a19,#f6bd7c); background:light-dark(#fdf3e7,#3e3024); }
       .lwb-pack-feature[data-tone="green"] .lwb-pack-feature-icon { color:var(--lwb-green); background:var(--lwb-green-soft); }
@@ -1774,7 +1774,7 @@ window.__ModuleLoader__.load({
         message && h('p', { role: 'status' }, message));
     }
 
-    function PackFeatureIcon({ name = 'pack' }) {
+    function PackFeatureIcon({ name = 'pack', glyph = '' }) {
       const paths = {
         pack: ['M12 3 3 8l9 5 9-5-9-5Z', 'M3 8v9l9 5 9-5V8', 'M12 13v9'],
         target: ['M12 3a9 9 0 1 0 9 9', 'M12 7a5 5 0 1 0 5 5', 'M12 12 21 3', 'M16 3h5v5'],
@@ -1785,7 +1785,18 @@ window.__ModuleLoader__.load({
         video: ['M3 5h18v14H3Z', 'm10 9 5 3-5 3V9Z'],
         publish: ['M12 15V3', 'm7 8 5-5 5 5', 'M4 13v7h16v-7'],
         calendar: ['M3 5h18v16H3Z', 'M7 3v4', 'M17 3v4', 'M3 10h18', 'm8 15 3 3 5-5'],
+        book: ['M4 4h9v16H6a2 2 0 0 1-2-2V4Z', 'M13 4h6v16h-6', 'M7 8h3', 'M7 12h3'],
+        history: ['M3 12a9 9 0 1 0 2.6-6.4', 'M3 4v5h5', 'M12 8v4.5l3 1.8'],
+        fish: ['M2 12c3.5-4 7-5.5 10-5.5 3.2 0 5.6 2.5 6 5.5-.4 3-2.8 5.5-6 5.5-3 0-6.5-1.5-10-5.5Z', 'm18 10 4-2.5v9L18 14', 'M7 10.5h.01'],
+        work: ['M3 8h18v11H3Z', 'M8.5 8V5.5h7V8', 'M3 13h18'],
+        memory: ['M7 3h10v18l-5-4-5 4V3Z'],
+        settings: ['M4 7h9', 'M17 7h3', 'M4 17h3', 'M11 17h9', 'M15 4.5v5', 'M9 14.5v5'],
       };
+      // A name this host cannot draw means the pack was written against a newer
+      // vocabulary, or an older manifest spelled the icon as a character (seven
+      // features did). The menu's own glyph keeps the feature recognisable; the
+      // pack cube would have made every one of them look like the same thing.
+      if (!paths[name] && glyph) return h('span', { className: 'lwb-pack-feature-glyph' }, glyph);
       return h('svg', { width: 22, height: 22, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.65, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         (paths[name] || paths.pack).map((d, index) => h('path', { key: index, d })));
     }
@@ -1836,7 +1847,7 @@ window.__ModuleLoader__.load({
             pack.workflowHint && h('p', { className: 'lwb-pack-section-note' }, pack.workflowHint)),
           h('section', { className: 'lwb-pack-content-section' }, h('h3', null, copy.packFeatures),
             h('div', { className: 'lwb-pack-features' }, pack.features.map((feature) => h('article', { key: feature.menuId, className: 'lwb-pack-feature', 'data-tone': feature.tone },
-              h('span', { className: 'lwb-pack-feature-icon' }, h(PackFeatureIcon, { name: feature.icon })),
+              h('span', { className: 'lwb-pack-feature-icon' }, h(PackFeatureIcon, { name: feature.icon, glyph: feature.glyph })),
               h('div', null, h('h4', null, feature.title), feature.description && h('p', null, feature.description)))))),
           pack.gettingStarted.length > 0 && h('section', { className: 'lwb-pack-start-guide' }, h('h3', null, copy.packGettingStarted),
             h('ul', null, pack.gettingStarted.map((item) => h('li', { key: item }, item)))),

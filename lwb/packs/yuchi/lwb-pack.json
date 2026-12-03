@@ -26,10 +26,10 @@
       "在「设置」里可以给它换人格、换声音、改称呼；人设是一张标准角色卡，可以导入别处做的卡，也可以导出 PNG 或 JSON 带走。"
     ],
     "features": [
-      { "menuId": "tank", "title": "鱼缸", "description": "看一缸鱼在游，点一条跟它说话，孵新的蛋，或把放生的鱼接回来。", "icon": "鱼" },
-      { "menuId": "work", "title": "工作", "description": "写一句话派它去做：它用浏览器替你跑腿，每一步都记下来，随时能叫停。也可以让它做一条配音、带字幕的短视频。", "icon": "工" },
-      { "menuId": "memory", "title": "记忆", "description": "按鱼翻它记得的事、每天的日记和一起走过的里程碑，都可以直接改。", "icon": "忆" },
-      { "menuId": "settings", "title": "设置", "description": "每条鱼的人格、名字、声音和角色卡，它能做什么，你不在时它做什么；整缸鱼多久醒一次、几点关灯。", "icon": "设" }
+      { "menuId": "tank", "title": "鱼缸", "description": "看一缸鱼在游，点一条跟它说话，孵新的蛋，或把放生的鱼接回来。", "icon": "fish" },
+      { "menuId": "work", "title": "工作", "description": "写一句话派它去做：它用浏览器替你跑腿，每一步都记下来，随时能叫停。也可以让它做一条配音、带字幕的短视频。", "icon": "work" },
+      { "menuId": "memory", "title": "记忆", "description": "按鱼翻它记得的事、每天的日记和一起走过的里程碑，都可以直接改。", "icon": "memory" },
+      { "menuId": "settings", "title": "设置", "description": "每条鱼的人格、名字、声音和角色卡，它能做什么，你不在时它做什么；整缸鱼多久醒一次、几点关灯。", "icon": "settings" }
     ]
   },
   "menus": [

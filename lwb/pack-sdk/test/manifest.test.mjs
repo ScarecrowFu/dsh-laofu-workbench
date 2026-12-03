@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LwbPackManifestError, validateLwbPackManifest, getLwbPackScope } from '../index.mjs'
+import { LWB_PACK_FEATURE_ICONS, LwbPackManifestError, validateLwbPackManifest, getLwbPackScope } from '../index.mjs'
 
 const manifest = {
   schemaVersion: 1,

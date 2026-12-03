@@ -24,9 +24,9 @@
       "在「历史任务」中勾选一个或多个已结束的任务，点「导出测评报告」得到一份自包含 HTML：总览矩阵加每题的耗时、token、缓存命中与上下文占比，产物直接在里面运行。报告只陈述事实，不含评分与排名。"
     ],
     "features": [
-      {"menuId": "question-bank", "title": "题库", "description": "建立、编辑、归档和删除自己的文本测评题目；每题记录被使用的次数与最近使用时间。", "icon": "题"},
-      {"menuId": "evaluation", "title": "开始测评", "description": "选择题目与多个可用模型并行执行，开始前确认并提示进行中的任务；逐一看每个模型的对话，并排对比各自的回答快照。", "icon": "测"},
-      {"menuId": "history", "title": "历史任务", "description": "回看每次测评的模型、耗时、产物与各自的回答快照；勾选已结束的任务导出事实报告，产物在报告里直接运行。", "icon": "史"}
+      {"menuId": "question-bank", "title": "题库", "description": "建立、编辑、归档和删除自己的文本测评题目；每题记录被使用的次数与最近使用时间。", "icon": "book"},
+      {"menuId": "evaluation", "title": "开始测评", "description": "选择题目与多个可用模型并行执行，开始前确认并提示进行中的任务；逐一看每个模型的对话，并排对比各自的回答快照。", "icon": "target"},
+      {"menuId": "history", "title": "历史任务", "description": "回看每次测评的模型、耗时、产物与各自的回答快照；勾选已结束的任务导出事实报告，产物在报告里直接运行。", "icon": "history"}
     ]
   },
   "menus": [

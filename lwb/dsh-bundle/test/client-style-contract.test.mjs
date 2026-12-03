@@ -520,3 +520,13 @@ test('the catalog read has a deadline so a wedged host becomes an error, not a b
   assert.match(source, /await Promise\.allSettled\(\[/u)
   assert.match(source, /'能力包目录读取超时。'/u)
 })
+
+test('the feature-icon vocabulary the SDK publishes is the one this host draws', async () => {
+  // The two halves live in different packages; nothing else compares them, so a
+  // name added to the vocabulary and not to the renderer would degrade to the
+  // pack cube without any test noticing.
+  const { LWB_PACK_FEATURE_ICONS } = await import('../../pack-sdk/index.mjs')
+  const source = await readFile(clientPath, 'utf8')
+  const missing = LWB_PACK_FEATURE_ICONS.filter(icon => !source.includes(`\n        ${icon}: [`))
+  assert.deepEqual(missing, [])
+})
