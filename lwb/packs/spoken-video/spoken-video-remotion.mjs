@@ -11,6 +11,8 @@ const execFileAsync = promisify(execFile)
 const PACK_ROOT = dirname(fileURLToPath(import.meta.url))
 const APP_NODE_MODULES = resolve(PACK_ROOT, '../../..', 'node_modules')
 const REMOTION_CLI = join(APP_NODE_MODULES, '.bin', 'remotion')
+/** Where Remotion keeps the headless browser it downloads on first use. */
+const REMOTION_BROWSER_ROOT = join(APP_NODE_MODULES, '.remotion')
 const AGENT_SKILL_ROOT = join(PACK_ROOT, 'skills')
 const RENDER_TARGET_BYTES = 72 * 1024 * 1024
 const RENDER_AUDIO_BITRATE_BPS = 128_000
@@ -453,6 +455,21 @@ async function writeProject(projectDir) {
 /** Check locally bundled Remotion without invoking network package resolution. */
 export async function remotionRendererAvailable() {
   return Boolean((await lstat(REMOTION_CLI).catch(() => null)) && (await lstat(APP_NODE_MODULES).catch(() => null)))
+}
+
+/**
+ * Whether a render browser can be resolved without downloading one.
+ *
+ * "Installed" and "ready to render" are different questions. The probe above
+ * only proves the CLI is present; on a machine with no browser the CLI answers
+ * by downloading a headless shell of roughly 150 MB, which at a slow link looks
+ * exactly like a render that never starts. Tests that render for real ask this
+ * first so they skip with a reason instead of timing out.
+ */
+export async function remotionBrowserAvailable() {
+  const executable = process.env.LWB_REMOTION_BROWSER_EXECUTABLE?.trim()
+  if (executable) return Boolean(await lstat(executable).catch(() => null))
+  return Boolean(await lstat(REMOTION_BROWSER_ROOT).catch(() => null))
 }
 
 /**

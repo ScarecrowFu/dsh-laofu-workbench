@@ -9,7 +9,7 @@ import { WebSocketServer } from 'ws'
 import { buildTechnicalReport, DEFAULT_VIDEO_VISUAL_BRIEF, DEFAULT_VOICE_PROFILE, mediaServiceConfig, normalizeProbe, normalizeRenderRequest, normalizeVoiceoverRequest, subtitleResult } from '../spoken-video-media.mjs'
 import { SpokenVideoProjectStore, SpokenVideoStoreError } from '../spoken-video-store.mjs'
 import { SpokenVideoMediaHost } from '../spoken-video-media-host.mjs'
-import { remotionEncodingSettings, remotionRendererAvailable } from '../spoken-video-remotion.mjs'
+import { remotionBrowserAvailable, remotionEncodingSettings, remotionRendererAvailable } from '../spoken-video-remotion.mjs'
 import { executionDetail, executionAsset } from '../spoken-video-execution.mjs'
 
 function agent(cwd) { return { session: { header: { cwd } } } }
@@ -37,6 +37,16 @@ function connectionSettings(provider = 'bailian') {
   }
 }
 
+/**
+ * Everything a real render needs: the two binaries, the Remotion CLI, and a
+ * browser. The last one is what three tests hung on — installed Remotion answers
+ * a missing browser by downloading one, so the render looked stuck rather than
+ * unavailable.
+ */
+async function renderReady() {
+  return mediaBinariesAvailable() && await remotionRendererAvailable() && await remotionBrowserAvailable()
+}
+
 function mediaBinariesAvailable() {
   try {
     execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' })
@@ -62,12 +72,18 @@ function withUnboundedBailianWavLengths(audio) {
 
 async function waitForOperation(host, currentAgent, projectId, operationId, timeoutMs = 90_000) {
   const deadline = Date.now() + timeoutMs
+  let lastSeen = null
   while (Date.now() < deadline) {
-    const run = (await host.operations(currentAgent, { projectId })).find((item) => item.id === operationId)
-    if (run?.status === 'succeeded' || run?.status === 'failed') return run
+    lastSeen = (await host.operations(currentAgent, { projectId })).find((item) => item.id === operationId) || null
+    if (lastSeen?.status === 'succeeded' || lastSeen?.status === 'failed') return lastSeen
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 50))
   }
-  throw new Error(`媒体任务 ${operationId} 在测试时未完成。`)
+  // "did not finish" alone cannot tell a slow render from a run stuck on one
+  // stage, and the difference decides whether to raise the budget or fix a bug.
+  const observed = lastSeen
+    ? [lastSeen.status, lastSeen.phase && `阶段 ${lastSeen.phase}`, lastSeen.error && `错误 ${lastSeen.error}`].filter(Boolean).join('，')
+    : '没有读到这次任务'
+  throw new Error(`媒体任务 ${operationId} 在 ${Math.round(timeoutMs / 1000)} 秒内未完成（${observed}）。`)
 }
 
 async function waitForAudioTask(host, currentAgent, taskId) {
@@ -1530,7 +1546,7 @@ test('defaults a local render to landscape and passes ffprobe technical qc', asy
 })
 
 test('runs the DSH Remotion creator, deterministic QC, and independent reviewer before committing', async (t) => {
-  if (!mediaBinariesAvailable() || !await remotionRendererAvailable()) { t.skip('ffmpeg, ffprobe, or Remotion is unavailable in this environment'); return }
+  if (!await renderReady()) { t.skip('ffmpeg、ffprobe 或 Remotion 渲染浏览器不可用：装 Chrome 后设 LWB_REMOTION_BROWSER_EXECUTABLE，或运行 npx remotion browser ensure'); return }
   const cwd = await workspace(t)
   const store = new SpokenVideoProjectStore()
   const currentAgent = agent(cwd)
@@ -1595,7 +1611,7 @@ test('runs the DSH Remotion creator, deterministic QC, and independent reviewer 
 })
 
 test('rejects overlong subtitles during deterministic QC before independent review', async (t) => {
-  if (!mediaBinariesAvailable() || !await remotionRendererAvailable()) { t.skip('ffmpeg, ffprobe, or Remotion is unavailable in this environment'); return }
+  if (!await renderReady()) { t.skip('ffmpeg、ffprobe 或 Remotion 渲染浏览器不可用：装 Chrome 后设 LWB_REMOTION_BROWSER_EXECUTABLE，或运行 npx remotion browser ensure'); return }
   const cwd = await workspace(t)
   const store = new SpokenVideoProjectStore()
   const currentAgent = agent(cwd)
@@ -1645,7 +1661,7 @@ test('fails a Remotion task without a creator and does not commit a fallback vid
 })
 
 test('rejects an unchanged Agent placeholder before rendering and never commits video', async (t) => {
-  if (!mediaBinariesAvailable() || !await remotionRendererAvailable()) { t.skip('ffmpeg, ffprobe, or Remotion is unavailable in this environment'); return }
+  if (!await renderReady()) { t.skip('ffmpeg、ffprobe 或 Remotion 渲染浏览器不可用：装 Chrome 后设 LWB_REMOTION_BROWSER_EXECUTABLE，或运行 npx remotion browser ensure'); return }
   const cwd = await workspace(t)
   const store = new SpokenVideoProjectStore()
   const currentAgent = agent(cwd)
@@ -1660,7 +1676,7 @@ test('rejects an unchanged Agent placeholder before rendering and never commits 
 })
 
 test('rejects creator changes to protected Remotion files before rendering', async (t) => {
-  if (!mediaBinariesAvailable() || !await remotionRendererAvailable()) { t.skip('ffmpeg, ffprobe, or Remotion is unavailable in this environment'); return }
+  if (!await renderReady()) { t.skip('ffmpeg、ffprobe 或 Remotion 渲染浏览器不可用：装 Chrome 后设 LWB_REMOTION_BROWSER_EXECUTABLE，或运行 npx remotion browser ensure'); return }
   const cwd = await workspace(t)
   const store = new SpokenVideoProjectStore()
   const currentAgent = agent(cwd)
@@ -1684,7 +1700,7 @@ test('rejects creator changes to protected Remotion files before rendering', asy
 })
 
 test('fails an independently rejected video without committing video or QC artifacts', async (t) => {
-  if (!mediaBinariesAvailable() || !await remotionRendererAvailable()) { t.skip('ffmpeg, ffprobe, or Remotion is unavailable in this environment'); return }
+  if (!await renderReady()) { t.skip('ffmpeg、ffprobe 或 Remotion 渲染浏览器不可用：装 Chrome 后设 LWB_REMOTION_BROWSER_EXECUTABLE，或运行 npx remotion browser ensure'); return }
   const cwd = await workspace(t)
   const store = new SpokenVideoProjectStore()
   const currentAgent = agent(cwd)
@@ -1724,7 +1740,7 @@ test('fails an independently rejected video without committing video or QC artif
 })
 
 test('repairs an editorial rejection, rerenders, and commits only the passing revision', async (t) => {
-  if (!mediaBinariesAvailable() || !await remotionRendererAvailable()) { t.skip('ffmpeg, ffprobe, or Remotion is unavailable in this environment'); return }
+  if (!await renderReady()) { t.skip('ffmpeg、ffprobe 或 Remotion 渲染浏览器不可用：装 Chrome 后设 LWB_REMOTION_BROWSER_EXECUTABLE，或运行 npx remotion browser ensure'); return }
   const cwd = await workspace(t)
   const store = new SpokenVideoProjectStore()
   const currentAgent = agent(cwd)

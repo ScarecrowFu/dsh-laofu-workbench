@@ -39,7 +39,7 @@
 | 百炼配音报「第 N/M 段不可访问（耗时 …；原因 …）」（如「百炼 TTS 第 2/4 段不可访问（耗时 61.2s；原因 TypeError: fetch failed → …）」） | 这是**请求没拿到任何响应**，属于连接层失败，不是模型、Key 或额度问题：那几类会写成「第 N/M 段失败：<供应商原文>」（见上一行）。文案里刻意带了耗时和整条原因链，因为 `fetch` 本身只会说一句 `fetch failed`：`ECONNREFUSED` / `ENOTFOUND` 指向本机网络或 DNS，几十秒后才出现的 `UND_ERR_HEADERS_TIMEOUT` / `other side closed` 指向链路或上游网关掐断连接。段位是随机的——每段都是一条 300–400 字、几十秒的同步请求，撞上哪段取决于当时的网络状态；默认共享域名 `dashscope.aliyuncs.com` 已进入维护状态，生产建议把 `LWB_SPOKEN_VIDEO_BAILIAN_BASE_URL` 指到业务空间专属域名。这类失败会按段自动退避重试（最多 3 次），仍失败才报错；多段稿已合成的段缓存在 `<包工作区>/data/audio-media/voiceover-segments/<哈希>/` 下 24 小时，直接重跑会接着用，不会重复付费。 |
 | `ffmpeg` / `ffprobe` 不存在 | 在启动服务的同一终端验证两个命令，安装 FFmpeg 并配置 PATH，重启服务。 |
 | 打包版（桌面 App）导出视频报 `Library not loaded: libavdevice.dylib`，或 `relative path not allowed in hardened program` | 这不是缺 FFmpeg，而是 macOS hardened runtime 与 Remotion 自带原生库加载路径的冲突：产物给整个 payload 做了硬化签名，而 `@remotion/compositor-darwin-*` 用的是裸相对名。开发态用仓库里未硬化的副本，所以只在打包版复现。需要用带修复的版本重新打包（`lwb/desktop/darwin-library-paths.mjs` 在签名前把引用改写成 `@loader_path`）；旧产物不会自行变好，runtime 目录按构建 id 隔离，换新构建即可。 |
-| 找不到渲染浏览器 | 运行 `npx --no-install remotion browser ensure`，或设置 `LWB_REMOTION_BROWSER_EXECUTABLE` 为实际可执行文件绝对路径。 |
+| 找不到渲染浏览器 | 症状是视频任务一直停在「rendering」而不报错：Remotion 在首次渲染时下载约 150 MB 的 headless shell，慢网下看起来就是卡住（自动化测试里表现为 90 秒超时）。运行 `npx --no-install remotion browser ensure`，或设置 `LWB_REMOTION_BROWSER_EXECUTABLE` 为实际可执行文件的绝对路径；指着系统 Chrome 时渲染不再下载。 |
 | 视频中文缺字 | 在运行主机安装可用的中文字体，确认视频工程指定的字体能够解析。 |
 | 配音成功但字幕失败 | 音频保留，可在任务中单独重试字幕；不必为了字幕重新付费生成配音。 |
 | 视频渲染完成但没有可发布成片 | 查看技术质检与独立审片结果。通过渲染不等于通过全部检查，失败任务不会被当作合格成片提交。 |
