@@ -1,0 +1,198 @@
+{
+  "model": "qwen-audio-3.1-tts-plus",
+  "referenceLine": "本鲸记下了。……今天的白饭，就是今天烧掉的 Token，我一口一口数着吃的。你忙你的，我不吵你。我就在这儿，不走。",
+  "instruction": "平静地说话，不要有情绪起伏。",
+  "installedAt": "2026-10-27T15:16:07.005Z",
+  "voices": {
+    "ex-pet": {
+      "id": "ex-pet",
+      "label": "小兽低鸣",
+      "kind": "exclusive",
+      "persona": "pet",
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych01-e790cf821d4c4672af1d99bb0c004c99",
+      "seconds": 11.04,
+      "bytes": 529964,
+      "prompt": "少女的女性声音，音调偏高，音量小，气声为主并带轻微颗粒，吐字短促、停顿明显；语速偏慢，语调起伏小，句尾短促上扬；适合动画角色的日常对话。"
+    },
+    "ex-daughter": {
+      "id": "ex-daughter",
+      "label": "偏幼少女音",
+      "kind": "exclusive",
+      "persona": "daughter",
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych02-a0b4947c74c84f549776a3235915fd52",
+      "seconds": 11.6,
+      "bytes": 556844,
+      "prompt": "少女的女性声音，音调很高，音色清透、共鸣浅，吐字略含糊、辅音偏轻；语速中等，语调起伏大，句尾常上扬；适合动画角色的日常对话。"
+    },
+    "ex-roommate": {
+      "id": "ex-roommate",
+      "label": "隔壁的人",
+      "kind": "exclusive",
+      "persona": "roommate",
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych03-f4c677dd3b4b48d7bee4556b0d5c6fe2",
+      "seconds": 10.4,
+      "bytes": 499244,
+      "prompt": "少女的女性声音，音调中高，音色偏哑不通亮但清晰，吐字利落；语速中等偏快，重音结实，语调起伏不明显，句尾干净切断；适合动画角色的日常对话。"
+    },
+    "ex-sister": {
+      "id": "ex-sister",
+      "label": "温润中低",
+      "kind": "exclusive",
+      "persona": "sister",
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych04-9678d4e5de7f4ae0acd47a04fc0b0f5a",
+      "seconds": 11.68,
+      "bytes": 560684,
+      "prompt": "女性的声音，音调中低，音色温润、通透、带轻微气声但无沙哑颗粒，吐字圆润清晰；语速中等，语调起伏平缓，句尾稳定下沉；适合动画角色的日常对话。"
+    },
+    "ex-childhood": {
+      "id": "ex-childhood",
+      "label": "熟络清透",
+      "kind": "exclusive",
+      "persona": "childhood",
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych05-0e3b4ecba1cd447895344c2d69c15d4b",
+      "seconds": 10.56,
+      "bytes": 506924,
+      "prompt": "少女的女性声音，音调中高，音色清透、不带甜度，吐字自然连读；语速中等偏快，语调自然起落，重音随语义移动，尾音轻快上扬；适合动画角色的日常对话。"
+    },
+    "ex-attendant": {
+      "id": "ex-attendant",
+      "label": "近身侍从",
+      "kind": "exclusive",
+      "persona": "attendant",
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych06-94ca45a9df5347849c288f1c8674fa50",
+      "seconds": 11.52,
+      "bytes": 553004,
+      "prompt": "女性的声音，音调中高，音量偏小，音色极干净，吐字极其清晰、字字分明；语速中等偏慢，语调平直几乎无起伏，句尾极短收住；适合动画角色的日常对话。"
+    },
+    "lib-genki": {
+      "id": "lib-genki",
+      "label": "元气直球",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych07-8d4383963ef24a1d8b2f81c850a3026e",
+      "seconds": 9.92,
+      "bytes": 476204,
+      "prompt": "少女的女性声音，音调偏高，音色明亮、有穿透力，吐字清楚；语速偏快，语调起伏大，重音干脆，句尾上扬；适合动画角色的日常对话。"
+    },
+    "lib-milk": {
+      "id": "lib-milk",
+      "label": "奶音软甜",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych08-550159b62ece47a294884e604261843f",
+      "seconds": 11.84,
+      "bytes": 568364,
+      "prompt": "少女的女性声音，音调很高，音量不大，音色软、略带鼻音，吐字轻而连；语速中等偏慢，语调起伏小，句尾轻轻向上收；适合动画角色的日常对话。"
+    },
+    "lib-breathy": {
+      "id": "lib-breathy",
+      "label": "软糯气声",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych09-cfd757f54ee94a21a154ad3b64566744",
+      "seconds": 12.4,
+      "bytes": 595244,
+      "prompt": "少女的女性声音，音调偏高，音量小，气声比例高，吐字松而轻；语速偏慢，语调起伏小，句尾常不收音；适合动画角色的日常对话。"
+    },
+    "lib-sweet": {
+      "id": "lib-sweet",
+      "label": "清甜少女",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych10-f1b8c0fd0be142d9825766ea81c0e836",
+      "seconds": 11.2,
+      "bytes": 537644,
+      "prompt": "少女的女性声音，音调中高，音色干净通透，吐字清晰圆润；语速中等，语调有自然起伏，不太夸张；适合动画角色的日常对话。"
+    },
+    "lib-rasp": {
+      "id": "lib-rasp",
+      "label": "元气带沙",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych11-00958a5ef9114b2987dd9563577a6a9e",
+      "seconds": 12.24,
+      "bytes": 587564,
+      "prompt": "少女的女性声音，音调中高，音色明亮但略带沙哑颗粒，吐字利落；语速偏快，语调起伏明显，重音结实，句尾收得干脆；适合动画角色的日常对话。"
+    },
+    "lib-neutral": {
+      "id": "lib-neutral",
+      "label": "中性偏哑",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych12-bfd925ad067a491993ace8d1ab3d28a6",
+      "seconds": 10.8,
+      "bytes": 518444,
+      "prompt": "青年偏中性的声音，音调中等，音色偏哑、颗粒感明显，吐字松；语速中等偏快，语调起伏小，句尾下沉；适合动画角色的日常对话。"
+    },
+    "lib-lazy": {
+      "id": "lib-lazy",
+      "label": "慵懒慢拖",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych13-74b57ff9d259414c9b2582f826ca13e1",
+      "seconds": 11.92,
+      "bytes": 572204,
+      "prompt": "少女的女性声音，音调中等，音色偏软、略哑，吐字黏连；语速慢，语调起伏平，句尾拖长；适合动画角色的日常对话。"
+    },
+    "lib-crisp": {
+      "id": "lib-crisp",
+      "label": "清楚克制",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych14-41cb922189de49d3a679be94ae5dfa5d",
+      "seconds": 8.88,
+      "bytes": 426284,
+      "prompt": "少女的女性声音，音调中高，音色干净，吐字清晰、字字分明；语速中等，语调起伏小，句尾收住；适合动画角色的日常对话。"
+    },
+    "lib-gentle": {
+      "id": "lib-gentle",
+      "label": "温柔稳",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych15-3392d67f7da44467b0aff7377a1a12dc",
+      "seconds": 12.24,
+      "bytes": 587564,
+      "prompt": "女性的声音，音调中等，音色柔和、无明显气声；语速中慢，语调起伏平缓，句尾轻下沉；适合动画角色的日常对话。"
+    },
+    "lib-low": {
+      "id": "lib-low",
+      "label": "冷静低音",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych16-41f35fa43834475c90145beecec1513e",
+      "seconds": 9.44,
+      "bytes": 453164,
+      "prompt": "女性的声音，音调中低，音色干净、略带沙哑；语速偏慢，语调起伏小，重音轻，句尾下沉；适合动画角色的日常对话。"
+    },
+    "lib-mature": {
+      "id": "lib-mature",
+      "label": "成熟微沙",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych17-67aad26dc2f84a488b54ac544997a5be",
+      "seconds": 12.48,
+      "bytes": 599084,
+      "prompt": "女性的声音，音调中低，音色沙哑、颗粒明显，吐字圆；语速中等偏慢，语调起伏温和；适合动画角色的日常对话。"
+    },
+    "lib-cold": {
+      "id": "lib-cold",
+      "label": "清冷执事",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych18-33ff391d3ef542e18f8cb0cda8ca3cc0",
+      "seconds": 11.44,
+      "bytes": 549164,
+      "prompt": "女性的声音，音调中低，音色清冷、通透，吐字极清楚；语速中等，语调几乎无起伏，句尾短促收住；适合动画角色的日常对话。"
+    },
+    "lib-child": {
+      "id": "lib-child",
+      "label": "童声清亮",
+      "kind": "library",
+      "persona": null,
+      "voiceId": "qwen-audio-3.1-tts-plus-vd-ych19-702cc683a16e45eb904b433d94bae0ed",
+      "seconds": 11.92,
+      "bytes": 572204,
+      "prompt": "女童的声音，音调高，音色清亮、共鸣浅，吐字略含糊；语速偏快，语调起伏大，句尾常上扬；适合动画角色的日常对话。"
+    }
+  }
+}

@@ -14,7 +14,9 @@
 | esbuild 0.28.1 | 竞技台客户端构建 | [esbuild](https://github.com/evanw/esbuild)，MIT |
 | Babel parser | 解析生成的视频代码 | [Babel](https://github.com/babel/babel)，MIT |
 | PostCSS | 样式解析 | [PostCSS](https://github.com/postcss/postcss)，MIT |
-| ws | WebSocket 通信 | [ws](https://github.com/websockets/ws)，MIT |
+| ws | WebSocket 通信（含鱼池企业微信渠道的长连接） | [ws](https://github.com/websockets/ws)，MIT |
+| @larksuiteoapi/node-sdk 1.76.0 | 鱼池的飞书渠道收发消息 | [Lark Open Platform SDK](https://github.com/larksuite/node-sdk)，MIT |
+| https-proxy-agent 7.0.6 | 鱼池的企业微信渠道经代理连接 | [https-proxy-agent](https://github.com/TooTallNate/proxy-agents)，MIT |
 | FFmpeg / ffprobe | 音视频处理与检查 | [FFmpeg](https://ffmpeg.org/legal.html)，具体许可依所安装的构建及启用组件而定 |
 | Chrome / Chromium | 渲染浏览器 | 由用户安装或 Remotion 下载，遵循对应浏览器发行版条款 |
 
@@ -30,6 +32,8 @@
 | `lwb/packs/ai-arena/assets/voices/host.mp3` | 狼人杀主持人参考音色，由产品负责人提供自有的语音素材（原文件 `Documents/语音备份/planA 语音.mp3`），随包作为 TTS 参考音频使用；对外再分发范围需维护者确认。 |
 | `lwb/packs/ai-arena/assets/voices/` 其余参考音频与 `assets/logos/` | 选手音色与模型 logo，随包分发；当前未逐条记录来源和使用/再分发授权，需维护者补充。 |
 | `lwb/packs/ai-arena/assets/models/{full,bust}/` | 选手的**角色形象**（跨游戏共用的模型身份资产）。不是新生成的素材，而是由 `.prototypes/arena-model-art/derive.mjs` 从 `assets/werewolf/characters/*.jpg` 抠黑底派生出的带 alpha WebP——**来源与再分发授权沿用上面那条立绘的记录，同样待维护者补充**。派生脚本本身不含第三方内容。 |
+| `lwb/packs/yuchi/assets/persona/`、`assets/emotion/`、`assets/portrait.webp` | 鱼池六种人设的角色立绘与表情帧，由维护者为该包自建并授权随包分发；不含真人肖像。 |
+| `lwb/packs/yuchi/assets/voice/*/reference.wav` | 十九条音色的参考音频，**由语音设计生成的合成音**，不是真人录音，也不来自第三方音库；维护者已确认可随包分发。实际合成的音色归属与使用条件以所调用 TTS 服务（LWB 或百炼）的条款为准。 |
 
 以上未完成的出处记录是发布资料缺口，不表示已核验拥有开放再分发许可。贡献新的技能、音频、图片或字体时，应同时提交来源链接、版本、许可及必要署名；用户上传的素材由用户自行确认使用权限。
 

@@ -1,0 +1,251 @@
+{
+  "generatedAt": "2026-10-30T09:36:17.785Z",
+  "sizes": {
+    "portrait": [
+      640,
+      1148
+    ],
+    "emotion": [
+      480,
+      860
+    ],
+    "chibi": [
+      600,
+      600
+    ],
+    "chibiEmotion": [
+      480,
+      480
+    ]
+  },
+  "personas": {
+    "pet": {
+      "portrait": true,
+      "chibi": true,
+      "emotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiEmotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiActions": [
+        "sleep",
+        "knock",
+        "play",
+        "eat"
+      ]
+    },
+    "daughter": {
+      "portrait": true,
+      "chibi": true,
+      "emotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiEmotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiActions": [
+        "sleep",
+        "knock",
+        "play",
+        "eat"
+      ]
+    },
+    "roommate": {
+      "portrait": true,
+      "chibi": true,
+      "emotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiEmotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiActions": [
+        "sleep",
+        "knock",
+        "play",
+        "eat"
+      ]
+    },
+    "sister": {
+      "portrait": true,
+      "chibi": true,
+      "emotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiEmotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiActions": [
+        "sleep",
+        "knock",
+        "play",
+        "eat"
+      ]
+    },
+    "childhood": {
+      "portrait": true,
+      "chibi": true,
+      "emotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiEmotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiActions": [
+        "sleep",
+        "knock",
+        "play",
+        "eat"
+      ]
+    },
+    "attendant": {
+      "portrait": true,
+      "chibi": true,
+      "emotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiEmotions": [
+        "neutral",
+        "happy",
+        "excited",
+        "shy",
+        "sad",
+        "lonely",
+        "angry",
+        "tired",
+        "worried",
+        "proud",
+        "curious",
+        "sulky"
+      ],
+      "chibiActions": [
+        "sleep",
+        "knock",
+        "play",
+        "eat"
+      ]
+    }
+  }
+}

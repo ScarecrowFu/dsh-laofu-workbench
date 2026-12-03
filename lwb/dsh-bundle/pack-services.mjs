@@ -42,8 +42,16 @@ const PACK_TOOL_NAME = /^[a-z][a-z0-9_]{2,63}$/u
 /** Longest one-line account a notice row shows unexpanded (DSH's own bound). */
 const NOTICE_SUMMARY_MAX = 120
 
-/** Channels a pack-owned Session may be prompted from outside the workbench. */
-export const PACK_CHANNELS = Object.freeze(['feishu', 'qq'])
+/**
+ * Channels a pack-owned Session may be prompted from outside the workbench.
+ *
+ * A name here is the only thing `sessions.inbound` checks, so adding one is a
+ * host release: a pack that ships a channel this list does not carry looks
+ * configured and never answers, and nothing in the pack can fix that at run
+ * time. Packs read the list through `scope.channels` and check it at load
+ * instead of copying it, so the two cannot drift.
+ */
+export const PACK_CHANNELS = Object.freeze(['feishu', 'wecom', 'qq'])
 
 /** Browser backends a pack Session may be composed on, in preference order. */
 export const PACK_BROWSER_PROVIDERS = Object.freeze(['playwright', 'chrome-devtools'])
@@ -227,6 +235,10 @@ export class LwbPackServices {
     }]))
     const facade = Object.freeze({
       id, credentialRef, credentials, signal: tasks.signal,
+      // Which channel names `sessions.inbound` will admit, published so a pack
+      // can refuse to load a channel this host would silently drop. A pack that
+      // copies the list instead cannot tell a stale host from a working one.
+      channels: PACK_CHANNELS,
       assertAccess: () => this.assertAccess(manifest),
       modelSelection: () => this.defaultSelection(),
       models: Object.freeze({

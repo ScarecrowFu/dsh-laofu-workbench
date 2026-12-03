@@ -20,6 +20,29 @@ export const EDITION_NAMES = ['community', 'commercial']
 export const COMMERCIAL_PACKS_DIR = 'packs'
 
 /**
+ * The variable an edition names when one of its packs lives in the private
+ * checkout. A `source` is the only thing that makes a checkout necessary.
+ */
+export const COMMERCIAL_PACK_DIR_VARIABLE = 'LWB_COMMERCIAL_PACK_DIR'
+
+/**
+ * Whether one edition's pack list needs the private commercial checkout.
+ *
+ * Read from the manifest, not from the edition's name: an edition that declares
+ * no `${LWB_COMMERCIAL_PACK_DIR}` entry packages without a checkout, so a build
+ * host is never asked for a directory nothing would use. An edition that does
+ * declare one still fails loudly when the checkout is missing.
+ * @param manifest - a loaded edition manifest.
+ * @param editionName - the edition about to be packaged.
+ * @returns whether at least one pack is sourced from the private checkout.
+ */
+export function editionNeedsCommercialPackDir(manifest, editionName) {
+  const packs = manifest?.editions?.[editionName]?.packs
+  if (!Array.isArray(packs)) return false
+  return packs.some(entry => typeof entry?.source === 'string' && entry.source.includes(COMMERCIAL_PACK_DIR_VARIABLE))
+}
+
+/**
  * Electron release host, used only as a fallback. Corporate proxies commonly
  * allow the npm registry but not `github.com`, where @electron/get fetches the
  * release checksum file on every run.

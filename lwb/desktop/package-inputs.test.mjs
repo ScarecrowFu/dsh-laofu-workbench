@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import {
   COMMERCIAL_PACKS_DIR, ELECTRON_MIRROR_FALLBACK, artifactDirectory, artifactExtensions, commercialPackCandidates,
-  payloadInstallArguments, releaseChecksumUrl, resolveBuildNumber, resolveCommercialPackDir, resolveEditionName,
-  resolveElectronMirror, resolveHostTarget, resolveTargetArch, unpackedApp, unsignedPackagingEnvironment,
+  editionNeedsCommercialPackDir, payloadInstallArguments, releaseChecksumUrl, resolveBuildNumber, resolveCommercialPackDir,
+  resolveEditionName, resolveElectronMirror, resolveHostTarget, resolveTargetArch, unpackedApp, unsignedPackagingEnvironment,
 } from './package-inputs.mjs'
 
 const ROOT = '/repo'
@@ -208,4 +208,21 @@ test('an unsigned build drops release credentials but keeps the npm registry', (
      fixed it. */
   assert.equal(environment.DSH_DESKTOP_NPM_REGISTRY, 'https://registry.npmmirror.com')
   assert.deepEqual(unsignedPackagingEnvironment({}), {})
+})
+test('only an edition that names the private checkout requires one', () => {
+  const manifest = {
+    editions: {
+      community: { packs: [{ id: 'spoken-video' }, { id: 'yuchi' }] },
+      commercial: { packs: [{ id: 'spoken-video' }, { id: 'private-one', source: '${LWB_COMMERCIAL_PACK_DIR}/packs/private-one' }] },
+    },
+  }
+  assert.equal(editionNeedsCommercialPackDir(manifest, 'community'), false)
+  assert.equal(editionNeedsCommercialPackDir(manifest, 'commercial'), true)
+  /* A source pinned to some other variable is that variable's problem: asking for
+     a commercial checkout here would demand a directory nothing reads. */
+  assert.equal(editionNeedsCommercialPackDir({
+    editions: { other: { packs: [{ id: 'pack-one', source: '${FIXTURE_PACK}' }] } },
+  }, 'other'), false)
+  assert.equal(editionNeedsCommercialPackDir(manifest, 'absent'), false, 'an unknown edition needs nothing')
+  assert.equal(editionNeedsCommercialPackDir(undefined, 'community'), false)
 })

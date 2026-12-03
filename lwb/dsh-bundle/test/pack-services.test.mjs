@@ -473,6 +473,26 @@ test('stopping a pack cancels its HTTP and explicit-signal AI operations only', 
 })
 
 
+/**
+ * The channel list is a host release, and a pack cannot discover it by trying:
+ * a refused name fails after a turn has already started. So it is published on
+ * the scope, and what is published must be exactly what `inbound` admits —
+ * otherwise a pack loads a channel that never answers.
+ */
+test('the admitted channels are published to packs, and every one of them is accepted', async (t) => {
+  const { first } = await setup(t)
+  const session = await first.sessions.create({ provider: 'deepseek-account', model: 'deepseek-flash' })
+  assert.deepEqual([...first.channels], ['feishu', 'wecom', 'qq'])
+  assert.equal(Object.isFrozen(first.channels), true)
+  for (const channel of first.channels) {
+    assert.deepEqual(
+      await first.sessions.inbound(session.id, { text: `来自 ${channel}`, channel, externalId: 'x' }),
+      { accepted: true },
+      `${channel} 发布了却没被 inbound 接受`,
+    )
+  }
+})
+
 test('a channel message keeps its own sender instead of claiming the owner typed it', async (t) => {
   const { first, calls } = await setup(t)
   const session = await first.sessions.create({ provider: 'deepseek-account', model: 'deepseek-flash' })

@@ -10,7 +10,8 @@
       "packs": [
         { "id": "spoken-video" },
         { "id": "ai-arena" },
-        { "id": "model-review" }
+        { "id": "model-review" },
+        { "id": "yuchi" }
       ]
     },
     "commercial": {
@@ -22,7 +23,7 @@
         { "id": "spoken-video" },
         { "id": "ai-arena" },
         { "id": "model-review" },
-        { "id": "yuchi", "source": "${LWB_COMMERCIAL_PACK_DIR}/packs/yuchi" }
+        { "id": "yuchi" }
       ]
     }
   }

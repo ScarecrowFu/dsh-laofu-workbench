@@ -63,44 +63,75 @@ test('the shipped manifest declares community as the default', async () => {
   assert.equal(manifest.default, 'community')
 })
 
+const OWNED_PACKS = new Set(['spoken-video', 'ai-arena', 'model-review', 'yuchi'])
+
 test('the community edition resolves only repository-owned packs', async () => {
   const manifest = await loadEditionManifest(PROJECT_ROOT)
   const edition = await resolveEdition(manifest, 'community', {
     projectRoot: PROJECT_ROOT,
-    ownedPacks: new Set(['spoken-video', 'ai-arena', 'model-review']),
+    ownedPacks: OWNED_PACKS,
   })
-  assert.deepEqual(edition.packs.map(pack => pack.id), ['spoken-video', 'ai-arena', 'model-review'])
+  assert.deepEqual(edition.packs.map(pack => pack.id), ['spoken-video', 'ai-arena', 'model-review', 'yuchi'])
   assert.equal(edition.packs[0].packageName, '@scitiger-ai/lwb-spoken-video')
   assert.equal(edition.productHome, 'LaofuWorkbench')
   assert.equal(edition.protocolScheme, 'lwb')
 })
 
-test('the commercial edition does not resolve without its pack source', async () => {
+// Every pack is repository-owned today, so both build inputs ship the same four
+// and neither needs the private checkout. A commercial pack returns by adding a
+// `source` entry to the commercial list alone.
+test('both shipped editions package the same repository-owned packs without a checkout', async () => {
   const manifest = await loadEditionManifest(PROJECT_ROOT)
+  for (const name of manifest.names) {
+    const edition = await resolveEdition(manifest, name, { projectRoot: PROJECT_ROOT, ownedPacks: OWNED_PACKS, env: {} })
+    assert.deepEqual(edition.packs.map(pack => pack.id), ['spoken-video', 'ai-arena', 'model-review', 'yuchi'])
+    assert.ok(edition.packs.every(pack => pack.source.startsWith(PROJECT_ROOT)), `${name} packages only this repository`)
+  }
+})
+
+test('a sourced pack makes the private checkout mandatory', async (t) => {
+  const root = await temporaryRoot(t)
+  await writePack(root, { id: 'pack-one', packageName: '@acme/pack-one', directory: 'lwb/packs/pack-one' })
+  await writeProjectManifest(root, {
+    schemaVersion: 1,
+    default: 'community',
+    editions: {
+      community: editionFixture(),
+      commercial: editionFixture({ packs: [{ id: 'pack-one' }, { id: 'private-one', source: '${LWB_COMMERCIAL_PACK_DIR}/packs/private-one' }] }),
+    },
+  })
+  const manifest = await loadEditionManifest(root)
   await assert.rejects(
-    resolveEdition(manifest, 'commercial', {
-      projectRoot: PROJECT_ROOT,
-      ownedPacks: new Set(['spoken-video', 'ai-arena', 'model-review']),
-      env: {},
-    }),
+    resolveEdition(manifest, 'commercial', { projectRoot: root, ownedPacks: new Set(['pack-one']), env: {} }),
     (error) => error instanceof LwbEditionError && /LWB_COMMERCIAL_PACK_DIR/u.test(error.message),
   )
 })
 
-test('the commercial edition resolves a private pack from its pinned source', async (t) => {
+test('a sourced pack resolves from its pinned checkout', async (t) => {
   const root = await temporaryRoot(t)
+  await writePack(root, { id: 'pack-one', packageName: '@acme/pack-one', directory: 'lwb/packs/pack-one' })
   const commercial = join(root, 'commercial-checkout')
-  const yuchi = await writePack(root, { id: 'yuchi', packageName: '@acme/yuchi', directory: 'commercial-checkout/packs/yuchi' })
-  const manifest = await loadEditionManifest(PROJECT_ROOT)
+  const privateOne = await writePack(root, {
+    id: 'private-one',
+    packageName: '@acme/private-one',
+    directory: 'commercial-checkout/packs/private-one',
+  })
+  await writeProjectManifest(root, {
+    schemaVersion: 1,
+    default: 'community',
+    editions: {
+      community: editionFixture(),
+      commercial: editionFixture({ packs: [{ id: 'pack-one' }, { id: 'private-one', source: '${LWB_COMMERCIAL_PACK_DIR}/packs/private-one' }] }),
+    },
+  })
+  const manifest = await loadEditionManifest(root)
   const edition = await resolveEdition(manifest, 'commercial', {
-    projectRoot: PROJECT_ROOT,
-    ownedPacks: new Set(['spoken-video', 'ai-arena', 'model-review']),
+    projectRoot: root,
+    ownedPacks: new Set(['pack-one']),
     env: { LWB_COMMERCIAL_PACK_DIR: commercial },
   })
-  assert.deepEqual(edition.packs.map(pack => pack.id), ['spoken-video', 'ai-arena', 'model-review', 'yuchi'])
-  assert.equal(edition.packs[3].source, await realpath(yuchi))
-  assert.equal(edition.productHome, 'LaofuWorkbench')
-  assert.equal(edition.protocolScheme, 'lwb')
+  assert.deepEqual(edition.packs.map(pack => pack.id), ['pack-one', 'private-one'])
+  assert.equal(edition.packs[1].source, await realpath(privateOne))
 })
 
 test('a source-less pack must be owned by this repository', async (t) => {

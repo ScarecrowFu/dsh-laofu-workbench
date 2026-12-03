@@ -24,9 +24,10 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import {
-  artifactDirectory, probeDownload, resolveBuildNumber, resolveCommercialPackDir,
+  artifactDirectory, editionNeedsCommercialPackDir, probeDownload, resolveBuildNumber, resolveCommercialPackDir,
   resolveEditionName, resolveElectronMirror, resolveHostTarget, resolveTargetArch,
 } from '../lwb/desktop/package-inputs.mjs'
+import { loadEditionManifest } from '../lwb/desktop/editions.mjs'
 import { artifactSnapshot, reportArtifacts } from '../lwb/desktop/package-report.mjs'
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -60,7 +61,8 @@ Options:
   -h, --help             show this message
 
 Environment:
-  LWB_COMMERCIAL_PACK_DIR   commercial pack checkout; discovered beside this repository when unset
+  LWB_COMMERCIAL_PACK_DIR   commercial pack checkout; only read when the edition names one, and
+                            discovered beside this repository when unset
   LWB_DESKTOP_BUILD_NUMBER  test build number; the local date is used when unset
   LWB_DESKTOP_TARGET_ARCH   same as --arch, and what the option sets
   ELECTRON_MIRROR           Electron download source; only probed when unset
@@ -111,7 +113,7 @@ async function resolveInputs(values, manifest) {
   // another host needs the requested architecture to be valid, not buildable.
   const arch = resolveTargetArch(targetPlatform, values.arch, hostMatches ? process.arch : undefined)
   const target = resolveHostTarget(targetPlatform, arch)
-  const pack = edition === 'commercial'
+  const pack = editionNeedsCommercialPackDir(await loadEditionManifest(PROJECT_ROOT), edition)
     ? resolveCommercialPackDir({
       env: process.env,
       projectRoot: PROJECT_ROOT,

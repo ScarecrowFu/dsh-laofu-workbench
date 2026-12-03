@@ -1,6 +1,6 @@
 # 场景能力包契约
 
-能力包是运行时组合的 DSH 插件。基础 Profile 不依赖具体业务包，公开仓库包含 `spoken-video` 和 `ai-arena`。业务流程见[口播指南](spoken-video.md)与[AI 竞技台](ai-arena.md)，最小代码示例见[开发入门](develop-a-pack.md)。
+能力包是运行时组合的 DSH 插件。基础 Profile 不依赖具体业务包，公开仓库包含 `spoken-video`、`ai-arena`、`model-review` 与 `yuchi`。业务流程见[口播指南](spoken-video.md)、[AI 竞技台](ai-arena.md)与[鱼池](yuchi/README.md)，最小代码示例见[开发入门](develop-a-pack.md)。
 
 ## 注册与生命周期
 
@@ -56,9 +56,9 @@ npm run pack:remove -- pack-id
 | `requiredServices` | 逻辑服务，如 tts、subtitle、cover-image |
 | `providers` | 支持 official、ats、custom 来源 |
 | `entitlements` | ATS 权益声明，不授予权限 |
-| `access` | `{ account: 'lwb', membershipRequired: true }` 启用 Host 会员校验 |
+| `access` | `{ account: 'lwb', membershipRequired: true }` 启用 Host 会员校验；当前四个随包能力包都没有声明它 |
 
-Host 对会员包加载和业务请求校验 ATS 会员状态；菜单禁用只是反馈。声明与本地校验不替代云端计费授权，也不能把任意 JavaScript 插件变成沙箱。接入见[账号与服务契约](40-lwb-account-model-and-media-services.md)。
+Host 对声明了 `access` 的能力包在加载和业务请求时校验 ATS 会员状态；菜单禁用只是反馈。声明与本地校验不替代云端计费授权，也不能把任意 JavaScript 插件变成沙箱。接入见[账号与服务契约](40-lwb-account-model-and-media-services.md)。
 
 Host 通过 `registerLwbPack(ctx, manifest)` 或 `lwbPackRegistry.register(manifest)` 注册；Browser 声明 `inject: ['lwbPackClient']`，两者均由 `ctx.effect()` 托管释放：
 
@@ -87,12 +87,15 @@ Host 声明 `lwbPackServices`，用 `getLwbPackScope(ctx, manifest)` 或 `ctx.lw
 | `withAgent(operation, signal?)` | 创建、使用、释放包内原生 Agent |
 | `sessions.create/resume/get` | 管理包自有会话，登记归属 |
 | `sessions.inbound(sessionId, message)` | 把外部渠道消息投进包自有会话，来源保留在消息记录里 |
+| `channels` | 宿主接受的外部渠道名（`PACK_CHANNELS`），供包在加载时校验 |
 | `sessions.adopt(agent)` | 接管自行创建的原生根会话，cwd 须等于包工作区 |
 | `assertAgent(agent)` | 工具调用验证包目录归属 |
 | `credentials` | 包命名空间内的业务凭据 |
 | `settings(name, schema)` | 独立 JSON 设置，串行原子写入，加入卸载屏障 |
 
 根会话发布工作前须登记归属；自行创建用 `sessions.adopt`。内部根 Agent 挂载 standard 预设及 workspace-write 权限，子代理继承原生边界。这提供归属与调度隔离，不保证不能读取工作区外文件。
+
+`sessions.inbound` 只接受 `channels` 列出的渠道名，其余报「消息渠道无效。」。加渠道属于宿主发版：包侧自查没有意义，因为旧宿主不会承认它，所以包应在加载时比对自己的渠道表与 `scope.channels`，不一致就拒绝加载（或降级掉该渠道），而不是等到第一条消息被拒。不要手抄这份清单，手抄的副本在宿主加渠道后不会更新。
 
 场景模型可跟随 DSH 或独立选已有路由；新任务捕获选择，运行中不随设置变化。认证由 DSH 适配器处理。已声明且确定缺失的凭据引用会提示并使调度轮次预检失败；未声明引用的账号、设备、OAuth 路由和探测报错按未知处理，不拦截。`executionStatus` 只判断选择存在，不表示联网或认证成功。TTS、ASR、封面凭据独立于文本模型。
 
@@ -136,9 +139,9 @@ h('article', { onPointerDownCapture: () => focusSession(run.sessionId) },
 - 没给，就没有"缺省交给上游下载"这回事：bundle 解析出 `playwright-core` 自己会用的那颗 Chromium，生成一个两行 shim（`exec <binary> --no-sandbox "$@"`）放进 `pack-state/browser/chromium-nosandbox.sh`，把 shim 当 `executablePath` 传下去。内容没变就不重写，权限固定 `0o755`。
 - Windows 跳过（`.cmd` 没法被 provider 那样 exec，且那边不撞这个沙箱问题）；任何一步失败返回 `undefined`，让 provider 用它自己的默认值——一个可能崩的浏览器，强过一条起不来的会话。
 
-为什么要包一层：`@playwright/mcp` 默认 `chromiumSandbox: true`，而 Playwright 自己的 API 默认 `false`。从 Node 子进程拉起浏览器时，那个沙箱在这里初始不起来（`sandbox initialization failed: Operation not permitted`），GPU 与 network 服务接连倒下，渲染进程收 `SIGSEGV`，调用方只看到 `browserBackend.callTool: Target crashed`。该开的开关 MCP 自己有（`--no-sandbox`），但 `BrowserMcpConfig` 没有转发 args 的字段，它还会把所有 `PLAYWRIGHT_MCP_*` 变量清成空串再 spawn——而 MCP 的 `envToBoolean('')` 返回 `undefined`，等于没设。`executablePath` 是唯一能碰到命令行的口子，所以开关搭在 shim 上进来。代价是浏览器进程沙箱被关掉，这是产品决策，记录在商业包 `docs/yuchi-p2-plan.md` §7。
+为什么要包一层：`@playwright/mcp` 默认 `chromiumSandbox: true`，而 Playwright 自己的 API 默认 `false`。从 Node 子进程拉起浏览器时，那个沙箱在这里初始不起来（`sandbox initialization failed: Operation not permitted`），GPU 与 network 服务接连倒下，渲染进程收 `SIGSEGV`，调用方只看到 `browserBackend.callTool: Target crashed`。该开的开关 MCP 自己有（`--no-sandbox`），但 `BrowserMcpConfig` 没有转发 args 的字段，它还会把所有 `PLAYWRIGHT_MCP_*` 变量清成空串再 spawn——而 MCP 的 `envToBoolean('')` 返回 `undefined`，等于没设。`executablePath` 是唯一能碰到命令行的口子，所以开关搭在 shim 上进来。代价是浏览器进程沙箱被关掉，这是产品决策，不是疏漏：一个起不来的会话不算更安全。
 
-`sessions.inbound(sessionId, message)` 把一条外部渠道消息投进包自有会话。它不走 `sessionController.prompt`：那条路径把来源固定写成 `user-rpc`，会声称消息是用户在工作台里打的。入站消息在 Host 内构造 `user/message`，沿用 LWB 唯一的自有来源 `kind: 'lwb'`，渠道信息放在同一对象里（`channel` / `externalId` / `messageId`），渠道重投与"她当时不在线"因此可判定。只接受文本；附件必须由适配器先落进包工作区。来源不是 `user` 的消息不会被技能触发扫描命中，这是刻意的：渠道里来的字不能当成本地指令。
+`sessions.inbound(sessionId, message)` 把一条外部渠道消息投进包自有会话。它不走 `sessionController.prompt`：那条路径把来源固定写成 `user-rpc`，会声称消息是用户在工作台里打的。入站消息在 Host 内构造 `user/message`，来源用 `kind: 'user'`（他就是用户在别的设备上打字，会话里显示为本人的气泡而不是折叠的请求行），渠道信息放在同一对象里（`channel` / `externalId` / `messageId`），渠道重投与"她当时不在线"因此可判定。只接受文本；附件必须由适配器先落进包工作区。来源不是 `user` 的消息不会被技能触发扫描命中，这是刻意的：渠道里来的字不能当成本地指令。
 
 `SessionController.prompt` 本身不因此改动。`createUserMessage` 是 `@deepseek-ai/dsh-llm` 的公开导出，已列入基座复核项。
 

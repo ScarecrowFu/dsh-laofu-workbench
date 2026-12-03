@@ -82,7 +82,7 @@ npm run package:oneclick -- --community --release
 
 | 输入 | 解析规则 |
 | --- | --- |
-| `LWB_COMMERCIAL_PACK_DIR` | 未设置时按 `../dsh-laofu-workbench-commercial`、`../laofu-commercial-pack` 顺序探测；显式设置的值不合法时直接失败，不会静默降级成 community |
+| `LWB_COMMERCIAL_PACK_DIR` | 只在该构建输入的能力包清单里出现 `${LWB_COMMERCIAL_PACK_DIR}` 时才读取（当前没有）。未设置时按 `../dsh-laofu-workbench-commercial`、`../laofu-commercial-pack` 顺序探测；显式设置的值不合法时直接失败，不会静默降级 |
 | `LWB_DESKTOP_BUILD_NUMBER` | 未设置时用本地日期 `YYYYMMDD`；环境里的 `GITHUB_RUN_NUMBER` 次之 |
 | `LWB_DESKTOP_TARGET_ARCH` / `--arch` | 未指定时跟随构建机；Windows 恒为 x64。macOS 的 `x64` 可在 Intel 上原生构建，也可在 Apple Silicon 上经 Rosetta 构建 |
 | `ELECTRON_MIRROR` | 未设置时先探测 `github.com`；不可达才切到 `https://cdn.npmmirror.com/binaries/electron/`（`LWB_ELECTRON_MIRROR=off` 可关掉探测） |
@@ -268,15 +268,15 @@ npm run snapshot:product -- --dry-run         # 只报告将写入什么
 当前阶段发布便携版测试包，不需要安装器或管理员权限。缺少正式发行证书时，可构建未签名便携包：
 
 ```bash
-# 官方完整发行版需要私有会员能力包源码
-LWB_COMMERCIAL_PACK_DIR=/absolute/path/to/commercial-pack npm run package:desktop:official -- --unsigned --portable
+# 官方完整发行版：四个能力包都在本仓库，不需要私有 checkout
+npm run package:desktop:official -- --unsigned --portable
 ```
 
 也可以显式构建便携版（正式签名环境仍需配置）：
 
 ```bash
 npm run package:desktop:portable                 # 公开源码开发包
-LWB_COMMERCIAL_PACK_DIR=/absolute/path/to/commercial-pack npm run package:desktop:official -- --portable
+npm run package:desktop:official -- --portable    # 官方发行版，同上
 ```
 
 Windows 产物是启动器 + 应用压缩包组成的绿色 `.zip`（解压后双击 `Laofu Workbench.exe`），macOS 产物是包含 `.app` 的 `.zip`，不生成 NSIS 安装器或 DMG。程序数据写入用户数据目录，不要求把压缩包目录作为可写目录。未签名模式不读取签名环境文件，不调用 Apple 公证或 Windows 签名硬件。macOS 原生组件使用临时 ad-hoc 签名满足对应架构的加载要求，不代表 Developer ID 签名或公证；首次打开仍可能受到 Gatekeeper 或 SmartScreen 提示。
@@ -289,9 +289,9 @@ Windows 官方发行版在商业私有仓库的自托管 Windows x64 Runner 上�
 
 ```bash
 export LWB_DESKTOP_BUILD_NUMBER=20261003
-LWB_COMMERCIAL_PACK_DIR=/absolute/path/to/commercial-pack npm run package:desktop:official -- --unsigned --portable --release --arch arm64
+npm run package:desktop:official -- --unsigned --portable --release --arch arm64
 node scripts/collect-desktop-artifacts.mjs --edition commercial --target mac-arm64
-LWB_COMMERCIAL_PACK_DIR=/absolute/path/to/commercial-pack npm run package:desktop:official -- --unsigned --portable --release --arch x64
+npm run package:desktop:official -- --unsigned --portable --release --arch x64
 node scripts/collect-desktop-artifacts.mjs --edition commercial --target mac-x64
 ```
 
@@ -307,19 +307,20 @@ node scripts/collect-desktop-artifacts.mjs --edition commercial --target mac-x64
 
 | 构建输入 | 产品名 | 数据根 | 协议 | 随带能力包 |
 | --- | --- | --- | --- | --- |
-| `community` | Laofu Workbench | `LaofuWorkbench` | `lwb://` | 本仓库自有的 `spoken-video`、`ai-arena`、`model-review` |
-| `commercial`（官方发行） | Laofu Workbench | `LaofuWorkbench` | `lwb://` | 公开包加上 `yuchi`，源码由 `LWB_COMMERCIAL_PACK_DIR/packs/yuchi` 指定 |
+| `community` | Laofu Workbench | `LaofuWorkbench` | `lwb://` | 本仓库自有的 `spoken-video`、`ai-arena`、`model-review`、`yuchi` |
+| `commercial`（官方发行） | Laofu Workbench | `LaofuWorkbench` | `lwb://` | 同上。当前没有商业专属能力包；将来新增的包由清单里的 `source` 指到私有 checkout |
 
 ```bash
-LWB_COMMERCIAL_PACK_DIR=/absolute/path/to/commercial-pack npm run package:plan -- --edition commercial
-LWB_COMMERCIAL_PACK_DIR=/absolute/path/to/commercial-pack npm run package:desktop:official
+npm run package:plan -- --edition commercial
+npm run package:desktop:official
 ```
 
 规则：
 
 - 未声明 `source` 的能力包必须由本仓库拥有：目录在 `lwb/packs/<id>`，且 `lwb-pack.json` 已被 Git 跟踪。`lwb/packs/` 下出现非本仓库的目录时打包直接失败，提示改用 `npm run pack:install` 登记。
-- 声明了 `source` 的能力包是构建方给出的绝对目录，用 `${VARIABLE}` 固定到具体 checkout。会员包源码因此不必进入本仓库：官方发行版是**同一个内核加额外的会员能力包**，不需要第二份工作台内核。
-- 商业 checkout（`LWB_COMMERCIAL_PACK_DIR`，未设置时取本仓库旁边的 `dsh-laofu-workbench-commercial`）本身不是能力包，每个商业包放在它的 `packs/<id>` 下；识别依据只是 `packs/` 目录存在。哪些包属于商业版只由 `editions.json` 决定，宿主代码不写死任何商业包 id。
+- 声明了 `source` 的能力包是构建方给出的绝对目录，用 `${VARIABLE}` 固定到具体 checkout。商业包源码因此不必进入本仓库：官方发行版是**同一个内核加额外能力包**，不需要第二份工作台内核。
+- **只有声明了 `${LWB_COMMERCIAL_PACK_DIR}` 的构建输入才需要私有 checkout。** `scripts/package-desktop.mjs` 从清单判断，不看构建输入的名字；清单里没有这条引用时，连同 `LWB_COMMERCIAL_PACK_DIR` 一起被忽略，构建机不需要那个目录。当前两个构建输入都不需要。
+- 商业 checkout（`LWB_COMMERCIAL_PACK_DIR`，未设置时取本仓库旁边的 `dsh-laofu-workbench-commercial`）本身不是能力包，每个商业包放在它的 `packs/<id>` 下；识别依据只是 `packs/` 目录存在。哪些包属于商业版只由 `editions.json` 决定，宿主代码不写死任何商业包 id。当今这份 checkout 里没有 `packs/`，开发态因此不会额外发现任何包，属于正常状态。
 - 只有清单列出的能力包会被复制进产物。版本解析在打包环境校验之前完成，所以包集合写错时不需要签名资料就会失败。
 - 每个能力包在打包时用宿主加载能力包时的同一套规则校验（`inspectLwbPack`），运行时会被拒绝的包无法进入产物。
 - 构建 id 只由上游 commit、版本名、清单内能力包内容和依赖锁决定。能力包按 id 计入，因此同一份商业包换一个 checkout 目录不会改变构建 id。
@@ -328,12 +329,14 @@ LWB_COMMERCIAL_PACK_DIR=/absolute/path/to/commercial-pack npm run package:deskto
 
 ### 调整能力包的公开 / 商业归属
 
-一个包属于公开还是商业，由三处一起决定：源码所在仓库（决定许可证）、`editions.json`（决定随带范围）、`lwb-pack.json` 的 `access`（决定是否要求会员）。商业包一律要求会员。调整归属不需要改宿主代码：
+一个包属于公开还是商业，由三处一起决定：源码所在仓库（决定许可证）、`editions.json`（决定随带范围）、`lwb-pack.json` 的 `access`（决定是否要求会员）。新增的商业包一律要求会员。调整归属不需要改宿主代码：
 
 | 方向 | 操作 |
 |---|---|
 | 公开 → 商业 | 目录从 `lwb/packs/<id>` 移到商业 checkout 的 `packs/<id>`，`package.json` 的 `license` 改为 `UNLICENSED`；`editions.json` 里从 `community` 移除，`commercial` 中该项加上 `"source": "${LWB_COMMERCIAL_PACK_DIR}/packs/<id>"`；清单加上 `"access": {"account": "lwb", "membershipRequired": true}` |
 | 商业 → 公开 | 反向操作：目录移入 `lwb/packs/<id>` 并由 Git 跟踪，`license` 改为本仓库许可证，`editions.json` 两个构建输入都列出且不写 `source`，清单删除 `access`；同步本文、README 与[许可证说明](licensing-and-commercial-use.md)的能力包表格 |
+
+`yuchi` 于 2026-11-20 走的就是「商业 → 公开」这条：四个能力包现在都随两个构建输入发行，都不要求会员。`commercial` 构建输入保留下来，是留给下一个商业包的插槽。
 
 包数据按 id 存放在 `pack-state/workspaces/<id>/`，归属调整不影响已有数据。开发机上若 `lwb/local/current/packs.json` 还登记着旧的源码路径，用 `npm run pack:remove -- <id>` 清掉，让市场重新发现。
 
