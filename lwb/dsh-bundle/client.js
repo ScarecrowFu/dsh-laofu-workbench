@@ -3126,6 +3126,102 @@ window.__ModuleLoader__.load({
       }, 'lwb: unified workbench shell');
     }
 
+    /* ------------------------------------------------------- shared pack UI */
+
+    /**
+     * Behaviour packs share, without their markup.
+     *
+     * Each pack had rewritten the same four rules around its own dialog: focus
+     * moves into the panel and returns to whatever opened it, Tab cycles inside
+     * it, Escape answers "no", and a second request while one is pending is
+     * answered false rather than stacking a second dialog. None of that is what
+     * a dialog *looks* like, which is why it can be shared while the pack keeps
+     * its own markup and styles — the three dialogs differ on purpose.
+     *
+     * A pack reaches this through the module table:
+     * `const { ui } = require('@scitiger-ai/lwb-dsh-bundle')`.
+     */
+    const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+
+    /** Move focus one stop inside `panel`, wrapping at both ends. */
+    function cycleFocus(panel, backwards) {
+      const stops = panel ? [...panel.querySelectorAll(FOCUSABLE)].filter(node => node.offsetParent !== null || node === document.activeElement) : []
+      if (!stops.length) return false
+      const at = stops.indexOf(document.activeElement)
+      if (backwards) (at <= 0 ? stops.at(-1) : stops[at - 1]).focus()
+      else (at === -1 || at === stops.length - 1 ? stops[0] : stops[at + 1]).focus()
+      return true
+    }
+
+    /**
+     * Modal behaviour for a pack's own dialog.
+     *
+     * @returns `confirm(options)` answering a promise, the current `request`, a
+     *   `resolve(result)` for the pack's buttons, and `panelProps` to spread on
+     *   the dialog element.
+     */
+    function useDialog() {
+      const [request, setRequest] = React.useState(null)
+      const pending = React.useRef(null)
+      const opener = React.useRef(null)
+      const panel = React.useRef(null)
+
+      React.useEffect(() => () => { pending.current?.(false); pending.current = null }, [])
+
+      const resolve = React.useCallback(result => {
+        const settle = pending.current
+        pending.current = null
+        setRequest(null)
+        settle?.(result)
+      }, [])
+
+      const confirm = React.useCallback((options = {}) => {
+        // One dialog at a time: a second request answered `false` is better than
+        // two stacked panels whose answers race each other.
+        if (pending.current) return Promise.resolve(false)
+        opener.current = document.activeElement
+        return new Promise(settle => { pending.current = settle; setRequest({ ...options }) })
+      }, [])
+
+      React.useEffect(() => {
+        if (!request) return undefined
+        panel.current?.focus?.()
+        return () => { opener.current?.focus?.() }
+      }, [request])
+
+      const onKeyDown = React.useCallback(event => {
+        if (event.key === 'Escape') { event.preventDefault(); resolve(false); return }
+        if (event.key !== 'Tab') return
+        if (cycleFocus(panel.current, event.shiftKey)) event.preventDefault()
+      }, [resolve])
+
+      const panelProps = React.useMemo(() => ({
+        ref: panel,
+        role: 'dialog',
+        'aria-modal': true,
+        tabIndex: -1,
+        onKeyDown,
+      }), [onKeyDown])
+
+      return { confirm, request, resolve, panelProps }
+    }
+
+    /** Browser-to-pack calls, so a pack does not restate the envelope check. */
+    function packApi(namespace) {
+      return async (method, request) => {
+        const response = await services.connection.rpc.call('/api', `${namespace}/${method}`, { args: request === undefined ? {} : { request } })
+        if (!response?.ok) throw new Error(response?.error?.message || '服务请求失败。')
+        return response.value
+      }
+    }
+
+    exports.ui = {
+      /** Bumped only when a returned shape changes; a pack may branch on it. */
+      version: 1,
+      api: packApi,
+      useDialog,
+    }
+
     // The right Sidebar and the workspace-files namespace are looked up at use
     // time, not declared here: a composition without either must still boot the
     // workbench, and the artifact panel says so instead of blocking the shell.
