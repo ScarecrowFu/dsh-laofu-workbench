@@ -139,6 +139,11 @@ export class SpokenVideoPublishHost {
   constructor({ background = (work) => work, projectsStore, credentials, account, connectionSettings, packageExecutor, fetch = globalThis.fetch, environment = process.env, pollIntervalMs = 1500, maxPollMs = 15 * 60 * 1000 } = {}) {
     if (!projectsStore) throw new Error('SpokenVideoPublishHost requires projectsStore.')
     this.background = background
+    // Which host instance wrote a task. Recovery asks this instead of guessing
+    // from a clock: a status read can land between the durable write and the run
+    // starting, and anything time-based either fails that task as "interrupted by
+    // a restart" or leaves a real orphan alive.
+    this.instance = randomUUID()
     this.projectsStore = projectsStore
     this.account = account
     this.credentials = credentials || null
@@ -258,6 +263,7 @@ export class SpokenVideoPublishHost {
     const settings = await this.status()
     const task = {
       id: randomUUID(), projectId: id, projectTitle: detail.title, account: detail.account || null,
+      owner: this.instance,
       status: 'queued', phase: 'agent', error: null, expectedRevision, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), completedAt: null,
       sourceSnapshot: { script: detail.artifacts?.script?.data, topic: detail.artifacts?.topic?.data, video: detail.artifacts?.video?.data },
       imageProvider: settings.configured ? { provider: settings.provider, model: settings.model, ...(settings.provider === 'lwb' ? { lwbUserId: settings.providers.lwb.credential.userId } : {}) } : null, coverErrors: {},
@@ -287,7 +293,11 @@ export class SpokenVideoPublishHost {
     let changed = false
     const now = new Date().toISOString()
     for (const task of data.tasks) {
-      if (['queued', 'running'].includes(task.status) && !this.active.has(task.id)) {
+      // Ours, and possibly not yet in `active`: leave it alone. Anything else in a
+      // live state was left behind by a process that is gone, including tasks
+      // written by hosts that predate this field.
+      const ours = task.owner === this.instance
+      if (['queued', 'running'].includes(task.status) && !ours && !this.active.has(task.id)) {
         task.status = 'failed'; task.phase = 'failed'; task.error = '应用重启中断了发布包装任务，请重试。'; task.updatedAt = now; task.completedAt = now; changed = true
       }
     }

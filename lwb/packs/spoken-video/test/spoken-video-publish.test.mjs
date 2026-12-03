@@ -819,3 +819,22 @@ test('publish thumbnails are small real frames and failed extraction can recover
   assert.equal((await host.readAsset(currentAgent, { projectId: project.id, kind: 'video' })).mediaType, 'video/mp4')
   await assert.rejects(host.readAsset(currentAgent, { projectId: project.id, kind: '../../outside' }), /类型无效/u)
 })
+
+test('a status read never reaps this host instance\'s own task as a restart leftover', async (t) => {
+  const cwd = await workspace(t)
+  const store = new SpokenVideoProjectStore()
+  const currentAgent = agent(cwd)
+  const project = await projectAtQc(currentAgent, store)
+  const host = publishHost({ store, executor: () => new Promise(() => {}) })
+  const started = await host.startPackaging(currentAgent, { projectId: project.id, expectedRevision: project.revision })
+
+  // The window that used to be a bug: the task is durably written before its run
+  // registers itself, and a status read landing in between concluded "interrupted
+  // by a restart". Recovery now asks which instance wrote the task, not whether it
+  // has been scheduled yet — so clearing `active` (what the run has not done yet)
+  // must still leave the task alone.
+  host.active.delete(started.id)
+  const listed = await host.task(currentAgent, { taskId: started.id })
+  assert.equal(listed.status, 'queued')
+  assert.equal(listed.error, null)
+})
