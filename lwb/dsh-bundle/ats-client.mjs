@@ -12,6 +12,37 @@ function normalizeBaseUrl(value) {
 }
 function errorWithCode(message, code, status) { const error = new Error(message); error.code = code; if (status) error.status = status; return error }
 
+/** 普通 JSON 请求的响应上限。 */
+const SERVICE_REQUEST_TIMEOUT_MS = 120_000
+/**
+ * 媒体上传（`/api/v1/media/audio-uploads`）的响应上限。
+ *
+ * 这一路上传的是整段 WAV：一段 350 秒的配音就有 16–17 MB，走的是同一条
+ * `request()`。用 120 秒的普通上限时，音频一长就在上传途中被中止，字幕
+ * 随之失败——而这段音频本来是能传完的。上传单独放宽，且只影响上传。
+ */
+const SERVICE_UPLOAD_TIMEOUT_MS = 10 * 60 * 1000
+const UPLOAD_PATH = /^\/api\/v1\/media\/audio-uploads$/u
+function serviceTimeoutFor(path) { return UPLOAD_PATH.test(path) ? SERVICE_UPLOAD_TIMEOUT_MS : SERVICE_REQUEST_TIMEOUT_MS }
+function timeoutMessage(path) {
+  const seconds = Math.round(serviceTimeoutFor(path) / 1000)
+  return UPLOAD_PATH.test(path)
+    ? `音频上传超过 ${seconds} 秒仍未完成，请检查网络后重试。`
+    : `LWB 服务超过 ${seconds} 秒未响应，请稍后重试。`
+}
+/**
+ * undici 把超时压成一个只有英文原文的 DOMException，直接抛出去会让界面
+ * 出现「The operation was aborted due to timeout」这种无从下手的提示。
+ *
+ * 只认**超时**本身：`TimeoutError` 或明确写着 timeout 的中止原因。普通
+ * `AbortError` 不算——登出、账号切换、能力包停止都会中止在途请求，把那些
+ * 也报成「超时」会把人引到错误的方向。其余错误同样保持原样。
+ */
+function serviceTimeoutError(path, error) {
+  const timedOut = error?.name === 'TimeoutError' || /aborted due to timeout/iu.test(String(error?.message || ''))
+  return timedOut ? errorWithCode(timeoutMessage(path), 'LWB_ATS_SERVICE_TIMEOUT') : error
+}
+
 function normalizePublicPackage(value) {
   if (!value || typeof value !== 'object') return null
   const packageValue = value
@@ -183,7 +214,15 @@ export class LwbAtsClient {
         const headers = new Headers(init.headers)
         headers.set('authorization', `Bearer ${credential.apiKey}`)
         if (typeof init.body === 'string') headers.set('content-type', 'application/json')
-        const response = await this.fetch(`${this.baseUrl}${path}`, { ...init, headers, signal: AbortSignal.any([boundSignal, AbortSignal.timeout(120000)]), redirect: 'error' })
+        let response
+        try {
+          response = await this.fetch(`${this.baseUrl}${path}`, { ...init, headers, signal: AbortSignal.any([boundSignal, AbortSignal.timeout(serviceTimeoutFor(path))]), redirect: 'error' })
+        } catch (error) {
+          // A logout or a superseded generation aborts on purpose; that keeps its
+          // own meaning. Only a genuine timeout becomes the actionable message.
+          assertCurrent()
+          throw serviceTimeoutError(path, error)
+        }
         assertCurrent()
         let value; try { value = await response.json() } catch { throw errorWithCode('LWB 服务返回了无效数据。', 'LWB_ATS_PROTOCOL_ERROR') }
         assertCurrent()
@@ -235,4 +274,4 @@ function assertServicePath(service, path, method) {
   }
   if (!rules[service]?.some(([verb, pattern]) => verb === method.toUpperCase() && pattern.test(path))) throw errorWithCode('能力包请求了不允许的 LWB 服务路径。', 'LWB_ATS_SERVICE_SCOPE')
 }
-export { DEFAULT_BASE_URL, SESSION_REF, normalizeBaseUrl, normalizePublicPackage, normalizePublicPlan }
+export { DEFAULT_BASE_URL, SESSION_REF, SERVICE_REQUEST_TIMEOUT_MS, SERVICE_UPLOAD_TIMEOUT_MS, normalizeBaseUrl, normalizePublicPackage, normalizePublicPlan, serviceTimeoutFor }

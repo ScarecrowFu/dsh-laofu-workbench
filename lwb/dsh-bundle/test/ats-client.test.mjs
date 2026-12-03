@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LwbAtsClient } from '../ats-client.mjs'
+import { LwbAtsClient, SERVICE_REQUEST_TIMEOUT_MS, SERVICE_UPLOAD_TIMEOUT_MS, serviceTimeoutFor } from '../ats-client.mjs'
 
 function response(status, value) { return { ok: status >= 200 && status < 300, status, json: async () => value } }
 function setup(fetch) {
@@ -192,4 +192,48 @@ test('orderStatus queries the authenticated order endpoint', async () => {
   assert.deepEqual(await client.orderStatus('123'), { status: 'paid', terminal: true, shouldRefreshAccount: true, paidAt: '2026-09-27T00:00:00.000Z' })
   assert.equal(calls[1][0], 'https://ats.example.test/api/orders/123')
   assert.equal(calls[1][1].headers.authorization, 'Bearer access')
+})
+
+test('audio uploads get a longer window than ordinary service requests', () => {
+  assert.equal(serviceTimeoutFor('/api/v1/media/audio-uploads'), SERVICE_UPLOAD_TIMEOUT_MS)
+  assert.equal(serviceTimeoutFor('/api/v1/subtitle/jobs'), SERVICE_REQUEST_TIMEOUT_MS)
+  assert.equal(serviceTimeoutFor('/api/v1/tts/jobs'), SERVICE_REQUEST_TIMEOUT_MS)
+  // A trailing query string must not silently fall back to the short window.
+  assert.equal(serviceTimeoutFor('/api/v1/media/audio-uploads?x=1'), SERVICE_REQUEST_TIMEOUT_MS)
+  assert.ok(SERVICE_UPLOAD_TIMEOUT_MS > SERVICE_REQUEST_TIMEOUT_MS)
+})
+
+test('a timed-out upload surfaces an actionable Chinese message instead of the undici text', async () => {
+  const { client } = setup(async (url) => {
+    if (url.endsWith('/catalog')) return response(200, catalog)
+    if (url.endsWith('/bootstrap')) return response(200, { application: 'lwb', userId: '7', credential: { apiKey: 'managed-key' } })
+    // undici rejects with a bare DOMException carrying only the English text.
+    const error = new Error('The operation was aborted due to timeout')
+    error.name = 'TimeoutError'
+    throw error
+  })
+  await client.writeSession(sessionFor('7'))
+  const handle = await client.openService('subtitle', { userId: '7' })
+  const failure = await handle.request('/api/v1/media/audio-uploads', { method: 'POST', body: new FormData() }).then(() => null, error => error)
+  assert.equal(failure.code, 'LWB_ATS_SERVICE_TIMEOUT')
+  assert.doesNotMatch(failure.message, /aborted due to timeout/iu)
+  assert.match(failure.message, /音频上传超过 600 秒/iu)
+  // The timeout is a client verdict, not a rejected key: credentials stay usable.
+  assert.equal(await client.serviceCredential().then(value => value.apiKey), 'managed-key')
+})
+
+test('an intentional abort is not reported as a timeout', async () => {
+  const { client } = setup(async (url) => {
+    if (url.endsWith('/catalog')) return response(200, catalog)
+    if (url.endsWith('/bootstrap')) return response(200, { application: 'lwb', userId: '7', credential: { apiKey: 'managed-key' } })
+    const error = new Error('This operation was aborted')
+    error.name = 'AbortError'
+    throw error
+  })
+  await client.writeSession(sessionFor('7'))
+  const handle = await client.openService('tts', { userId: '7' })
+  const failure = await handle.request('/api/v1/tts/jobs', { method: 'POST', body: '{}' }).then(() => null, error => error)
+  assert.equal(failure.code, undefined)
+  assert.equal(failure.name, 'AbortError')
+  assert.doesNotMatch(String(failure.message), /超时/u)
 })
