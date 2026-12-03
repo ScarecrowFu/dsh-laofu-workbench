@@ -10,8 +10,9 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { appendFile, mkdir, readFile, rename, stat, writeFile, readdir, rm } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rename, stat, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { SerialQueue, writeAtomic, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 
 const STATE_FILE = 'fish.json'
 const CARD_FILE = 'card.png'
@@ -257,6 +258,7 @@ export class YuchiStore {
     this.diaryDir = join(workspacePath, DIARY_DIR)
     this.state = null
     this.recovered = null
+    this.writes = new SerialQueue()
   }
 
   /** Load state, creating a workspace for a brand-new fish. */
@@ -289,10 +291,7 @@ export class YuchiStore {
 
   /** Atomic replace: a crash mid-write leaves the previous file intact. */
   async write(next) {
-    const body = `${JSON.stringify(next, null, 2)}\n`
-    const temporary = `${this.statePath}.tmp-${randomUUID()}`
-    await writeFile(temporary, body, { encoding: 'utf8', mode: 0o600 })
-    await rename(temporary, this.statePath)
+    await writeJsonAtomic(this.statePath, next)
     this.state = next
     return next
   }
@@ -313,9 +312,7 @@ export class YuchiStore {
 
   /** Writes happen one at a time, each on the state the previous one left. */
   queue(change) {
-    const operation = (this.pendingSave || Promise.resolve()).catch(() => {}).then(() => this.write(normalizeState(change(this.stateOf()))))
-    this.pendingSave = operation
-    return operation
+    return this.writes.run('state', () => this.write(normalizeState(change(this.stateOf()))))
   }
 
   /** Read one of the Markdown docs, or an empty string when it is not there. */
@@ -340,10 +337,7 @@ export class YuchiStore {
 
   async writeDoc(name, text) {
     const body = String(text ?? '')
-    const path = join(this.root, name)
-    const temporary = `${path}.tmp-${randomUUID()}`
-    await writeFile(temporary, body.endsWith('\n') || !body ? body : `${body}\n`, { encoding: 'utf8', mode: 0o600 })
-    await rename(temporary, path)
+    await writeAtomic(join(this.root, name), body.endsWith('\n') || !body ? body : `${body}\n`, { encoding: 'utf8' })
   }
 
   async removeDoc(name) {
@@ -360,9 +354,7 @@ export class YuchiStore {
   }
 
   async writeCard(buffer) {
-    const temporary = `${this.cardPath}.tmp-${randomUUID()}`
-    await writeFile(temporary, buffer, { mode: 0o600 })
-    await rename(temporary, this.cardPath)
+    await writeAtomic(this.cardPath, buffer)
   }
 
   async hasCard() {
@@ -380,11 +372,8 @@ export class YuchiStore {
    * The heartbeat appends while the user may be saving the same day by hand; without
    * a queue, a save that read the day before the append would erase that line.
    */
-  diarySerial(operation) {
-    const next = (this.pendingDiary || Promise.resolve()).catch(() => {}).then(operation)
-    this.pendingDiary = next
-    return next
-  }
+  /** Diary writes are one file per day; they queue on their own key. */
+  diarySerial(operation) { return this.writes.run('diary', operation) }
 
   /**
    * Append one line to a day's diary.
@@ -409,9 +398,7 @@ export class YuchiStore {
       const path = join(this.diaryDir, `${date}.md`)
       if (!body) { await rm(path, { force: true }); return '' }
       await mkdir(this.diaryDir, { recursive: true })
-      const temporary = `${path}.tmp-${randomUUID()}`
-      await writeFile(temporary, `${body}\n`, { encoding: 'utf8', mode: 0o600 })
-      await rename(temporary, path)
+      await writeAtomic(path, `${body}\n`, { encoding: 'utf8' })
       return `${body}\n`
     })
   }
