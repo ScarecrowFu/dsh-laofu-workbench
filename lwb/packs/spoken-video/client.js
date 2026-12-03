@@ -5,6 +5,8 @@ window.__ModuleLoader__.load({
     var exports = module.exports;
     const React = require('react');
     const { IconSettingsOutlineRegular, MarkdownText } = require('@deepseek-ai/dsh-client-ui-primitives');
+    // Dialog behaviour (pending guard, Escape, focus) is the host's; the look is ours.
+    const { ui } = require('@scitiger-ai/lwb-dsh-bundle');
     const h = React.createElement;
     let connection; let executionRemote; let executionStreams;
     let audioCaptionsHandoff = null;
@@ -1050,27 +1052,32 @@ window.__ModuleLoader__.load({
     }
     function Notice({ error }) { return error ? h('p', { className: 'sv-error', role: 'alert' }, error) : null; }
     /* 应用内确认对话框：复用宿主 lwb 对话框视觉体系（modal 遮罩 / 卡片 / 三类按钮），层级高于 sv-drawer。 */
+    /**
+     * The pack's own confirmation markup, driven by the host's dialog behaviour.
+     *
+     * The callback shape stays: twenty-four call sites read better as "ask, then
+     * do" than as an awaited branch, so only the state, the pending guard, Escape
+     * and focus moved out. Dismissing by clicking the backdrop is this pack's
+     * choice and stays here with the markup.
+     */
     function useSvConfirm() {
-      const [meta, setMeta] = React.useState(null);
-      React.useEffect(() => {
-        if (!meta) return undefined;
-        const onKey = (event) => { if (event.key === 'Escape') setMeta(null); };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-      }, [meta]);
-      const node = meta && h('div', { className: 'sv-confirm-backdrop', role: 'presentation', onClick: () => setMeta(null) },
-        h('div', { className: 'lwb-card lwb-pack-detail sv-confirm-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': meta.title, onClick: (event) => event.stopPropagation() },
+      const { confirm, request, resolve, panelProps } = ui.useDialog();
+      const ask = React.useCallback((options) => {
+        void confirm(options).then((ok) => { if (ok) options.onConfirm?.(); });
+      }, [confirm]);
+      const node = request && h('div', { className: 'sv-confirm-backdrop', role: 'presentation', onClick: () => resolve(false) },
+        h('div', { className: 'lwb-card lwb-pack-detail sv-confirm-card', 'aria-label': request.title, ...panelProps, onClick: (event) => event.stopPropagation() },
           h('div', { className: 'lwb-pack-detail-head' },
-            h('div', null, h('h2', { className: 'lwb-modal-title' }, meta.title), meta.copy ? h('p', { className: 'lwb-modal-copy' }, meta.copy) : null),
-            h('button', { type: 'button', className: 'lwb-detail-close', title: '取消', 'aria-label': '取消', onClick: () => setMeta(null) }, '×'),
+            h('div', null, h('h2', { className: 'lwb-modal-title' }, request.title), request.copy ? h('p', { className: 'lwb-modal-copy' }, request.copy) : null),
+            h('button', { type: 'button', className: 'lwb-detail-close', title: '取消', 'aria-label': '取消', onClick: () => resolve(false) }, '×'),
           ),
           h('div', { className: 'lwb-row-actions', style: { justifyContent: 'flex-end' } },
-            h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setMeta(null) }, '取消'),
-            h('button', { type: 'button', className: meta.danger ? 'lwb-danger-button' : 'lwb-primary-button', onClick: () => { const action = meta.onConfirm; setMeta(null); action(); } }, meta.confirm || '确认'),
+            h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => resolve(false) }, '取消'),
+            h('button', { type: 'button', className: request.danger ? 'lwb-danger-button' : 'lwb-primary-button', onClick: () => resolve(true) }, request.confirm || '确认'),
           ),
         ),
       );
-      return [node, setMeta];
+      return [node, ask];
     }
     function NeedPack() { return h('section', { className: 'sv-form' }, h('p', null, '正在准备能力包工作区…')); }
     function useProjects(packId) {
