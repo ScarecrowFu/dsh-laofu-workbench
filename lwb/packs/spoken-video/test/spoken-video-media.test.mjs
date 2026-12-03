@@ -599,6 +599,35 @@ test('re-uploads a reference audio whose asset is about to expire instead of reu
   assert.equal(uploads, 2)
 })
 
+test('an aborted service call reaches the user as a Chinese timeout message', async (t) => {
+  const cwd = await workspace(t)
+  const currentAgent = agent(cwd)
+  const host = lwbMediaHost({
+    projectsStore: new SpokenVideoProjectStore(),
+    lwbTestKey: 'sk-upload-timeout-message',
+    fetch: async (url) => {
+      const parsed = new URL(String(url))
+      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+        const error = new Error('The operation was aborted due to timeout')
+        error.name = 'TimeoutError'
+        throw error
+      }
+      throw new Error(`unexpected request: ${url}`)
+    },
+  })
+  const started = await host.startAudioTask(currentAgent, {
+    text: '这是一段用来验证超时提示已经中文化的测试文稿。',
+    title: '超时提示测试',
+    provider: 'lwb',
+    subtitleEnabled: false,
+  })
+  const finished = await waitForAudioTask(host, currentAgent, started.id)
+  assert.equal(finished.status, 'failed')
+  // The raw undici text is what used to reach the UI as "字幕生成失败：The operation…".
+  assert.doesNotMatch(String(finished.error), /aborted due to timeout/iu)
+  assert.match(String(finished.error), /上传超过 600 秒|超时/u)
+})
+
 test('maps LWB insufficient points to an actionable user-facing error', async (t) => {
   const cwd = await workspace(t)
   const currentAgent = agent(cwd)
@@ -627,6 +656,81 @@ test('maps LWB insufficient points to an actionable user-facing error', async (t
   assert.equal(finished.error, 'LWB 账户积分不足，请充值后重试，或切换到百炼 BYOK。')
   assert.equal(finished.subtitle.status, 'idle')
   assert.ok(!finished.error.includes('SPOKEN_VIDEO_MEDIA'))
+})
+
+test('retries a timed-out audio upload once and then succeeds', async (t) => {
+  if (!mediaBinariesAvailable()) { t.skip('ffmpeg or ffprobe is unavailable in this environment'); return }
+  const cwd = await workspace(t)
+  const currentAgent = agent(cwd)
+  // A real WAV: the finished task probes the downloaded audio before committing.
+  const sourceAudio = join(cwd, 'tts-source.wav')
+  execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.6', '-ac', '1', '-ar', '16000', sourceAudio], { stdio: 'ignore' })
+  const ttsAudio = await readFile(sourceAudio)
+  let uploads = 0
+  const host = lwbMediaHost({
+    projectsStore: new SpokenVideoProjectStore(),
+    lwbTestKey: 'sk-upload-retry',
+    fetch: async (url) => {
+      const parsed = new URL(String(url))
+      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+        uploads += 1
+        // First attempt dies the way a slow, large upload dies in production.
+        if (uploads === 1) {
+          const error = new Error('The operation was aborted due to timeout')
+          error.name = 'TimeoutError'
+          throw error
+        }
+        return new Response(JSON.stringify({ success: true, data: { asset_id: 'asset_after_retry' } }))
+      }
+      if (parsed.pathname === '/api/v1/tts/jobs') {
+        return new Response(JSON.stringify({ success: true, data: { job_id: 'tts_after_retry' } }))
+      }
+      if (parsed.pathname === '/api/v1/tts/jobs/tts_after_retry') {
+        return new Response(JSON.stringify({ success: true, data: { status: 'completed', result: { audio_url: 'https://media.test/audio.wav' } } }))
+      }
+      if (String(url).startsWith('https://media.test/')) {
+        return new Response(ttsAudio, { headers: { 'content-type': 'audio/wav' } })
+      }
+      throw new Error(`unexpected request: ${url}`)
+    },
+  })
+  const started = await host.startAudioTask(currentAgent, {
+    text: '这是一段用来验证上传超时后会重传一次的测试文稿。',
+    title: '上传重试测试',
+    provider: 'lwb',
+    subtitleEnabled: false,
+  })
+  const finished = await waitForAudioTask(host, currentAgent, started.id)
+  // The retry is what keeps a long recording from failing the whole task.
+  assert.equal(uploads, 2)
+  assert.notEqual(finished.status, 'failed', finished.error)
+})
+
+test('does not retry an upload rejected for insufficient points', async (t) => {
+  const cwd = await workspace(t)
+  const currentAgent = agent(cwd)
+  let uploads = 0
+  const host = lwbMediaHost({
+    projectsStore: new SpokenVideoProjectStore(),
+    lwbTestKey: 'sk-upload-no-retry',
+    fetch: async (url) => {
+      const parsed = new URL(String(url))
+      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+        uploads += 1
+        return new Response(JSON.stringify({ success: false, message: 'Insufficient points' }))
+      }
+      throw new Error(`unexpected request: ${url}`)
+    },
+  })
+  const started = await host.startAudioTask(currentAgent, {
+    text: '这是一段额度不足时不应该重传的测试文稿。',
+    title: '不重传测试',
+    provider: 'lwb',
+    subtitleEnabled: false,
+  })
+  const finished = await waitForAudioTask(host, currentAgent, started.id)
+  assert.equal(finished.status, 'failed')
+  assert.equal(uploads, 1)
 })
 
 test('validates an uploaded reference audio and freezes it into the audio task', async (t) => {

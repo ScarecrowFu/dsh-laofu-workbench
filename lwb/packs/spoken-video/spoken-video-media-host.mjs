@@ -65,6 +65,13 @@ const MAX_POLL_MS = 15 * 60 * 1000
 const LWB_TTS_MAX_TEXT_CHARS = 6_000
 /** 上传资产的有效期余量：距离过期不足这么久的资产 id 不再复用，直接重传。 */
 const LWB_VOICE_ASSET_MARGIN_MS = 10 * 60 * 1000
+/**
+ * 音频上传的尝试次数。上传是字幕/配音链路里唯一「一次失败整单作废」的请求，
+ * 而超时和传输中断都不会让服务端多记一次媒体额度，所以值得再试一次。
+ */
+const LWB_UPLOAD_ATTEMPTS = 2
+/** 上传重试的退避基数：第 n 次失败后等 n × 这个数。 */
+const LWB_UPLOAD_RETRY_DELAY_MS = 1_000
 /** 上传应答没声明过期时间时的保守有效期。 */
 const LWB_VOICE_ASSET_FALLBACK_MS = 60 * 60 * 1000
 const BAILIAN_WAV_DOWNLOAD_ATTEMPTS = 2
@@ -166,6 +173,21 @@ function providerFailure(label, detail) {
     )
   }
   return new SpokenVideoMediaError('SPOKEN_VIDEO_MEDIA_SERVICE_FAILED', `${label}失败：${detail}`)
+}
+
+/**
+ * 这次上传失败值不值得重传。
+ *
+ * 只认「服务端没拿到完整文件」这一类：超时、传输不可达、以及客户端主动中止。
+ * 401/402/4xx 与「已返回但缺资产 id」都是确定结论，重传只会掩盖真正的原因。
+ */
+function retryableUpload(error) {
+  const code = String(error?.code || '')
+  if (code === 'LWB_ATS_SERVICE_TIMEOUT' || code === 'SPOKEN_VIDEO_MEDIA_SERVICE_TIMEOUT') return true
+  if (code === 'SPOKEN_VIDEO_MEDIA_SERVICE_UNREACHABLE') return true
+  // undici 自己抛的、尚未被上层包装的超时/中断。
+  if (error?.name === 'TimeoutError') return true
+  return /aborted due to timeout|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|ECONNRESET|socket hang up/iu.test(String(error?.message || ''))
 }
 
 function object(value, label) {
@@ -2150,7 +2172,32 @@ export class SpokenVideoMediaHost {
     const service = this.runSecrets.get(run.id)?.service
     if (!service) fail('SPOKEN_VIDEO_MEDIA_CREDENTIAL_REQUIRED', '请先登录 LWB 账号。')
     const { json, ...request } = init
-    return service.request(path, request)
+    try {
+      return await service.request(path, request)
+    } catch (error) {
+      // 字幕/配音的错误会原样显示给用户，底层抛来的英文原文（尤其是
+      // 「The operation was aborted due to timeout」）看不出该做什么。
+      // 已经带中文结论的错误保持不动，只把无主的传输层异常翻译过来。
+      throw this.#localizedServiceError(error, label)
+    }
+  }
+
+  /** 把 LWB 服务层的传输异常翻成中文结论；其余错误原样返回。 */
+  #localizedServiceError(error, label) {
+    if (error instanceof SpokenVideoMediaError) return error
+    if (String(error?.code || '') === 'LWB_ATS_SERVICE_TIMEOUT') {
+      return new SpokenVideoMediaError('SPOKEN_VIDEO_MEDIA_SERVICE_TIMEOUT', String(error.message || '').trim() || `${label}超时，请稍后重试。`)
+    }
+    const message = String(error?.message || error)
+    // Node/undici 的超时文案是英文，不带任何业务含义。只认超时；主动中止
+    // （登出、停止任务）有它自己的语义，不能伪装成「网络慢」。
+    if (error?.name === 'TimeoutError' || /aborted due to timeout/iu.test(message)) {
+      return new SpokenVideoMediaError('SPOKEN_VIDEO_MEDIA_SERVICE_TIMEOUT', `${label}超时，请检查网络或稍后重试。`)
+    }
+    if (/fetch failed|socket hang up|ECONNRESET|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|UND_ERR/iu.test(message)) {
+      return new SpokenVideoMediaError('SPOKEN_VIDEO_MEDIA_SERVICE_UNREACHABLE', `${label}失败（网络不可用：${message}）。`)
+    }
+    return error
   }
 
   async #lwbPoll(run, path, label) {
@@ -2390,17 +2437,36 @@ export class SpokenVideoMediaHost {
     return entry.assetId
   }
 
+  /**
+   * 上传一段音频，拿回可复用的资产 id。
+   *
+   * 上传是整条字幕/配音链路里最慢的一次请求（十几 MB 的 WAV），也是唯一一次
+   * 失败了就整单作废的请求。**超时和传输中断按次重试**：这两种情况下服务端
+   * 要么没收到完整文件、要么没回资产 id，重传不会多算一次媒体额度。其余错误
+   * （401、402、4xx）是确定结论，直接抛，不要拿重试掩盖真正的原因。
+   */
   async #lwbUploadAudio(run, audio, audioPath, label = 'LWB 音频上传') {
     const extension = extname(audioPath).slice(1).toLowerCase() || 'wav'
-    const form = new FormData()
-    form.append('file', new Blob([audio], { type: mediaTypeForFormat(extension) }), `audio.${extension}`)
-    const body = await this.#lwbJson(run, '/api/v1/media/audio-uploads', { method: 'POST', body: form, json: false }, label)
-    const data = this.#lwbData(body, label)
-    const assetId = stringAt(data, ['asset_id'], ['assetId'])
-    if (!assetId) fail('SPOKEN_VIDEO_MEDIA_SERVICE_FAILED', `${label}没有返回资产标识。`)
-    // 上传应答带 expiresAt（实测 24 小时）。没给就保守按一小时算，宁可多传也别用到过期资产。
-    const declared = Date.parse(String(data.expiresAt ?? data.expires_at ?? ''))
-    return { assetId, expiresAt: Number.isFinite(declared) ? declared : Date.now() + LWB_VOICE_ASSET_FALLBACK_MS }
+    let lastError = null
+    for (let attempt = 1; attempt <= LWB_UPLOAD_ATTEMPTS; attempt += 1) {
+      try {
+        // 每次都新建 FormData：body 一旦被消费过就不再保证可重发。
+        const form = new FormData()
+        form.append('file', new Blob([audio], { type: mediaTypeForFormat(extension) }), `audio.${extension}`)
+        const body = await this.#lwbJson(run, '/api/v1/media/audio-uploads', { method: 'POST', body: form, json: false }, label)
+        const data = this.#lwbData(body, label)
+        const assetId = stringAt(data, ['asset_id'], ['assetId'])
+        if (!assetId) fail('SPOKEN_VIDEO_MEDIA_SERVICE_FAILED', `${label}没有返回资产标识。`)
+        // 上传应答带 expiresAt（实测 24 小时）。没给就保守按一小时算，宁可多传也别用到过期资产。
+        const declared = Date.parse(String(data.expiresAt ?? data.expires_at ?? ''))
+        return { assetId, expiresAt: Number.isFinite(declared) ? declared : Date.now() + LWB_VOICE_ASSET_FALLBACK_MS }
+      } catch (error) {
+        lastError = error
+        if (!retryableUpload(error) || attempt === LWB_UPLOAD_ATTEMPTS) break
+        await delay(LWB_UPLOAD_RETRY_DELAY_MS * attempt)
+      }
+    }
+    throw lastError
   }
 
   async #lwbSubtitles(run, audio, audioPath, script, input) {
