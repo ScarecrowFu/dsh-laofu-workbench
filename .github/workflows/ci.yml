@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# One run per ref: a second push supersedes the first, which is what a pull
+# request deserves when the previous run is already answering a stale question.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Fast enough to run on every push, and needs nothing beyond npm: this catches
+  # the breakage that a text edit causes most often (a syntax error, a manifest
+  # that stopped validating) without waiting for the pinned runtime to build.
+  checks:
+    name: Syntax and pack contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      # The pack SDK is a package with no host dependency: manifest validation,
+      # scope registration and the shared store are testable on their own.
+      - run: node --test lwb/pack-sdk/test/*.test.mjs
+
+  # The suite the maintainer runs. It needs the pinned DeepSeek Harness checkout
+  # that `setup` builds into `vendor/`, which is why this is a separate job on the
+  # platform the product is developed and released on.
+  test:
+    name: Full test suite
+    # A pull request gets the fast job first; the full one runs once it lands, or
+    # when someone asks for it, so a doc-only PR does not spend twenty minutes.
+    if: github.event_name != 'pull_request'
+    runs-on: macos-14
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      # Fetches and builds the exact upstream commit and fails when the checkout
+      # does not match lwb/UPSTREAM.lock.json.
+      - run: npm run setup
+      - run: npm test
+      - run: npm run upstream:check
+
+  # The desktop launcher has its own Go suite; it is small and catches the
+  # Windows-only code paths a JavaScript test cannot reach.
+  launcher:
+    name: Desktop launcher (Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - run: go -C lwb/desktop/launcher test ./...
