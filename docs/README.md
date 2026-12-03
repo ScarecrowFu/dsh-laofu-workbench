@@ -9,6 +9,8 @@
 | 查信号模块各平台/来源的取数地址与字段 | [信号平台与来源获取手册](spoken-video-signal-sources.md) |
 | 使用 AI 竞技台（五子棋 / 中国象棋 / 狼人杀） | [AI 竞技台](ai-arena.md) |
 | 使用鱼池（养成陪伴、派活、记忆） | [鱼池](yuchi/README.md) |
+| 查模型博主测评的界面契约与当前口径 | [测评界面契约](model-review-ui-contract.md) |
+| 看一个未实施的能力包方案（存档） | [Vibe 音乐视频（已归档）](plans/2026-10-19-vibe-music-video-pack.md) |
 | 使用 Web / Desktop 或制作发行包 | [Desktop 与 Web](37-desktop-parity.md) |
 | 排查安装、模型、媒体或包加载问题 | [故障排查](troubleshooting.md) |
 | 查数据位置、备份和可恢复副本 | [运行数据目录](31-runtime-data-layout.md) |
