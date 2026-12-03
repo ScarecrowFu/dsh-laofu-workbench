@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { spokenVideoDataPath } from './spoken-video-paths.mjs'
 import { validateSrt } from './spoken-video-subtitles.mjs'
 import { parseAccountSnapshot } from './spoken-video-topic.mjs'
@@ -132,11 +133,8 @@ async function readJson(path, label) {
 }
 
 async function writeJson(path, value) {
-  const parent = dirname(path)
-  await directory(parent)
-  const temporary = join(parent, `.${randomUUID()}.tmp`)
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
-  await rename(temporary, path)
+  await directory(dirname(path))
+  await writeJsonAtomic(path, value)
 }
 
 function pointer(value, label) {
@@ -606,26 +604,7 @@ async function projectSummaryWithAccount(root, project) {
 /** Workspace-isolated, durable project and immutable stage-artifact store. */
 export class SpokenVideoProjectStore {
   constructor() {
-    this.writes = new Map()
-  }
-
-  /**
-   * Run one read-modify-write against a project after the previous one finished.
-   *
-   * Two writers reach the same `project.json`: a person editing in the drawer and
-   * a host-side stage committing an artifact. Interleaved, the second save would
-   * overwrite the first one's revision and the receipt that proves it. The queue
-   * is per workspace+project, and the last one out removes it so the map does not
-   * keep an entry for every project ever opened.
-   */
-  #serialized(writeKey, body) {
-    const previous = this.writes.get(writeKey) || Promise.resolve()
-    const result = previous.then(body)
-    const tail = result.catch(() => {})
-    this.writes.set(writeKey, tail)
-    return result.finally(() => {
-      if (this.writes.get(writeKey) === tail) this.writes.delete(writeKey)
-    })
+    this.writes = new SerialQueue()
   }
 
   async list(agent) {
@@ -745,7 +724,7 @@ export class SpokenVideoProjectStore {
     const stage = stageName(input.stage)
     const expected = expectedRevision(input.expectedRevision)
     const writeKey = `${workspace}\u0000${id}`
-    return this.#serialized(writeKey, async () => {
+    return this.writes.run(writeKey, async () => {
       const { root, project } = await readProject(workspace, id)
       const operation = `${stage}:${key}`
       const prior = project.receipts.find((receipt) => receipt.operation === operation)
@@ -805,7 +784,7 @@ export class SpokenVideoProjectStore {
     const expected = expectedRevision(input.expectedRevision)
     const source = productionSource(input.source)
     const writeKey = `${workspace}\u0000${id}`
-    return this.#serialized(writeKey, async () => {
+    return this.writes.run(writeKey, async () => {
       const { root, project } = await readProject(workspace, id)
       const operation = `${stage}:${key}`
       const prior = project.receipts.find((receipt) => receipt.operation === operation)
@@ -848,7 +827,7 @@ export class SpokenVideoProjectStore {
     const id = projectId(input.projectId)
     const source = input.source === 'automation' ? 'automation' : 'manual'
     const writeKey = `${workspace}\u0000${id}`
-    return this.#serialized(writeKey, async () => {
+    return this.writes.run(writeKey, async () => {
       const { root, project } = await readProject(workspace, id)
       const scriptPointer = project.artifacts.script
       if (!scriptPointer) throw failure('SPOKEN_VIDEO_STAGE_BLOCKED', '当前项目还没有口播稿，无法确认。')
@@ -865,7 +844,7 @@ export class SpokenVideoProjectStore {
     const id = projectId(input.projectId)
     if (typeof input.selected !== 'boolean') throw failure('SPOKEN_VIDEO_INVALID_INPUT', '待写稿状态必须是布尔值。')
     const writeKey = `${workspace}\u0000${id}`
-    return this.#serialized(writeKey, async () => {
+    return this.writes.run(writeKey, async () => {
       const { root, project } = await readProject(workspace, id)
       if (!project.artifacts.topic) throw failure('SPOKEN_VIDEO_STAGE_BLOCKED', '项目尚未完成选题，不能调整待写稿状态。')
       if (!input.selected && project.artifacts.script) {

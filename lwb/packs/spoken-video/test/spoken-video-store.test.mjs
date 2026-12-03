@@ -271,8 +271,9 @@ test('serializes two writers on one project so the second sees the first', async
     store.commit(currentAgent, request(project, 'signals', { source: 'manual', text: '第一条素材。' }, 'one')),
     store.commit(currentAgent, request(project, 'signals', { source: 'manual', text: '第二条素材。' }, 'two')),
   ])
-  assert.equal(first.status, 'fulfilled')
-  assert.equal(second.status, 'rejected')
-  assert.equal(second.reason.code, 'SPOKEN_VIDEO_REVISION_CONFLICT')
-  assert.equal(store.writes.size, 0, 'the queue entry is removed after the last writer')
+  const outcome = JSON.stringify({ first: first.status, second: second.status, code: second.reason?.code, message: second.reason?.message })
+  assert.equal(first.status, 'fulfilled', outcome)
+  assert.equal(second.status, 'rejected', outcome)
+  assert.equal(second.reason.code, 'SPOKEN_VIDEO_REVISION_CONFLICT', outcome)
+  assert.equal(store.writes.size, 0, `the queue entry is removed after the last writer: ${outcome}`)
 })

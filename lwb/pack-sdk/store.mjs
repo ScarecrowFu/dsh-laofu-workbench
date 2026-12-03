@@ -18,17 +18,24 @@ import { readFile, rename, writeFile } from 'node:fs/promises'
  */
 
 /**
- * Write `value` as JSON so a reader sees either the previous file or the new one.
+ * Write text or bytes so a reader sees either the previous file or the new one.
  *
- * `rename` is atomic within a filesystem, so the temporary file is what a crash
- * can leave behind, never a half-written record. The mode keeps the record
- * private to the account running the host: pack workspaces hold conversation
- * content and provider settings.
+ * `rename` is atomic within a filesystem, so a crash can leave a temporary file
+ * behind but never a half-written record. The mode keeps the file private to the
+ * account running the host: pack workspaces hold conversation content and
+ * provider settings.
  */
-export async function writeJsonAtomic(path, value, { mode = 0o600 } = {}) {
+export async function writeAtomic(path, data, { mode = 0o600, encoding } = {}) {
   const temporary = `${path}.${randomUUID()}.tmp`
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode })
+  // `wx`: a name that already exists is a bug worth failing on, never a file to
+  // truncate. The UUID makes it unreachable in practice.
+  await writeFile(temporary, data, encoding ? { encoding, mode, flag: 'wx' } : { mode, flag: 'wx' })
   await rename(temporary, path)
+}
+
+/** Write `value` as pretty-printed JSON through {@link writeAtomic}. */
+export async function writeJsonAtomic(path, value, options = {}) {
+  await writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`, options)
 }
 
 /** Read one JSON record. Callers own the "missing or corrupt" decision. */

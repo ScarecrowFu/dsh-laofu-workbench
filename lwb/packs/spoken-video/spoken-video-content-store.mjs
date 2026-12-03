@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
+import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { spokenVideoDataPath } from './spoken-video-paths.mjs'
 import { executionEvent } from './spoken-video-execution.mjs'
 import {
@@ -153,9 +154,7 @@ async function readSignalFile(path) {
 }
 async function writeJson(path, value) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  const temp = join(dirname(path), `.${randomUUID()}.tmp`)
-  await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-  await rename(temp, path)
+  await writeJsonAtomic(path, value)
 }
 function sourceKind(value) {
   const kind = text(value, '来源类型', 40)
@@ -546,9 +545,9 @@ function buildBoard(data, clock) {
 }
 /** Package-owned source catalogue, collector runs, and the deduplicated signal pool. */
 export class SpokenVideoContentStore {
-  constructor(options = {}) { this.workspacePath = options.workspacePath; this.background = options.background || ((work) => work); this.writes = new Map(); this.genWrites = new Map(); this.fetch = options.fetch; this.resolveHostname = options.resolveHostname; this.now = options.now || now; this.topicExecutor = typeof options.topicExecutor === 'function' ? options.topicExecutor : null; this.scriptExecutor = typeof options.scriptExecutor === 'function' ? options.scriptExecutor : null; this.accountExecutor = typeof options.accountExecutor === 'function' ? options.accountExecutor : null; this.projectsStore = options.projectsStore || null; this.topicQueues = new Map(); this.topicRuns = new Map(); this.topicConcurrency = Number.isSafeInteger(options.topicConcurrency) && options.topicConcurrency >= 1 && options.topicConcurrency <= 8 ? options.topicConcurrency : TOPIC_GENERATION_CONCURRENCY; this.scriptQueues = new Map(); this.scriptRuns = new Map(); this.scriptConcurrency = Number.isSafeInteger(options.scriptConcurrency) && options.scriptConcurrency >= 1 && options.scriptConcurrency <= 8 ? options.scriptConcurrency : SCRIPT_GENERATION_CONCURRENCY }
-  async serial(workspace, operation) { const previous = this.writes.get(workspace) || Promise.resolve(); const result = previous.then(operation); const tail = result.catch(() => {}); this.writes.set(workspace, tail); try { return await result } finally { if (this.writes.get(workspace) === tail) this.writes.delete(workspace) } }
-  async serialGen(workspace, operation) { const previous = this.genWrites.get(workspace) || Promise.resolve(); const result = previous.then(operation); const tail = result.catch(() => {}); this.genWrites.set(workspace, tail); try { return await result } finally { if (this.genWrites.get(workspace) === tail) this.genWrites.delete(workspace) } }
+  constructor(options = {}) { this.workspacePath = options.workspacePath; this.background = options.background || ((work) => work); this.writes = new SerialQueue(); this.genWrites = new SerialQueue(); this.fetch = options.fetch; this.resolveHostname = options.resolveHostname; this.now = options.now || now; this.topicExecutor = typeof options.topicExecutor === 'function' ? options.topicExecutor : null; this.scriptExecutor = typeof options.scriptExecutor === 'function' ? options.scriptExecutor : null; this.accountExecutor = typeof options.accountExecutor === 'function' ? options.accountExecutor : null; this.projectsStore = options.projectsStore || null; this.topicQueues = new Map(); this.topicRuns = new Map(); this.topicConcurrency = Number.isSafeInteger(options.topicConcurrency) && options.topicConcurrency >= 1 && options.topicConcurrency <= 8 ? options.topicConcurrency : TOPIC_GENERATION_CONCURRENCY; this.scriptQueues = new Map(); this.scriptRuns = new Map(); this.scriptConcurrency = Number.isSafeInteger(options.scriptConcurrency) && options.scriptConcurrency >= 1 && options.scriptConcurrency <= 8 ? options.scriptConcurrency : SCRIPT_GENERATION_CONCURRENCY }
+  async serial(workspace, operation) { return this.writes.run(workspace, operation) }
+  async serialGen(workspace, operation) { return this.genWrites.run(workspace, operation) }
   async paths(agent) { const workspace = await workspaceFor(agent); this.assertWorkspace(workspace); const root = await rootFor(workspace); return { workspace, signals: join(root, 'signals.json'), profile: join(root, 'topic-profile.json'), generations: join(root, 'topic-generations.json'), scriptGenerations: join(root, 'script-generations.json') } }
   async pathsForWorkspace(workspace) { this.assertWorkspace(workspace); const root = await rootFor(workspace); return { signals: join(root, 'signals.json'), profile: join(root, 'topic-profile.json'), generations: join(root, 'topic-generations.json'), scriptGenerations: join(root, 'script-generations.json') } }
   assertWorkspace(workspace) { if (this.workspacePath && workspace !== this.workspacePath) throw fail('能力包工作区不匹配。') }
