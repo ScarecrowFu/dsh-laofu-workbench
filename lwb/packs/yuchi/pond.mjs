@@ -21,9 +21,10 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { Fish, lastAssistant } from './fish.mjs'
 import { allKeys, byKey, defaultKey, entryFor, keys, publicEntry } from './channel/index.mjs'
 import { Tasks } from './tasks.mjs'
@@ -179,7 +180,7 @@ export class Pond {
      * exactly as before.
      */
     this.pageSeenAt = 0
-    this.pending = Promise.resolve()
+    this.writes = new SerialQueue()
   }
 
   async init() {
@@ -345,10 +346,7 @@ export class Pond {
   }
 
   async write() {
-    const body = `${JSON.stringify(this.state, null, 2)}\n`
-    const temporary = `${this.path}.tmp-${randomUUID()}`
-    await writeFile(temporary, body, { encoding: 'utf8', mode: 0o600 })
-    await rename(temporary, this.path)
+    await writeJsonAtomic(this.path, this.state)
   }
 
   async save(patch) {
@@ -358,11 +356,7 @@ export class Pond {
   }
 
   /** Pond-changing operations run one at a time: two adoptions must not both see five fish. */
-  serial(operation) {
-    const next = this.pending.catch(() => {}).then(operation)
-    this.pending = next
-    return next
-  }
+  serial(operation) { return this.writes.run('pond', operation) }
 
   /* ------------------------------------------------------------ migration */
 
