@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
-import { join, resolve, sep } from 'node:path'
+import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
+import { dirname, join, resolve, sep } from 'node:path'
+import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { DEFAULT_MODEL_REVIEW_QUESTIONS } from './default-questions.mjs'
 
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u
@@ -55,11 +56,10 @@ function optional(value, label, max) { return value === undefined || value === n
 async function json(path, fallback) {
   try { return JSON.parse(await readFile(path, 'utf8')) } catch (error) { if (error.code === 'ENOENT') return fallback; throw error }
 }
+/** Create the record's directory, then write it so a reader sees old or new. */
 async function save(path, value) {
-  await mkdir(join(path, '..'), { recursive: true })
-  const temporary = `${path}.${randomUUID()}.tmp`
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
-  await rename(temporary, path)
+  await mkdir(dirname(path), { recursive: true })
+  await writeJsonAtomic(path, value)
 }
 function validTaskId(value) { if (typeof value !== 'string' || !ID.test(value)) fail('任务标识无效。'); return value }
 function validRunId(value) { if (typeof value !== 'string' || !ID.test(value)) fail('测评运行标识无效。'); return value }
@@ -99,15 +99,10 @@ export class ModelReviewStore {
     this.runsRoot = join(workspacePath, 'runs')
     this.questionsPath = join(this.root, 'question-bank.json')
     this.tasksPath = join(this.root, 'evaluations.json')
-    this.taskWrite = Promise.resolve()
+    this.queue = new SerialQueue()
   }
-  async withTaskWrite(operation) {
-    const previous = this.taskWrite
-    let release
-    this.taskWrite = new Promise((resolve) => { release = resolve })
-    await previous
-    try { return await operation() } finally { release() }
-  }
+  /** Every task-record write waits its turn: two runs must not interleave one. */
+  async withTaskWrite(operation) { return this.queue.run('tasks', operation) }
   async init() {
     await mkdir(join(this.root, 'evaluations'), { recursive: true, mode: 0o700 })
     await mkdir(this.runsRoot, { recursive: true, mode: 0o700 })
