@@ -267,13 +267,17 @@ test('serializes two writers on one project so the second sees the first', async
   // drawer and a scheduled stage committing at the same moment is the case this
   // guard exists for: without the queue both would read that revision, both would
   // write, and the later write would silently drop the earlier receipt.
-  const [first, second] = await Promise.allSettled([
+  const settled = await Promise.allSettled([
     store.commit(currentAgent, request(project, 'signals', { source: 'manual', text: '第一条素材。' }, 'one')),
     store.commit(currentAgent, request(project, 'signals', { source: 'manual', text: '第二条素材。' }, 'two')),
   ])
-  const outcome = JSON.stringify({ first: first.status, second: second.status, code: second.reason?.code, message: second.reason?.message })
-  assert.equal(first.status, 'fulfilled', outcome)
-  assert.equal(second.status, 'rejected', outcome)
-  assert.equal(second.reason.code, 'SPOKEN_VIDEO_REVISION_CONFLICT', outcome)
+  // Which one wins is not ours to decide: `commit` resolves the workspace before
+  // it enters the queue, so on a loaded machine either can get there first. The
+  // invariant is that the queue lets exactly one through — without it both would
+  // read the same revision and the later write would silently replace the first.
+  const outcome = JSON.stringify(settled.map(item => item.status === 'fulfilled' ? 'ok' : item.reason?.code))
+  assert.equal(settled.filter(item => item.status === 'fulfilled').length, 1, outcome)
+  const rejected = settled.find(item => item.status === 'rejected')
+  assert.equal(rejected.reason.code, 'SPOKEN_VIDEO_REVISION_CONFLICT', outcome)
   assert.equal(store.writes.size, 0, `the queue entry is removed after the last writer: ${outcome}`)
 })
