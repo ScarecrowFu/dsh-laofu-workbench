@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -222,4 +223,24 @@ test('a missing edition manifest is reported with its path', async (t) => {
     loadEditionManifest(root),
     (error) => error instanceof LwbEditionError && /Edition manifest is missing/u.test(error.message),
   )
+})
+
+test('every capability pack in the repository is shipped by every build input', async () => {
+  // Adding a pack is a directory and a manifest; forgetting `editions.json` is
+  // silent — the marketplace scans `lwb/packs/` in a checkout, so the pack shows
+  // up on a developer machine and simply is not in the product. This is the test
+  // that turns that into a red run.
+  const packsRoot = join(PROJECT_ROOT, 'lwb', 'packs')
+  const repository = (await readdir(packsRoot, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && existsSync(join(packsRoot, entry.name, 'lwb-pack.json')))
+    .map(entry => entry.name)
+    .sort()
+  assert.ok(repository.length > 0, 'the repository must contain at least one capability pack')
+
+  const manifest = await loadEditionManifest(PROJECT_ROOT)
+  for (const name of manifest.names) {
+    const listed = new Set(manifest.editions[name].packs.map(pack => pack.id))
+    const missing = repository.filter(id => !listed.has(id))
+    assert.deepEqual(missing, [], `edition ${name} does not ship ${missing.join(', ')}; add it to lwb/desktop/editions.json`)
+  }
 })
