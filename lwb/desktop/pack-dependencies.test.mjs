@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 // The release runner extracts the commercial checkout to its own directory and
@@ -16,7 +16,8 @@ async function packDirectories(root) {
   if (!existsSync(root)) return []
   const entries = await readdir(root, { withFileTypes: true })
   return entries.filter(entry => entry.isDirectory()).map(entry => join(root, entry.name))
-    .filter(directory => existsSync(join(directory, 'lwb-pack.json')))
+    // `_template` is a starting point, not a pack this checkout ships.
+    .filter(directory => !basename(directory).startsWith('_') && existsSync(join(directory, 'lwb-pack.json')))
 }
 
 // The Desktop payload runs `npm ci --omit=dev` against the product's own

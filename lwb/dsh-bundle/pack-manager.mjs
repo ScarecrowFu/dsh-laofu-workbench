@@ -220,6 +220,10 @@ async function workspacePackSources() {
   const sources = []
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+    // An underscore marks a directory that is not a pack: `_template` is the
+    // starting point authors copy, and it has a manifest so it would otherwise
+    // appear in the marketplace as an installable product.
+    if (entry.name.startsWith('_')) continue
     const source = join(WORKSPACE_PACKS_DIR, entry.name)
     try {
       const stats = await lstat(source)

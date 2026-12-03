@@ -1,0 +1,24 @@
+{
+  "name": "@your-scope/lwb-my-pack",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./client.js",
+    "./lwb-pack.json": "./lwb-pack.json",
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "@scitiger-ai/lwb-pack-sdk": "0.1.0",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.1-rc.2"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": ["@scitiger-ai/lwb-dsh-bundle"]
+    }
+  }
+}

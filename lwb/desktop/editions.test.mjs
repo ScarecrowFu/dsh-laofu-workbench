@@ -232,7 +232,9 @@ test('every capability pack in the repository is shipped by every build input', 
   // that turns that into a red run.
   const packsRoot = join(PROJECT_ROOT, 'lwb', 'packs')
   const repository = (await readdir(packsRoot, { withFileTypes: true }))
-    .filter(entry => entry.isDirectory() && existsSync(join(packsRoot, entry.name, 'lwb-pack.json')))
+    // `_`-prefixed directories are not packs; `_template` is the copy-me starting
+    // point and ships nowhere.
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('_') && existsSync(join(packsRoot, entry.name, 'lwb-pack.json')))
     .map(entry => entry.name)
     .sort()
   assert.ok(repository.length > 0, 'the repository must contain at least one capability pack')

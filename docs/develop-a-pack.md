@@ -4,6 +4,8 @@
 
 口播视频内容创作是第一个实际业务包，可用于参考复杂的任务、媒体与持久化实现。下面的最小示例仅用于说明扩展契约，**不会作为内置 Demo 加入市场**。
 
+要直接开工，从 [`lwb/packs/_template/`](../lwb/packs/_template/README.md) 复制一份：它有合法的 manifest、一个 `ui.api` 调用的页面、共享的对话框与面板，以及已经接好的存储。`_` 开头的目录不是包——市场扫描、`editions.json` 覆盖率检查和依赖检查都会跳过它，所以模板可以带着合法 manifest 留在仓库里而不被发布。
+
 ## 1. 创建独立目录
 
 在仓库外准备一个绝对路径目录，例如 `/absolute/path/to/my-pack`，放置以下四个文件。示例统一使用包 ID `my-pack`、npm 包名 `lwb-my-pack` 和菜单 ID `home`。

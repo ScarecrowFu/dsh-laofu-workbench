@@ -62,7 +62,9 @@ const ownedPacks = new Set(
     .stdout.split('\n').filter(Boolean).map(line => line.split('/')[2]),
 )
 for (const entry of await readdir(packsDir, { withFileTypes: true })) {
-  if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+  // `.` is a hidden file, `_` is the "not a pack" marker: `_template` is the
+  // starting point authors copy, and a fresh copy is untracked until they commit.
+  if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name.startsWith('_')) continue
   if (!ownedPacks.has(entry.name)) {
     throw new Error(`lwb/packs/${entry.name} is not owned by this repository; remove it, or register it as an external pack with "npm run pack:install -- <directory>".`)
   }

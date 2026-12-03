@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "my-pack",
+  "packageName": "@your-scope/lwb-my-pack",
+  "name": "我的场景能力包",
+  "version": "0.1.0",
+  "description": "一句话说清这个包替用户完成什么，不超过 500 字。",
+  "providers": ["official", "ats", "custom"],
+  "market": {
+    "category": "示例",
+    "tags": ["示例"],
+    "workflow": ["打开页面", "建一条记录"],
+    "icon": "示",
+    "introduction": "这段会出现在「场景能力包」的详情里：这个包解决什么问题、给谁用。",
+    "workflowHint": "一句话说明页面之间是怎么衔接的。",
+    "gettingStarted": [
+      "先在「设置 → 场景任务默认模型」确认模型可用。",
+      "打开这个包，点「新建」建第一条记录。"
+    ],
+    "features": [
+      { "menuId": "home", "title": "首页", "description": "列出全部记录，并可新建。", "icon": "pack" }
+    ]
+  },
+  "menus": [
+    { "id": "home", "label": "首页", "glyph": "首", "tone": "blue" }
+  ]
+}
