@@ -16,6 +16,8 @@ function dump(registryPath) {
     encoding: 'utf8',
     env: {
       ...process.env,
+      // Same reason as profile-smoke: do not inherit the carrier from the shell.
+      LWB_PROFILE_ID: 'lwb',
       LWB_DSH_HOME: join(temporary, `dsh-home-${Math.random().toString(36).slice(2)}`),
       LWB_PACK_REGISTRY: registryPath,
     },

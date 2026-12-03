@@ -13,7 +13,10 @@ try {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 4 * 1024 * 1024,
-    env: { ...process.env, LWB_DSH_HOME: temporary, LWB_PACK_REGISTRY: resolve(temporary, 'packs.json') },
+    // Pin the profile: the smoke test is about the web composition, and an
+    // inherited ELECTRON_RUN_AS_NODE (any Electron-hosted shell) would otherwise
+    // make runtime-config resolve the Electron-owned `desktop` profile and fail.
+    env: { ...process.env, LWB_PROFILE_ID: 'lwb', LWB_DSH_HOME: temporary, LWB_PACK_REGISTRY: resolve(temporary, 'packs.json') },
   })
 } finally {
   rmSync(temporary, { recursive: true, force: true })
