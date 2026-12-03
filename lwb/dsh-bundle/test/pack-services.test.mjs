@@ -10,7 +10,7 @@ import { dshPackageEntry } from '../dsh-adapter/package-paths.mjs'
 const manifest = (id) => ({ id, packageName: `@test/${id}`, name: id })
 
 const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r }); return { promise, resolve } }
-async function setup(t) {
+async function setup(t, options = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'lwb-services-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const keys = new Map([['BAILIAN_API_KEY', 'ordinary-secret']])
@@ -127,7 +127,7 @@ async function setup(t) {
     },
   }
   const workspaces = new LwbPackWorkspaces({ root })
-  const services = new LwbPackServices(ctx, workspaces)
+  const services = new LwbPackServices(ctx, workspaces, options)
   const first = await services.mount(manifest('spoken-video'))
   const second = await services.mount(manifest('another-pack'))
   /** Drop every live Agent and pack facade while keeping stored Sessions: a host restart. */
@@ -816,4 +816,30 @@ test('预设已经注册过时，会话照样打得开', async (t) => {
   const session = await facade.sessions.create({ provider: 'ordinary', model: 'qwen', tools: 'none' })
   assert.ok(session.id)
   assert.equal(calls.find(([kind]) => kind === 'session.create')[1].agentPreset, 'lwb-pack-no-tools')
+})
+
+test('the host enforces pack membership on every request, not only when mounting', async (t) => {
+  // The gate lives in the scope's `request()` because that is what every gateway
+  // method already calls. This is the guarantee the per-pack `assertAccess()`
+  // could not give: a pack that forgot to ask is still covered.
+  let member = false
+  const entitlements = {
+    async assertAllowed(manifest) {
+      if (!manifest.access?.membershipRequired) return { allowed: true, required: false, reason: null }
+      if (!member) throw Object.assign(new Error('当前 LWB 账号没有有效会员。'), { code: 'LWB_PACK_MEMBERSHIP_REQUIRED' })
+      return { allowed: true, required: true, reason: null }
+    },
+  }
+  const { services } = await setup(t, { entitlements })
+  const gated = { ...manifest('gated-pack'), access: { account: 'lwb', membershipRequired: true } }
+  const scope = await services.mount(gated)
+
+  await assert.rejects(scope.request(async () => 'work'), error => error.code === 'LWB_PACK_MEMBERSHIP_REQUIRED')
+  // A free pack keeps working while the account has nothing: the gate is the
+  // manifest's `access`, not the presence of an account.
+  const free = await services.mount(manifest('free-pack'))
+  assert.equal(await free.request(async () => 'work'), 'work')
+
+  member = true
+  assert.equal(await scope.request(async () => 'work'), 'work')
 })

@@ -268,7 +268,7 @@ export class LwbPackServices {
         const store = await settings.get(name)
         return Object.freeze({ get: store.get, update: patch => this.workspaces.run(id, () => store.update(patch)) })
       }),
-      request: (operation) => this.workspaces.run(id, operation),
+      request: (operation) => this.requestAs(id, manifest, operation),
       background: (promise) => tasks.track(promise),
       onStop: (dispose) => tasks.addDisposer(dispose),
       fetch: (url, options = {}) => {
@@ -414,6 +414,25 @@ export class LwbPackServices {
 
   async assertAccess(manifest) {
     return this.entitlements?.assertAllowed(manifest) || { allowed: true, required: false, reason: null }
+  }
+
+  /**
+   * Run one pack request inside its workspace, after that pack's access policy.
+   *
+   * The gate used to be something a pack called for itself. Two of the four never
+   * did, and only mounting was checked — so a page that was already open kept
+   * calling every RPC after the membership behind it lapsed. Every gateway
+   * already funnels through the scope's `request()`, so enforcing it here covers
+   * every method of every pack, including ones that do not exist yet;
+   * `assertAccess` stays available for a pack that wants to fail even earlier.
+   *
+   * @param id - pack id, for the workspace queue.
+   * @param manifest - the pack's manifest, which carries `access`.
+   * @param operation - the pack's work, already bound to its scope.
+   */
+  async requestAs(id, manifest, operation) {
+    await this.assertAccess(manifest)
+    return this.workspaces.run(id, operation)
   }
 
   async listPackModels(provider) {
