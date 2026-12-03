@@ -287,6 +287,9 @@ export function loadPack({ api, client = '../client.js' }) {
     document: {
       createElement: () => ({ click() {}, href: '', download: '', dataset: {}, textContent: '' }),
       head: { append() {}, remove() {} },
+      // The drawer locks the page behind it and hands focus back to its opener.
+      body: { style: {} },
+      activeElement: null,
     },
     window: {
       __ModuleLoader__: { load: ({ factory }) => { plugin = factory(name => name === 'react' ? shim : name === '@scitiger-ai/lwb-dsh-bundle' ? host : {}) } },

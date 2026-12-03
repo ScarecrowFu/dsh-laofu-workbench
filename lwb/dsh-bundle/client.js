@@ -3206,6 +3206,42 @@ window.__ModuleLoader__.load({
       return { confirm, request, resolve, panelProps }
     }
 
+    /**
+     * Modal behaviour for a pack's own drawer.
+     *
+     * The same split as `useDialog`: the panel element, its classes and what it
+     * contains belong to the pack; what travels with this is Escape, Tab staying
+     * inside the panel, focus moving in when it opens and back to the opener when
+     * it closes, and the page behind not scrolling while it is up.
+     */
+    function useDrawer({ onClose } = {}) {
+      const panel = React.useRef(null)
+      const opener = React.useRef(null)
+      const close = React.useRef(onClose)
+      React.useEffect(() => { close.current = onClose }, [onClose])
+      React.useEffect(() => {
+        opener.current = document.activeElement
+        const body = document.body
+        const previousOverflow = body?.style?.overflow
+        if (body?.style) body.style.overflow = 'hidden'
+        panel.current?.focus?.()
+        // Escape is heard on the window rather than the panel: a click on the
+        // backdrop moves focus out, and the key would be missed there.
+        const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); close.current?.() } }
+        window.addEventListener('keydown', onKey)
+        return () => {
+          window.removeEventListener('keydown', onKey)
+          if (body?.style) body.style.overflow = previousOverflow
+          opener.current?.focus?.()
+        }
+      }, [])
+      const onKeyDown = React.useCallback(event => {
+        if (event.key !== 'Tab') return
+        if (cycleFocus(panel.current, event.shiftKey)) event.preventDefault()
+      }, [])
+      return { ref: panel, tabIndex: -1, onKeyDown }
+    }
+
     /** Browser-to-pack calls, so a pack does not restate the envelope check. */
     function packApi(namespace) {
       return async (method, request) => {
@@ -3220,6 +3256,7 @@ window.__ModuleLoader__.load({
       version: 1,
       api: packApi,
       useDialog,
+      useDrawer,
     }
 
     // The right Sidebar and the workspace-files namespace are looked up at use

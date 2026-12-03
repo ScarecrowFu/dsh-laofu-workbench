@@ -47,6 +47,7 @@ test('the host bundle exports one versioned surface for packs to share', () => {
   assert.equal(exported.ui.version, 1)
   assert.equal(typeof exported.ui.api, 'function')
   assert.equal(typeof exported.ui.useDialog, 'function')
+  assert.equal(typeof exported.ui.useDrawer, 'function')
   // A pack that needs the behaviour also needs the shell to keep working.
   assert.equal(typeof exported.apply, 'function')
   assert.ok(Array.isArray(exported.inject))

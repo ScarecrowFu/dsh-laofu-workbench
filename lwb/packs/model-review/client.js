@@ -914,14 +914,12 @@ ${closed}
         children);
     }
     function Drawer({ title, subtitle, wide, onClose, children, footer }) {
-      React.useEffect(() => {
-        const onKey = event => { if (event.key === 'Escape') onClose(); };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-      }, [onClose]);
+      // Escape, Tab, focus and the page-scroll lock come from the host; the panel,
+      // its classes and its contents stay here.
+      const panelProps = ui.useDrawer({ onClose });
       return h(React.Fragment, null,
         h('div', { className: 'mr-drawer-backdrop', onClick: onClose, 'aria-hidden': true }),
-        h('aside', { className: 'mr-drawer', 'data-wide': wide ? 'true' : 'false', role: 'dialog', 'aria-modal': true, 'aria-label': title },
+        h('aside', { className: 'mr-drawer', 'data-wide': wide ? 'true' : 'false', role: 'dialog', 'aria-modal': true, 'aria-label': title, ...panelProps },
           h('div', { className: 'mr-drawer-head' },
             h('div', { className: 'mr-top-copy' }, h('h2', null, title), subtitle ? h('p', { className: 'mr-muted' }, subtitle) : null),
             h('button', { className: 'mr-icon', title: '关闭', 'aria-label': '关闭', onClick: onClose }, '×')),
