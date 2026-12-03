@@ -2,8 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { LwbModelAdapter } from '../dsh-adapter/lwb-model.mjs'
+import { LwbModelAdapter, lwbProfile } from '../dsh-adapter/lwb-model.mjs'
+import { OFFICIAL_PI_AI_DEFAULTS } from '../dsh-adapter/pi-ai-defaults.mjs'
+import { Config } from '@deepseek-ai/dsh-llm-pi-ai'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+
+/** What one request asks for when the caller names no cap: upstream's default. */
+const OUTPUT_CAP = OFFICIAL_PI_AI_DEFAULTS.defaultMaxTokens
 
 test('LWB delegates real SSE and tool calls to the official adapter with managed credentials', async t => {
   const requests = []
@@ -70,12 +75,12 @@ test('LWB caps only the per-request output budget and honours an explicit caller
   const byId = new Map((await adapter.listModels()).map(model => [model.id, model]))
   // The advertised capability stays the official ceiling; only the request default is bounded.
   assert.equal(byId.get('kimi-k3').maxOutputTokens, 1048576)
-  assert.equal(byId.get('kimi-k3').defaultMaxTokens, 32768)
+  assert.equal(byId.get('kimi-k3').defaultMaxTokens, OUTPUT_CAP)
   // A model whose own capability is below the interactive cap keeps its smaller value.
   assert.equal(byId.get('low-cap').maxOutputTokens, 20000)
   assert.equal(byId.get('low-cap').defaultMaxTokens, 20000)
   // An unstated capability falls back rather than sending no cap at all.
-  assert.equal(byId.get('no-cap').maxOutputTokens, 32768)
+  assert.equal(byId.get('no-cap').maxOutputTokens, OUTPUT_CAP)
   for (const id of ['kimi-k3', 'low-cap', 'no-cap']) {
     const prepared = await adapter.prepareCall('lwb', id)
     for await (const _ of prepared.stream({ provider: 'lwb', model: id, messages: [message] })) {}
@@ -83,9 +88,9 @@ test('LWB caps only the per-request output budget and honours an explicit caller
   const explicit = await adapter.prepareCall('lwb', 'kimi-k3')
   for await (const _ of explicit.stream({ provider: 'lwb', model: 'kimi-k3', messages: [message], maxTokens: 131072 })) {}
   assert.deepEqual(requests.map(body => [body.model, body.max_tokens]), [
-    ['kimi-k3', 32768],
+    ['kimi-k3', OUTPUT_CAP],
     ['low-cap', 20000],
-    ['no-cap', 32768],
+    ['no-cap', OUTPUT_CAP],
     ['kimi-k3', 131072],
   ])
 })
@@ -100,4 +105,21 @@ test('LWB retries transient provider failures instead of ending the turn', () =>
   assert.ok(policy.retryableCodes.includes('SERVER'), 'an engine abort is a transient failure')
   assert.ok(policy.retryableCodes.includes('RATE_LIMIT'))
   assert.ok(policy.retryableCodes.includes('TIMEOUT'))
+})
+
+test('the LWB profile restates no default the provider schema already owns', () => {
+  // Read the defaults the way the provider does, not through our own module, so a
+  // pasted-back number fails here instead of outliving an upstream release. This is
+  // the guard for the drift that cost a 47-minute video run: the profile pinned the
+  // stream idle deadline at 90s while upstream had already moved to 300s, and the
+  // image budgets were 4.8x/10x looser than official.
+  const official = Config({ providers: { lwb: {} } }).providers.get().lwb
+  const profile = lwbProfile({ baseURL: 'https://example.invalid/api/lwb/v1', modelId: 'm', maxTokens: 4096, piProvider: { id: 'lwb' } })
+  for (const key of ['streamIdleTimeoutMs', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes', 'defaultMaxTokens']) {
+    assert.equal(profile[key], official[key], `${key} 必须跟随已安装的 llm-pi-ai 默认值`)
+  }
+  // The one scalar LWB overrides on purpose, and the only one this test permits to differ.
+  assert.equal(profile.retryPolicy.maxRetries, 2)
+  assert.equal(profile.baseURL, 'https://example.invalid/api/lwb/v1', 'runtime handles stay ours')
+  assert.ok(profile.configuredMaxTokens instanceof Map, 'Maps are merged after the schema, which rejects them')
 })

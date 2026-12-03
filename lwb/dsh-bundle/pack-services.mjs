@@ -4,6 +4,7 @@ import { packCredentialRef } from './pack-workspaces.mjs'
 import { PackTaskScope } from './pack-task-scope.mjs'
 import { openPackSettings } from './pack-settings.mjs'
 import { dshPackageEntry } from './dsh-adapter/package-paths.mjs'
+import { OFFICIAL_PI_AI_DEFAULTS } from './dsh-adapter/pi-ai-defaults.mjs'
 import { resolveBrowserExecutable } from './browser-shim.mjs'
 import { browserStatus, dedicatedCommand, openDedicated } from './pack-browser.mjs'
 
@@ -17,7 +18,10 @@ export const MODEL_ROUTE_STATES = Object.freeze({
 
 const MIN_MODEL_OUTPUT_TOKENS = 128
 const MAX_MODEL_OUTPUT_TOKENS = 393216
-const DEFAULT_MODEL_OUTPUT_LIMIT = 32768
+// What a pack that names no output limit asks for: the provider schema's own
+// default, so the fallback follows an upstream release instead of being restated
+// here. The bounds around it are ours — they reject unusable input, not defaults.
+const DEFAULT_MODEL_OUTPUT_LIMIT = OFFICIAL_PI_AI_DEFAULTS.defaultMaxTokens
 
 /**
  * Presets a pack may name on its own Sessions.

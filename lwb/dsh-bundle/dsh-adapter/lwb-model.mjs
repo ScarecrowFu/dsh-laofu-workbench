@@ -1,6 +1,7 @@
 import { LlmAdapter, LlmError, resolveImageAttachmentAccess, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
+import { OFFICIAL_PI_AI_DEFAULTS } from './pi-ai-defaults.mjs'
 
 // Use published DSH/pi-ai APIs. No upstream files or user provider settings are edited.
 const ROUTE = 'lwb'
@@ -9,7 +10,9 @@ const ROUTE = 'lwb'
 // their own `max_tokens`); this only bounds what a single turn requests. That matters
 // for cost: ATS freezes points against the requested cap, so omitting it would freeze
 // against the full official ceiling — for Kimi-K3 that is ~105 million points.
-const INTERACTIVE_MAX_TOKENS = 32768
+// Capping at all is the product decision; the number is upstream's own default output
+// budget, so a provider release that changes it moves this cap with it.
+const DEFAULT_OUTPUT_TOKENS = OFFICIAL_PI_AI_DEFAULTS.defaultMaxTokens
 // Transient provider failures are retried, the way every other DSH provider route
 // already is; the framework default is 5 attempts with 500ms→10s backoff, which is
 // too patient for a turn a person is watching, so two. `SERVER` is in the default
@@ -23,10 +26,31 @@ const modelMaxOutputTokens = item => {
   const declared = Number.isInteger(item?.maxOutputTokens) ? item.maxOutputTokens
     : Number.isInteger(item?.maxTokens) ? item.maxTokens
     : undefined
-  return declared !== undefined && declared > 0 ? declared : INTERACTIVE_MAX_TOKENS
+  return declared !== undefined && declared > 0 ? declared : DEFAULT_OUTPUT_TOKENS
 }
 /** The per-request cap this client sends, never above the model's own capability. */
-const requestMaxTokens = item => Math.min(modelMaxOutputTokens(item), INTERACTIVE_MAX_TOKENS)
+const requestMaxTokens = item => Math.min(modelMaxOutputTokens(item), DEFAULT_OUTPUT_TOKENS)
+
+/**
+ * Build the llm-pi-ai profile for one LWB request.
+ *
+ * Exported so the defaults guard can compare it against the provider schema
+ * without standing up a request. Everything LWB has no opinion on — the stream
+ * idle deadline, the image budgets, the default output budget — is inherited
+ * from {@link OFFICIAL_PI_AI_DEFAULTS}; only the retry budget is ours on purpose.
+ */
+export function lwbProfile({ baseURL, modelId, maxTokens, piProvider }) {
+  return {
+    ...OFFICIAL_PI_AI_DEFAULTS,
+    displayName: 'LWB 模型服务',
+    api: 'openai-completions',
+    baseURL,
+    retryPolicy,
+    piProvider,
+    modelErrors: new Map(),
+    configuredMaxTokens: new Map([[modelId, maxTokens]]),
+  }
+}
 
 export class LwbModelAdapter extends LlmAdapter {
   constructor(client, ctx) { super(); this.client = client; this.ctx = ctx }
@@ -69,7 +93,7 @@ export class LwbModelAdapter extends LlmAdapter {
     const model = { id: item.id, name: item.name, api: 'openai-completions', provider: ROUTE, baseUrl, reasoning: false, input: item.supportsVision ? ['text', 'image'] : ['text'], contextWindow: item.contextWindow, maxTokens: modelMaxTokens, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false, maxTokensField: 'max_tokens' } }
     const api = openAICompletionsApi()
     const piProvider = { id: ROUTE, name: 'LWB 模型服务', baseUrl, auth: { apiKey: { name: 'LWB', resolve: async ({ credential: key }) => ({ auth: { apiKey: key?.key }, source: 'LWB' }) } }, getModels: () => [model], stream: (...args) => api.stream(...args), streamSimple: (...args) => api.streamSimple(...args) }
-    const profiles = new Map([[ROUTE, { provider: ROUTE, displayName: 'LWB 模型服务', api: 'openai-completions', baseURL: baseUrl, streamIdleTimeoutMs: 90000, maxRequestImageBytes: 20 * 1024 * 1024, requestImagePixelBudget: 20000000, requestImageMaxBytes: 10 * 1024 * 1024, retryPolicy, piProvider, modelErrors: new Map(), configuredMaxTokens: new Map([[item.id, maxTokens]]) }]])
+    const profiles = new Map([[ROUTE, lwbProfile({ baseURL: baseUrl, modelId: item.id, maxTokens, piProvider })]])
     const adapter = new PiAiAdapter({
       profiles: () => profiles,
       resolveApiKey: async () => { assertCurrent(); return credential.apiKey },
