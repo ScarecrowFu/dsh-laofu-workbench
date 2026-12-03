@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({id:"@scitiger-ai/lwb-ai-arena",inject:["@scitiger-ai/lwb-dsh-bundle"],external:["react"],factory(require){const module={exports:{}};const exports=module.exports;
+window.__ModuleLoader__.load({id:"@scitiger-ai/lwb-ai-arena",inject:["@scitiger-ai/lwb-dsh-bundle"],external:["react","@scitiger-ai/lwb-dsh-bundle"],factory(require){const module={exports:{}};const exports=module.exports;
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -34,7 +34,7 @@ __export(client_source_exports, {
   inject: () => inject
 });
 module.exports = __toCommonJS(client_source_exports);
-var import_react4 = __toESM(require("react"), 1);
+var import_react3 = __toESM(require("react"), 1);
 
 // node_modules/lucide-react/dist/esm/createLucideIcon.js
 var import_react2 = require("react");
@@ -1788,67 +1788,10 @@ body[data-ds-dark-theme] .ar-page .ar-game[data-game=werewolf]{--ar-game-accent:
 `;
 
 // lwb/packs/ai-arena/confirmation.mjs
-var import_react3 = __toESM(require("react"), 1);
-var h = import_react3.default.createElement;
 var activeMatchCount = (matches) => matches.filter((match) => ["running", "pausing"].includes(match.status)).length;
-function Confirmation({ title, description, notice, players, playerLabels, confirmLabel, onResult, opener }) {
-  const dialog = import_react3.default.useRef(null), titleId = import_react3.default.useId(), descriptionId = import_react3.default.useId();
-  import_react3.default.useEffect(() => {
-    const element = dialog.current;
-    element.showModal();
-    element.querySelector(".ar-confirm-actions button").focus();
-    return () => {
-      element.close();
-      if (opener?.isConnected) opener.focus();
-    };
-  }, []);
-  const trapFocus = (event) => {
-    if (event.key !== "Tab") return;
-    const buttons = [...dialog.current.querySelectorAll("button:not(:disabled)")];
-    const first = buttons[0], last = buttons.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
-  return h(
-    "dialog",
-    { ref: dialog, className: "ar-confirm", "aria-labelledby": titleId, "aria-describedby": descriptionId, onKeyDown: trapFocus, onCancel: (event) => {
-      event.preventDefault();
-      onResult(false);
-    } },
-    h("div", { className: "ar-confirm-head" }, h("span", { className: "ar-confirm-mark" }, h(Play)), h("button", { className: "ar-icon", type: "button", "aria-label": "\u5173\u95ED\u786E\u8BA4\u6846", onClick: () => onResult(false) }, h(X))),
-    h("h2", { id: titleId }, title),
-    h("p", { id: descriptionId, className: "ar-confirm-copy" }, description),
-    notice && h("p", { className: "ar-confirm-notice" }, notice),
-    players && h("div", { className: "ar-confirm-players" }, players.map((name, index) => h("div", { key: index }, h("small", null, playerLabels?.[index] || (index ? "\u767D\u65B9 \xB7 \u540E\u624B" : "\u9ED1\u65B9 \xB7 \u5148\u624B")), h("strong", null, name)))),
-    h("div", { className: "ar-confirm-actions" }, h("button", { type: "button", className: "ar-button", onClick: () => onResult(false) }, "\u53D6\u6D88"), h("button", { type: "button", className: "ar-button ar-primary", onClick: () => onResult(true) }, confirmLabel))
-  );
-}
-function useConfirmation() {
-  const [options, setOptions] = import_react3.default.useState(null), pending = import_react3.default.useRef(null);
-  import_react3.default.useEffect(() => () => {
-    pending.current?.(false);
-    pending.current = null;
-  }, []);
-  const confirm = (options2) => {
-    if (pending.current) return Promise.resolve(false);
-    return new Promise((resolve) => {
-      pending.current = resolve;
-      setOptions({ ...options2, opener: document.activeElement });
-    });
-  };
-  const finish = (result) => {
-    const resolve = pending.current;
-    pending.current = null;
-    setOptions(null);
-    resolve?.(result);
-  };
-  return [confirm, options ? h(Confirmation, { ...options, onResult: finish }) : null];
-}
+
+// lwb/packs/ai-arena/client-source.mjs
+var import_lwb_dsh_bundle = require("@scitiger-ai/lwb-dsh-bundle");
 
 // lwb/packs/ai-arena/turn-records.mjs
 function turnRecords(match) {
@@ -1880,7 +1823,32 @@ function turnUsage(usage) {
 }
 
 // lwb/packs/ai-arena/client-source.mjs
-var h2 = import_react4.default.createElement;
+var h = import_react3.default.createElement;
+function Confirmation({ dialog }) {
+  const { request, resolve } = dialog;
+  const card = import_react3.default.useRef(null);
+  import_react3.default.useEffect(() => {
+    const element = card.current;
+    element.showModal();
+    element.querySelector(".ar-confirm-actions button").focus();
+    return () => {
+      element.close();
+    };
+  }, []);
+  return h(
+    "dialog",
+    { ref: card, className: "ar-confirm", "aria-label": request.title, onCancel: (event) => {
+      event.preventDefault();
+      resolve(false);
+    } },
+    h("div", { className: "ar-confirm-head" }, h("span", { className: "ar-confirm-mark" }, h(Play)), h("button", { className: "ar-icon", type: "button", "aria-label": "\u5173\u95ED\u786E\u8BA4\u6846", onClick: () => resolve(false) }, h(X))),
+    h("h2", null, request.title),
+    h("p", { className: "ar-confirm-copy" }, request.description),
+    request.notice && h("p", { className: "ar-confirm-notice" }, request.notice),
+    request.players && h("div", { className: "ar-confirm-players" }, request.players.map((name, index) => h("div", { key: index }, h("small", null, request.playerLabels?.[index] || (index ? "\u767D\u65B9 \xB7 \u540E\u624B" : "\u9ED1\u65B9 \xB7 \u5148\u624B")), h("strong", null, name)))),
+    h("div", { className: "ar-confirm-actions" }, h("button", { type: "button", className: "ar-button", onClick: () => resolve(false) }, "\u53D6\u6D88"), h("button", { type: "button", className: "ar-button ar-primary", onClick: () => resolve(true) }, request.confirmLabel))
+  );
+}
 var connection;
 var rememberedId = null;
 var rememberedGameId = "gomoku";
@@ -1898,46 +1866,46 @@ var api = async (method, request) => {
   return result.value;
 };
 function IconButton({ icon, title, onClick, disabled, ...rest }) {
-  return h2("button", { type: "button", className: "ar-icon", title, "aria-label": title, onClick, disabled, ...rest }, h2(icon));
+  return h("button", { type: "button", className: "ar-icon", title, "aria-label": title, onClick, disabled, ...rest }, h(icon));
 }
 function Button({ icon, children, primary, className, ...rest }) {
-  return h2("button", { type: "button", className: ["ar-button", primary && "ar-primary", className].filter(Boolean).join(" "), ...rest }, icon && h2(icon), children);
+  return h("button", { type: "button", className: ["ar-button", primary && "ar-primary", className].filter(Boolean).join(" "), ...rest }, icon && h(icon), children);
 }
 function Status({ status, stalled, title }) {
-  return h2(
+  return h(
     "span",
     { className: "ar-tag", "data-status": status, "data-stalled": stalled ? "true" : void 0, title: title || void 0 },
-    h2("i"),
+    h("i"),
     stalled ? "\u505C\u6EDE\u4E2D" : statusLabel[status] || status
   );
 }
 function SeatNo({ match, index }) {
   const identity = seatIdentity(match, index);
-  return identity ? h2("span", { className: "ar-seat" }, `${identity.seat} \u53F7`) : null;
+  return identity ? h("span", { className: "ar-seat" }, `${identity.seat} \u53F7`) : null;
 }
 function RoleTag({ match, index }) {
   const identity = seatIdentity(match, index);
-  return identity?.mark ? h2("em", { className: "ar-role", "data-role": identity.role, title: identity.roleName }, h2("i", null, identity.mark), identity.roleName) : null;
+  return identity?.mark ? h("em", { className: "ar-role", "data-role": identity.role, title: identity.roleName }, h("i", null, identity.mark), identity.roleName) : null;
 }
 function SideTag({ game, index }) {
   const side = sideIdentity(game, index);
-  return side ? h2("em", { className: "ar-side", "data-side": side.tone, title: side.side }, h2("i", null, side.mark), side.side) : null;
+  return side ? h("em", { className: "ar-side", "data-side": side.tone, title: side.side }, h("i", null, side.mark), side.side) : null;
 }
 function Frame({ tone, kicker, title, subtitle, actions, children }) {
-  return h2(
+  return h(
     "main",
     { className: "ar-page", "data-tone": tone },
-    h2("header", { className: "ar-top" }, h2("div", { className: "ar-top-copy" }, h2("p", { className: "ar-kicker" }, h2("i"), kicker), h2("h1", null, title), subtitle && h2("p", null, subtitle)), actions && h2("div", { className: "ar-top-actions" }, actions)),
+    h("header", { className: "ar-top" }, h("div", { className: "ar-top-copy" }, h("p", { className: "ar-kicker" }, h("i"), kicker), h("h1", null, title), subtitle && h("p", null, subtitle)), actions && h("div", { className: "ar-top-actions" }, actions)),
     children
   );
 }
 function StatBar({ items }) {
-  return h2("div", { className: "ar-stats" }, items.map((item) => h2("div", { key: item.label, className: "ar-stat", title: item.title || void 0 }, h2("span", null, item.label), h2("strong", { "data-tone": item.tone }, item.value), item.detail && h2("small", null, item.detail))));
+  return h("div", { className: "ar-stats" }, items.map((item) => h("div", { key: item.label, className: "ar-stat", title: item.title || void 0 }, h("span", null, item.label), h("strong", { "data-tone": item.tone }, item.value), item.detail && h("small", null, item.detail))));
 }
 function useQuery(method, request, dependency = "") {
-  const [value, setValue] = import_react4.default.useState(null), [error, setError] = import_react4.default.useState("");
-  const live = import_react4.default.useRef(false), sequence = import_react4.default.useRef(0);
-  const refresh = import_react4.default.useCallback(() => {
+  const [value, setValue] = import_react3.default.useState(null), [error, setError] = import_react3.default.useState("");
+  const live = import_react3.default.useRef(false), sequence = import_react3.default.useRef(0);
+  const refresh = import_react3.default.useCallback(() => {
     const ticket = ++sequence.current;
     return api(method, request).then((next) => {
       if (live.current && ticket === sequence.current) {
@@ -1948,7 +1916,7 @@ function useQuery(method, request, dependency = "") {
       if (live.current && ticket === sequence.current) setError(err.message);
     });
   }, [method, dependency]);
-  import_react4.default.useEffect(() => {
+  import_react3.default.useEffect(() => {
     live.current = true;
     refresh();
     return () => {
@@ -1966,23 +1934,23 @@ function saveBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1e3);
 }
 function Field({ label, children }) {
-  return h2("label", { className: "ar-field" }, h2("span", null, label), children);
+  return h("label", { className: "ar-field" }, h("span", null, label), children);
 }
 function Setup({ onStarted, open, onOpenChange, activeCount = 0, gameId = rememberedGameId, onGameChange, seats = rememberedSeats, onSeatsChange }) {
-  const [confirm, confirmation] = useConfirmation();
-  const catalog = useQuery("models"), gamesData = useQuery("games"), [selected, setSelected] = import_react4.default.useState(() => Array(SEAT_BUFFER).fill(""));
-  const [selectedGame, setSelectedGame] = import_react4.default.useState(gameId || "gomoku");
-  const [effort, setEffort] = import_react4.default.useState(() => Array(SEAT_BUFFER).fill("")), [busy, setBusy] = import_react4.default.useState(false), [error, setError] = import_react4.default.useState("");
+  const dialog = import_lwb_dsh_bundle.ui.useDialog();
+  const catalog = useQuery("models"), gamesData = useQuery("games"), [selected, setSelected] = import_react3.default.useState(() => Array(SEAT_BUFFER).fill(""));
+  const [selectedGame, setSelectedGame] = import_react3.default.useState(gameId || "gomoku");
+  const [effort, setEffort] = import_react3.default.useState(() => Array(SEAT_BUFFER).fill("")), [busy, setBusy] = import_react3.default.useState(false), [error, setError] = import_react3.default.useState("");
   const routes = catalog.value || [];
   const game = gamesData.value?.find((item) => item.id === selectedGame);
   const seatOptions = gameSeatOptions(game);
   const seatsUsed = seatOptions.includes(seats) ? seats : seatOptions[0];
-  import_react4.default.useEffect(() => {
+  import_react3.default.useEffect(() => {
     if (!seatOptions.includes(seats)) onSeatsChange?.(seatOptions[0]);
   }, [selectedGame, gamesData.value]);
   const availableRoutes = routes.filter((route) => route.selectable !== false).map((route) => ({ ...route, models: (route.models || []).filter((model) => model.selectable !== false) })).filter((route) => route.models.length > 0);
   const models = availableRoutes.flatMap((route) => route.models.map((model) => ({ ...model, provider: route.id, providerName: route.name, selectable: true, reason: null, key: JSON.stringify([route.id, model.id]) })));
-  import_react4.default.useEffect(() => {
+  import_react3.default.useEffect(() => {
     if (!catalog.value) return;
     const allowed = new Set(models.map((model) => model.key));
     setSelected((previous) => {
@@ -2000,7 +1968,7 @@ function Setup({ onStarted, open, onOpenChange, activeCount = 0, gameId = rememb
     if (busy) return;
     const label = game?.name || gameLabel(selectedGame);
     const slots = Array.from({ length: seatsUsed }, (_, index) => index);
-    if (!await confirm({ title: `\u5F00\u59CB\u65B0\u7684${label}${seatsUsed > 2 ? `\uFF08${seatsUsed} \u4EBA\uFF09` : ""}\u6BD4\u8D5B\uFF1F`, description: "\u786E\u8BA4\u540E\u5C06\u8C03\u7528\u53C2\u8D5B\u6A21\u578B\u5E76\u8BB0\u5F55\u7528\u91CF\u3002\u7ADE\u6280\u53F0\u5C55\u793A\u8FD9\u573A\u65B0\u6BD4\u8D5B\uFF0C\u5176\u4ED6\u6BD4\u8D5B\u53EF\u5728\u6BD4\u8D5B\u8BB0\u5F55\u4E2D\u67E5\u770B\u3002", notice: activeCount > 0 ? `\u5DF2\u6709 ${activeCount} \u573A\u6BD4\u8D5B\u8FDB\u884C\u4E2D\u3002\u7EE7\u7EED\u5F00\u59CB\u5C06\u5E76\u884C\u8FD0\u884C\u4E00\u573A\u65B0\u6BD4\u8D5B\u3002` : null, playerLabels: slots.map((index) => sideLabel(selectedGame, index)), players: slots.map((index) => {
+    if (!await dialog.confirm({ title: `\u5F00\u59CB\u65B0\u7684${label}${seatsUsed > 2 ? `\uFF08${seatsUsed} \u4EBA\uFF09` : ""}\u6BD4\u8D5B\uFF1F`, description: "\u786E\u8BA4\u540E\u5C06\u8C03\u7528\u53C2\u8D5B\u6A21\u578B\u5E76\u8BB0\u5F55\u7528\u91CF\u3002\u7ADE\u6280\u53F0\u5C55\u793A\u8FD9\u573A\u65B0\u6BD4\u8D5B\uFF0C\u5176\u4ED6\u6BD4\u8D5B\u53EF\u5728\u6BD4\u8D5B\u8BB0\u5F55\u4E2D\u67E5\u770B\u3002", notice: activeCount > 0 ? `\u5DF2\u6709 ${activeCount} \u573A\u6BD4\u8D5B\u8FDB\u884C\u4E2D\u3002\u7EE7\u7EED\u5F00\u59CB\u5C06\u5E76\u884C\u8FD0\u884C\u4E00\u573A\u65B0\u6BD4\u8D5B\u3002` : null, playerLabels: slots.map((index) => sideLabel(selectedGame, index)), players: slots.map((index) => {
       const model = models.find((item) => item.key === selected[index]);
       return model?.name || model?.id;
     }), confirmLabel: "\u786E\u8BA4\u5F00\u59CB" })) return;
@@ -2020,37 +1988,37 @@ function Setup({ onStarted, open, onOpenChange, activeCount = 0, gameId = rememb
       setBusy(false);
     }
   }
-  return h2("details", { className: "ar-setup", open, onToggle: (event) => onOpenChange(event.currentTarget.open) }, h2("summary", null, h2("span", { className: "ar-setup-title" }, h2(Settings2), "\u53C2\u8D5B\u914D\u7F6E"), h2(ChevronDown, { className: "ar-setup-chevron" })), h2(
+  return h("details", { className: "ar-setup", open, onToggle: (event) => onOpenChange(event.currentTarget.open) }, h("summary", null, h("span", { className: "ar-setup-title" }, h(Settings2), "\u53C2\u8D5B\u914D\u7F6E"), h(ChevronDown, { className: "ar-setup-chevron" })), h(
     "form",
     { className: "ar-form", onSubmit: start },
-    h2(
+    h(
       "div",
       { className: "ar-form-head" },
-      gamesData.value?.length ? h2(Field, { label: "\u7ADE\u6280\u6E38\u620F" }, h2("select", { value: selectedGame, onChange: (event) => {
+      gamesData.value?.length ? h(Field, { label: "\u7ADE\u6280\u6E38\u620F" }, h("select", { value: selectedGame, onChange: (event) => {
         setSelectedGame(event.target.value);
         rememberedGameId = event.target.value;
         onGameChange?.(event.target.value);
-      }, "aria-label": "\u7ADE\u6280\u6E38\u620F" }, gamesData.value.map((item) => h2("option", { key: item.id, value: item.id }, item.name)))) : null,
-      seatOptions.length > 1 ? h2(Field, { label: "\u53C2\u8D5B\u4EBA\u6570" }, h2("select", { value: String(seatsUsed), onChange: (event) => onSeatsChange?.(Number(event.target.value)), "aria-label": "\u53C2\u8D5B\u4EBA\u6570" }, seatOptions.map((value) => h2("option", { key: value, value: String(value) }, `${value} \u4EBA`)))) : null
+      }, "aria-label": "\u7ADE\u6280\u6E38\u620F" }, gamesData.value.map((item) => h("option", { key: item.id, value: item.id }, item.name)))) : null,
+      seatOptions.length > 1 ? h(Field, { label: "\u53C2\u8D5B\u4EBA\u6570" }, h("select", { value: String(seatsUsed), onChange: (event) => onSeatsChange?.(Number(event.target.value)), "aria-label": "\u53C2\u8D5B\u4EBA\u6570" }, seatOptions.map((value) => h("option", { key: value, value: String(value) }, `${value} \u4EBA`)))) : null
     ),
-    h2("div", { className: "ar-participants", "data-game": selectedGame }, Array.from({ length: seatsUsed }, (_, index) => index).map((index) => {
+    h("div", { className: "ar-participants", "data-game": selectedGame }, Array.from({ length: seatsUsed }, (_, index) => index).map((index) => {
       const model = models.find((item) => item.key === selected[index]);
-      const groups = availableRoutes.map((route) => h2("optgroup", { key: route.id, label: route.name || route.id }, route.models.map((item) => h2("option", { key: item.id, value: JSON.stringify([route.id, item.id]) }, item.name || item.id))));
-      return h2(
+      const groups = availableRoutes.map((route) => h("optgroup", { key: route.id, label: route.name || route.id }, route.models.map((item) => h("option", { key: item.id, value: JSON.stringify([route.id, item.id]) }, item.name || item.id))));
+      return h(
         "div",
         { key: index, className: "ar-participant", "data-game": selectedGame },
-        h2("div", { className: "ar-participant-head" }, h2("i", { className: "ar-stone", "data-player": index }), `${playerSide({ id: selectedGame }, index)}\u9009\u624B`, h2("small", null, selectedGame === "werewolf" ? "\u8EAB\u4EFD\u968F\u673A\u53D1\u653E" : index ? "\u540E\u624B" : "\u5148\u624B")),
-        h2(Field, { label: "\u53C2\u8D5B\u6A21\u578B" }, h2("select", { "aria-label": `${playerSide({ id: selectedGame }, index)}\u6A21\u578B`, value: selected[index], onChange: (event) => pick(index, event.target.value), required: true }, h2("option", { value: "" }, "\u9009\u62E9\u6A21\u578B"), groups)),
-        model?.reasoning?.efforts?.length ? h2(Field, { label: "\u63A8\u7406\u5F3A\u5EA6" }, h2("select", { value: effort[index], onChange: (event) => setEffort((previous) => previous.map((item, i) => i === index ? event.target.value : item)) }, h2("option", { value: "" }, "\u6A21\u578B\u9ED8\u8BA4"), model.reasoning.efforts.map((item) => h2("option", { key: item.id, value: item.id }, item.label || item.id)))) : null
+        h("div", { className: "ar-participant-head" }, h("i", { className: "ar-stone", "data-player": index }), `${playerSide({ id: selectedGame }, index)}\u9009\u624B`, h("small", null, selectedGame === "werewolf" ? "\u8EAB\u4EFD\u968F\u673A\u53D1\u653E" : index ? "\u540E\u624B" : "\u5148\u624B")),
+        h(Field, { label: "\u53C2\u8D5B\u6A21\u578B" }, h("select", { "aria-label": `${playerSide({ id: selectedGame }, index)}\u6A21\u578B`, value: selected[index], onChange: (event) => pick(index, event.target.value), required: true }, h("option", { value: "" }, "\u9009\u62E9\u6A21\u578B"), groups)),
+        model?.reasoning?.efforts?.length ? h(Field, { label: "\u63A8\u7406\u5F3A\u5EA6" }, h("select", { value: effort[index], onChange: (event) => setEffort((previous) => previous.map((item, i) => i === index ? event.target.value : item)) }, h("option", { value: "" }, "\u6A21\u578B\u9ED8\u8BA4"), model.reasoning.efforts.map((item) => h("option", { key: item.id, value: item.id }, item.label || item.id)))) : null
       );
     })),
-    h2("div", { className: "ar-submit" }, h2("span", { className: "ar-muted" }, selectedGame === "werewolf" ? `\u6309\u72FC\u4EBA\u6740\u89C4\u5219\u5224\u5B9A\u80DC\u8D1F \xB7 ${seatsUsed} \u4EBA\u6863\u4F4D \xB7 \u8FDD\u89C4\u91CD\u8BD5\u4E00\u6B21\u540E\u5224\u8D1F` : "\u6309\u68CB\u89C4\u5224\u5B9A\u80DC\u8D1F \xB7 \u8FDD\u89C4\u91CD\u8BD5\u4E00\u6B21\u540E\u5224\u8D1F"), h2("button", { className: "ar-button ar-primary", type: "submit", disabled: busy || selected.slice(0, seatsUsed).some((key) => !models.some((model) => model.key === key && model.selectable !== false)) }, h2(Play, { size: 16 }), busy ? "\u51C6\u5907\u6BD4\u8D5B\u2026" : "\u5F00\u59CB\u6BD4\u8D5B")),
-    (error || catalog.error) && h2("div", { className: "ar-error", role: "alert" }, error || catalog.error)
-  ), confirmation);
+    h("div", { className: "ar-submit" }, h("span", { className: "ar-muted" }, selectedGame === "werewolf" ? `\u6309\u72FC\u4EBA\u6740\u89C4\u5219\u5224\u5B9A\u80DC\u8D1F \xB7 ${seatsUsed} \u4EBA\u6863\u4F4D \xB7 \u8FDD\u89C4\u91CD\u8BD5\u4E00\u6B21\u540E\u5224\u8D1F` : "\u6309\u68CB\u89C4\u5224\u5B9A\u80DC\u8D1F \xB7 \u8FDD\u89C4\u91CD\u8BD5\u4E00\u6B21\u540E\u5224\u8D1F"), h("button", { className: "ar-button ar-primary", type: "submit", disabled: busy || selected.slice(0, seatsUsed).some((key) => !models.some((model) => model.key === key && model.selectable !== false)) }, h(Play, { size: 16 }), busy ? "\u51C6\u5907\u6BD4\u8D5B\u2026" : "\u5F00\u59CB\u6BD4\u8D5B")),
+    (error || catalog.error) && h("div", { className: "ar-error", role: "alert" }, error || catalog.error)
+  ), dialog.request ? h(Confirmation, { dialog }) : null);
 }
 function Conversation({ match, turnId, renderConversation, focusSession }) {
-  const [player, setPlayer] = import_react4.default.useState(null), [selected, setSelected] = import_react4.default.useState(null);
-  import_react4.default.useEffect(() => {
+  const [player, setPlayer] = import_react3.default.useState(null), [selected, setSelected] = import_react3.default.useState(null);
+  import_react3.default.useEffect(() => {
     setPlayer(null);
     setSelected(null);
   }, [turnId]);
@@ -2064,23 +2032,23 @@ function Conversation({ match, turnId, renderConversation, focusSession }) {
   const focus = () => {
     if (current?.sessionId) focusSession?.(current.sessionId);
   };
-  return h2(
+  return h(
     "section",
     { className: "ar-conversation", "aria-label": "DSH \u5B98\u65B9\u5BF9\u8BDD", onPointerDownCapture: focus, onFocusCapture: focus },
-    h2("div", { className: "ar-conversation-head" }, h2("h2", { className: "ar-section-title" }, "DSH \u5B98\u65B9\u5BF9\u8BDD"), h2("span", { className: "ar-chip" }, "\u6BD4\u8D5B\u4F1A\u8BDD \xB7 \u53EA\u8BFB")),
-    h2(
+    h("div", { className: "ar-conversation-head" }, h("h2", { className: "ar-section-title" }, "DSH \u5B98\u65B9\u5BF9\u8BDD"), h("span", { className: "ar-chip" }, "\u6BD4\u8D5B\u4F1A\u8BDD \xB7 \u53EA\u8BFB")),
+    h(
       "div",
       { className: "ar-actions" },
-      match.players.map((item, index) => h2("button", { key: index, type: "button", className: `ar-button${currentPlayer === index ? " ar-live" : ""}`, "aria-pressed": currentPlayer === index, onClick: () => {
+      match.players.map((item, index) => h("button", { key: index, type: "button", className: `ar-button${currentPlayer === index ? " ar-live" : ""}`, "aria-pressed": currentPlayer === index, onClick: () => {
         setPlayer(index);
         setSelected(null);
       } }, `${playerSide(match.game, index)} \xB7 ${item.name}`)),
-      h2("select", { className: "ar-select ar-turn-select", "aria-label": "\u67E5\u770B\u51B3\u7B56\u4F1A\u8BDD", value: current?.request.turnId || "", onChange: (event) => setSelected(event.target.value) }, choices.map((turn) => h2("option", { key: turn.request.turnId, value: turn.request.turnId }, `\u7B2C ${turn.moveNumber} \u624B${turn.request.attempt ? ` \xB7 \u91CD\u8BD5 ${turn.request.attempt}` : ""}${turn.error ? " \xB7 \u672A\u5B8C\u6210" : ""}`)))
+      h("select", { className: "ar-select ar-turn-select", "aria-label": "\u67E5\u770B\u51B3\u7B56\u4F1A\u8BDD", value: current?.request.turnId || "", onChange: (event) => setSelected(event.target.value) }, choices.map((turn) => h("option", { key: turn.request.turnId, value: turn.request.turnId }, `\u7B2C ${turn.moveNumber} \u624B${turn.request.attempt ? ` \xB7 \u91CD\u8BD5 ${turn.request.attempt}` : ""}${turn.error ? " \xB7 \u672A\u5B8C\u6210" : ""}`)))
     ),
-    h2("p", { className: "ar-muted" }, current?.request.contextMode === "current-position" || match.config.contextMode === "current-position" && !current ? "\u6BCF\u6B21\u53D1\u9001\u5F53\u524D\u68CB\u76D8\u4E0E\u89C4\u5219\uFF0C\u9009\u624B\u5728\u5404\u81EA\u7684\u8FDE\u7EED\u4F1A\u8BDD\u4E2D\u51B3\u7B56\u3002" : "\u5386\u53F2\u6BD4\u8D5B\u6CBF\u7528\u9009\u624B\u4F1A\u8BDD\uFF0C\u53EF\u67E5\u770B\u5176\u4E2D\u7684\u591A\u8F6E\u8BB0\u5F55\u3002"),
-    h2(StatBar, { items: [{ label: "\u672C\u6B21\u8F93\u5165 Token", value: count(usage?.input), detail: "\u542B\u7F13\u5B58\u8F93\u5165" }, { label: "\u7F13\u5B58\u547D\u4E2D Token", value: count(usage?.cacheRead), detail: "\u5DF2\u8BA1\u5165\u8F93\u5165" }, { label: "\u672C\u6B21\u8F93\u51FA Token", value: count(usage?.output), detail: "\u542B\u6A21\u578B\u4E0A\u62A5\u7684\u63A8\u7406\u7528\u91CF" }, { label: "\u672C\u6B21\u603B Token", value: count(usage?.total), detail: current?.response ? usage ? "\u670D\u52A1\u5546\u4E0A\u62A5\u7528\u91CF" : "\u670D\u52A1\u5546\u672A\u8FD4\u56DE\u7528\u91CF" : current?.error ? "\u7528\u91CF\u672A\u8FD4\u56DE" : "\u7B49\u5F85\u672C\u6B21\u7528\u91CF" }] }),
-    current?.sessionId && renderConversation ? renderConversation({ sessionId: current.sessionId, readOnly: true, notice: "\u6BD4\u8D5B\u4F1A\u8BDD\u53EA\u8BFB\uFF0C\u8BF7\u901A\u8FC7\u7ADE\u6280\u53F0\u63A7\u5236\u6BD4\u8D5B\u3002" }) : h2("div", { className: "ar-empty" }, current ? "\u6B63\u5728\u51C6\u5907\u4F1A\u8BDD\uFF0C\u6216\u8BE5\u5386\u53F2\u8BB0\u5F55\u6CA1\u6709\u4F1A\u8BDD\u7F16\u53F7\u3002" : "\u9996\u4E2A\u51B3\u7B56\u5F00\u59CB\u540E\u663E\u793A\u5B98\u65B9\u5BF9\u8BDD\u3002"),
-    h2("details", { className: "ar-raw" }, h2("summary", null, "\u5B9E\u9645\u8BF7\u6C42\u53C2\u6570\u4E0E\u539F\u59CB\u7ED3\u679C"), h2("pre", null, JSON.stringify(current || {}, null, 2)))
+    h("p", { className: "ar-muted" }, current?.request.contextMode === "current-position" || match.config.contextMode === "current-position" && !current ? "\u6BCF\u6B21\u53D1\u9001\u5F53\u524D\u68CB\u76D8\u4E0E\u89C4\u5219\uFF0C\u9009\u624B\u5728\u5404\u81EA\u7684\u8FDE\u7EED\u4F1A\u8BDD\u4E2D\u51B3\u7B56\u3002" : "\u5386\u53F2\u6BD4\u8D5B\u6CBF\u7528\u9009\u624B\u4F1A\u8BDD\uFF0C\u53EF\u67E5\u770B\u5176\u4E2D\u7684\u591A\u8F6E\u8BB0\u5F55\u3002"),
+    h(StatBar, { items: [{ label: "\u672C\u6B21\u8F93\u5165 Token", value: count(usage?.input), detail: "\u542B\u7F13\u5B58\u8F93\u5165" }, { label: "\u7F13\u5B58\u547D\u4E2D Token", value: count(usage?.cacheRead), detail: "\u5DF2\u8BA1\u5165\u8F93\u5165" }, { label: "\u672C\u6B21\u8F93\u51FA Token", value: count(usage?.output), detail: "\u542B\u6A21\u578B\u4E0A\u62A5\u7684\u63A8\u7406\u7528\u91CF" }, { label: "\u672C\u6B21\u603B Token", value: count(usage?.total), detail: current?.response ? usage ? "\u670D\u52A1\u5546\u4E0A\u62A5\u7528\u91CF" : "\u670D\u52A1\u5546\u672A\u8FD4\u56DE\u7528\u91CF" : current?.error ? "\u7528\u91CF\u672A\u8FD4\u56DE" : "\u7B49\u5F85\u672C\u6B21\u7528\u91CF" }] }),
+    current?.sessionId && renderConversation ? renderConversation({ sessionId: current.sessionId, readOnly: true, notice: "\u6BD4\u8D5B\u4F1A\u8BDD\u53EA\u8BFB\uFF0C\u8BF7\u901A\u8FC7\u7ADE\u6280\u53F0\u63A7\u5236\u6BD4\u8D5B\u3002" }) : h("div", { className: "ar-empty" }, current ? "\u6B63\u5728\u51C6\u5907\u4F1A\u8BDD\uFF0C\u6216\u8BE5\u5386\u53F2\u8BB0\u5F55\u6CA1\u6709\u4F1A\u8BDD\u7F16\u53F7\u3002" : "\u9996\u4E2A\u51B3\u7B56\u5F00\u59CB\u540E\u663E\u793A\u5B98\u65B9\u5BF9\u8BDD\u3002"),
+    h("details", { className: "ar-raw" }, h("summary", null, "\u5B9E\u9645\u8BF7\u6C42\u53C2\u6570\u4E0E\u539F\u59CB\u7ED3\u679C"), h("pre", null, JSON.stringify(current || {}, null, 2)))
   );
 }
 function speechGate(account) {
@@ -2095,24 +2063,24 @@ function speechGate(account) {
   return { enabled: true, reason: "\u6309\u6BCF\u624B\u53D1\u8A00\u8C03\u7528\u8BED\u97F3\u670D\u52A1\uFF0C\u4EE5\u5B9E\u9645\u6263\u8D39\u4E3A\u51C6\u3002\u79EF\u5206\u5728\u5408\u6210\u8FC7\u7A0B\u4E2D\u8017\u5C3D\u4F1A\u4E2D\u6B62\u3002" };
 }
 function MatchView({ id, initial, onChange, renderConversation, focusSession, activeCount = 0, lwbAccount }) {
-  const [confirm, confirmation] = useConfirmation();
+  const dialog = import_lwb_dsh_bundle.ui.useDialog();
   const data = useQuery("match", { id }, id), match = data.value || initial;
-  const [step, setStep] = import_react4.default.useState(null), [playing, setPlaying] = import_react4.default.useState(false), [speed, setSpeed] = import_react4.default.useState("1");
-  const [busy, setBusy] = import_react4.default.useState(""), [error, setError] = import_react4.default.useState(""), [notice, setNotice] = import_react4.default.useState("");
-  const [orientation, setOrientation] = import_react4.default.useState("landscape"), [videoUrl, setVideoUrl] = import_react4.default.useState(null), [withAudio, setWithAudio] = import_react4.default.useState(false);
+  const [step, setStep] = import_react3.default.useState(null), [playing, setPlaying] = import_react3.default.useState(false), [speed, setSpeed] = import_react3.default.useState("1");
+  const [busy, setBusy] = import_react3.default.useState(""), [error, setError] = import_react3.default.useState(""), [notice, setNotice] = import_react3.default.useState("");
+  const [orientation, setOrientation] = import_react3.default.useState("landscape"), [videoUrl, setVideoUrl] = import_react3.default.useState(null), [withAudio, setWithAudio] = import_react3.default.useState(false);
   const account = lwbAccount?.useAccount?.() || null;
   const gate = speechGate(account);
-  const [clock, setClock] = import_react4.default.useState(Date.now());
+  const [clock, setClock] = import_react3.default.useState(Date.now());
   const moves = match ? movesOf(match) : [], currentStep = Math.min(step ?? moves.length, moves.length);
   const frame = match ? frameAt(match, currentStep) : null;
   const finale = match && currentStep >= moves.length ? finaleInfo(match) : null;
   const winRun = finale ? winningRun(match) : null;
   const finaleMark = finale ? xiangqiFinaleMark({ reason: match.state?.result, moves: match.state?.moves || [], winner: finale.seat }) : null;
-  const progress = import_react4.default.useMemo(
+  const progress = import_react3.default.useMemo(
     () => match ? noProgressSummary(match.game, moves.map((event) => event.action)) : null,
     [match?.id, match?.game?.version, moves.length]
   );
-  const wolfTimeline = import_react4.default.useMemo(
+  const wolfTimeline = import_react3.default.useMemo(
     () => match?.game?.id === "werewolf" ? werewolfTimeline(match) : null,
     [match?.id, moves.length, match?.config?.seed, match?.config?.seats, match?.players?.length, match?.game?.version]
   );
@@ -2120,28 +2088,28 @@ function MatchView({ id, initial, onChange, renderConversation, focusSession, ac
   const stepWord = match?.game?.id === "werewolf" ? "\u6B65" : "\u624B";
   const actionWord = match?.game?.id === "werewolf" ? "\u672A\u884C\u52A8" : "\u672A\u843D\u5B50";
   const lastError = match?.events.at(-1)?.type === "error" ? match.events.at(-1) : null;
-  import_react4.default.useEffect(() => {
+  import_react3.default.useEffect(() => {
     setStep(null);
     setPlaying(false);
     setError("");
     setNotice("");
     setVideoUrl(null);
   }, [id]);
-  import_react4.default.useEffect(() => () => {
+  import_react3.default.useEffect(() => () => {
     if (videoUrl) URL.revokeObjectURL(videoUrl);
   }, [videoUrl]);
-  import_react4.default.useEffect(() => {
+  import_react3.default.useEffect(() => {
     if (!match || !["running", "pausing"].includes(match.status) && match.export?.status !== "running") return;
     const timer = setInterval(data.refresh, 1e3);
     return () => clearInterval(timer);
   }, [id, match?.status, match?.export?.status, data.refresh]);
-  import_react4.default.useEffect(() => {
+  import_react3.default.useEffect(() => {
     if (!match?.activeTurn?.turnId) return;
     setClock(Date.now());
     const timer = setInterval(() => setClock(Date.now()), 250);
     return () => clearInterval(timer);
   }, [id, match?.activeTurn?.turnId]);
-  import_react4.default.useEffect(() => {
+  import_react3.default.useEffect(() => {
     if (!playing) return;
     const timer = setInterval(() => setStep((previous) => {
       const next = Math.min(moves.length, (previous ?? 0) + 1);
@@ -2193,8 +2161,8 @@ function MatchView({ id, initial, onChange, renderConversation, focusSession, ac
     setPlaying(false);
     setStep(value);
   };
-  const portraits = import_react4.default.useMemo(() => assignPortraits(match?.players || []), [match?.players]);
-  if (!match) return h2("div", { className: "ar-empty" }, data.error || "\u6B63\u5728\u8BFB\u53D6\u6BD4\u8D5B\u2026");
+  const portraits = import_react3.default.useMemo(() => assignPortraits(match?.players || []), [match?.players]);
+  if (!match) return h("div", { className: "ar-empty" }, data.error || "\u6B63\u5728\u8BFB\u53D6\u6BD4\u8D5B\u2026");
   const live = step === null && ["running", "pausing"].includes(match.status), thinking = live && match.activeTurn?.turnId;
   const currentPlayer = thinking ? match.activeTurn.player : frame.current?.player ?? null;
   const actor = Number.isInteger(currentPlayer) ? match.players[currentPlayer] : null;
@@ -2214,142 +2182,142 @@ function MatchView({ id, initial, onChange, renderConversation, focusSession, ac
   const renderedVideo = match.export?.kind !== "html" && match.export?.status === "succeeded" ? match.export : null;
   const rendering = match.export?.status === "running";
   const artifact = (exportId) => exportId === match.export?.id ? match.export : match.exports?.[exportId] || null;
-  return h2(
+  return h(
     "section",
     { className: "ar-match-view", "data-ar-match": id, "data-game": match.game?.id },
-    h2("div", { className: "ar-match-head" }, h2("div", null, h2("div", { className: "ar-match-title" }, h2("h2", { className: "ar-section-title" }, gameName(match.game)), h2("span", { className: "ar-match-count" }, `${activeCount} \u573A\u8FDB\u884C\u4E2D`)), h2("p", null, `${new Date(match.createdAt).toLocaleString("zh-CN")} \xB7 ${id.slice(0, 8)}`)), h2(
+    h("div", { className: "ar-match-head" }, h("div", null, h("div", { className: "ar-match-title" }, h("h2", { className: "ar-section-title" }, gameName(match.game)), h("span", { className: "ar-match-count" }, `${activeCount} \u573A\u8FDB\u884C\u4E2D`)), h("p", null, `${new Date(match.createdAt).toLocaleString("zh-CN")} \xB7 ${id.slice(0, 8)}`)), h(
       "div",
       { className: "ar-actions" },
-      match.config.pace === "fast" && h2("span", { className: "ar-chip" }, "\u5386\u53F2\u5FEB\u68CB\u5BF9\u5C40"),
-      h2(Status, { status: match.status, stalled: progress?.stalled, title: progress?.detail }),
-      match.status === "running" && h2(IconButton, { icon: Pause, title: "\u56DE\u5408\u7ED3\u675F\u540E\u6682\u505C", disabled: !!busy, onClick: () => run("pause", () => api("control", { id, action: "pause" })) }),
-      ["running", "pausing", "paused"].includes(match.status) && h2(IconButton, { icon: Square, title: "\u53D6\u6D88\u6BD4\u8D5B", disabled: !!busy, onClick: async () => {
-        if (await confirm({ title: "\u53D6\u6D88\u8FD9\u573A\u6BD4\u8D5B\uFF1F", description: "\u53D6\u6D88\u540E\u505C\u6B62\u7EE7\u7EED\u843D\u5B50\uFF0C\u5DF2\u5B8C\u6210\u7684\u843D\u5B50\u3001\u9009\u624B\u53D1\u8A00\u548C\u7528\u91CF\u8BB0\u5F55\u4F1A\u4FDD\u7559\u3002", confirmLabel: "\u786E\u8BA4\u53D6\u6D88\u6BD4\u8D5B" })) run("cancel", () => api("control", { id, action: "cancel" }));
+      match.config.pace === "fast" && h("span", { className: "ar-chip" }, "\u5386\u53F2\u5FEB\u68CB\u5BF9\u5C40"),
+      h(Status, { status: match.status, stalled: progress?.stalled, title: progress?.detail }),
+      match.status === "running" && h(IconButton, { icon: Pause, title: "\u56DE\u5408\u7ED3\u675F\u540E\u6682\u505C", disabled: !!busy, onClick: () => run("pause", () => api("control", { id, action: "pause" })) }),
+      ["running", "pausing", "paused"].includes(match.status) && h(IconButton, { icon: Square, title: "\u53D6\u6D88\u6BD4\u8D5B", disabled: !!busy, onClick: async () => {
+        if (await dialog.confirm({ title: "\u53D6\u6D88\u8FD9\u573A\u6BD4\u8D5B\uFF1F", description: "\u53D6\u6D88\u540E\u505C\u6B62\u7EE7\u7EED\u843D\u5B50\uFF0C\u5DF2\u5B8C\u6210\u7684\u843D\u5B50\u3001\u9009\u624B\u53D1\u8A00\u548C\u7528\u91CF\u8BB0\u5F55\u4F1A\u4FDD\u7559\u3002", confirmLabel: "\u786E\u8BA4\u53D6\u6D88\u6BD4\u8D5B" })) run("cancel", () => api("control", { id, action: "cancel" }));
       } })
     )),
-    match.status === "paused" && h2(Button, { primary: true, icon: Play, disabled: !!busy, onClick: () => run("resume", () => api("control", { id, action: "resume" })) }, "\u7EE7\u7EED\u6BD4\u8D5B"),
-    h2(
+    match.status === "paused" && h(Button, { primary: true, icon: Play, disabled: !!busy, onClick: () => run("resume", () => api("control", { id, action: "resume" })) }, "\u7EE7\u7EED\u6BD4\u8D5B"),
+    h(
       "div",
       { className: "ar-match" },
-      h2(
+      h(
         "div",
         { className: "ar-board-col" },
-        match.game?.id === "werewolf" ? h2(WerewolfStage, { players: match.players, state: werewolfStageState(match, wolfTimeline, currentStep), active: finale?.side ? null : currentPlayer, speech: thinking ? phaseLabel : frame.current?.speech || "" }) : h2(
-          import_react4.default.Fragment,
+        match.game?.id === "werewolf" ? h(WerewolfStage, { players: match.players, state: werewolfStageState(match, wolfTimeline, currentStep), active: finale?.side ? null : currentPlayer, speech: thinking ? phaseLabel : frame.current?.speech || "" }) : h(
+          import_react3.default.Fragment,
           null,
-          h2("div", { className: "ar-scoreboard" }, h2(Player, { player: match.players[0], index: 0, gameId: match.game?.id, badge: seatBadge(finale, 0) }), h2("span", { className: "ar-vs" }, "VS"), h2(Player, { player: match.players[1], index: 1, gameId: match.game?.id, badge: seatBadge(finale, 1) })),
+          h("div", { className: "ar-scoreboard" }, h(Player, { player: match.players[0], index: 0, gameId: match.game?.id, badge: seatBadge(finale, 0) }), h("span", { className: "ar-vs" }, "VS"), h(Player, { player: match.players[1], index: 1, gameId: match.game?.id, badge: seatBadge(finale, 1) })),
           /* data-win 同时管两件事：给「终局那一手」换色，以及让样式知道这一帧是胜局图层。
              象棋把它一并挂上：终局那颗子会同时拿到最后一手圈与金色制胜环，橙红与金相邻会糊成一圈。 */
-          h2("div", { className: "ar-board", key: currentStep, "data-win": winRun || finaleMark ? "true" : void 0, dangerouslySetInnerHTML: { __html: boardSvg(frame.moves, { gameId: match.game?.id, winRun, finaleMark }) } })
+          h("div", { className: "ar-board", key: currentStep, "data-win": winRun || finaleMark ? "true" : void 0, dangerouslySetInnerHTML: { __html: boardSvg(frame.moves, { gameId: match.game?.id, winRun, finaleMark }) } })
         ),
-        h2(
+        h(
           "div",
           { className: "ar-toolbar" },
-          h2(IconButton, { icon: SkipBack, title: "\u56DE\u5230\u5F00\u5C40", onClick: () => seek(0) }),
-          h2(IconButton, { icon: ChevronLeft, title: "\u4E0A\u4E00\u6B65", onClick: () => seek(Math.max(0, currentStep - 1)), disabled: currentStep === 0 }),
-          h2(IconButton, { icon: playing ? Pause : Play, title: playing ? "\u6682\u505C\u56DE\u653E" : "\u64AD\u653E\u56DE\u653E", disabled: !moves.length, onClick: () => {
+          h(IconButton, { icon: SkipBack, title: "\u56DE\u5230\u5F00\u5C40", onClick: () => seek(0) }),
+          h(IconButton, { icon: ChevronLeft, title: "\u4E0A\u4E00\u6B65", onClick: () => seek(Math.max(0, currentStep - 1)), disabled: currentStep === 0 }),
+          h(IconButton, { icon: playing ? Pause : Play, title: playing ? "\u6682\u505C\u56DE\u653E" : "\u64AD\u653E\u56DE\u653E", disabled: !moves.length, onClick: () => {
             if (playing) setPlaying(false);
             else {
               if (step === null || currentStep >= moves.length) setStep(0);
               setPlaying(true);
             }
           } }),
-          h2(IconButton, { icon: ChevronRight, title: "\u4E0B\u4E00\u6B65", onClick: () => seek(Math.min(moves.length, currentStep + 1)), disabled: currentStep === moves.length }),
-          h2("input", { type: "range", "aria-label": "\u6BD4\u8D5B\u56DE\u653E\u8FDB\u5EA6", min: 0, max: moves.length, value: currentStep, onChange: (event) => seek(Number(event.target.value)) }),
-          h2("span", { className: "ar-counter" }, `${currentStep} / ${moves.length}`),
-          h2("select", { className: "ar-select", style: { width: 60 }, value: speed, "aria-label": "\u56DE\u653E\u901F\u5EA6", onChange: (event) => setSpeed(event.target.value) }, ["0.5", "1", "2", "4"].map((value) => h2("option", { key: value, value }, `${value}\xD7`))),
-          h2(IconButton, { icon: Radio, title: "\u8DDF\u968F\u6700\u65B0\u56DE\u5408", onClick: () => {
+          h(IconButton, { icon: ChevronRight, title: "\u4E0B\u4E00\u6B65", onClick: () => seek(Math.min(moves.length, currentStep + 1)), disabled: currentStep === moves.length }),
+          h("input", { type: "range", "aria-label": "\u6BD4\u8D5B\u56DE\u653E\u8FDB\u5EA6", min: 0, max: moves.length, value: currentStep, onChange: (event) => seek(Number(event.target.value)) }),
+          h("span", { className: "ar-counter" }, `${currentStep} / ${moves.length}`),
+          h("select", { className: "ar-select", style: { width: 60 }, value: speed, "aria-label": "\u56DE\u653E\u901F\u5EA6", onChange: (event) => setSpeed(event.target.value) }, ["0.5", "1", "2", "4"].map((value) => h("option", { key: value, value }, `${value}\xD7`))),
+          h(IconButton, { icon: Radio, title: "\u8DDF\u968F\u6700\u65B0\u56DE\u5408", onClick: () => {
             setPlaying(false);
             setStep(null);
           }, className: `ar-icon${step === null ? " ar-live" : ""}` })
         )
       ),
-      h2(
+      h(
         "aside",
         { className: "ar-commentary" },
-        h2("div", { className: "ar-commentary-head" }, h2("h2", { className: "ar-section-title" }, "\u9009\u624B\u53D1\u8A00"), h2("span", { className: "ar-chip" }, thinking ? "\u51B3\u7B56\u4E2D" : `\u7B2C ${currentStep} ${stepWord}`), finale?.label ? h2("span", { className: "ar-pill", "data-tone": finale.tone }, finale.label) : null),
+        h("div", { className: "ar-commentary-head" }, h("h2", { className: "ar-section-title" }, "\u9009\u624B\u53D1\u8A00"), h("span", { className: "ar-chip" }, thinking ? "\u51B3\u7B56\u4E2D" : `\u7B2C ${currentStep} ${stepWord}`), finale?.label ? h("span", { className: "ar-pill", "data-tone": finale.tone }, finale.label) : null),
         /* 署名回答「谁在说、是什么身份」：席号 + 模型名 + 徽记与身份名，与舞台席卡同一个口径。 */
-        h2(
+        h(
           "div",
           { className: "ar-speaking", "data-thinking": !!thinking },
-          h2(SpeakingFigure, { player: actor, portrait: actorPortrait, speaks: actorSpeaks }),
-          h2(
+          h(SpeakingFigure, { player: actor, portrait: actorPortrait, speaks: actorSpeaks }),
+          h(
             "div",
             { className: "ar-speaking-body" },
-            h2("div", { className: "ar-speaking-name" }, h2(MessageCircle), actor ? h2(import_react4.default.Fragment, null, h2(SeatNo, { match, index: currentPlayer }), h2(SideTag, { game: match.game, index: currentPlayer }), actor.name, h2(RoleTag, { match, index: currentPlayer })) : "\u7B49\u5F85\u9009\u624B\u884C\u52A8"),
-            h2("p", { role: thinking ? "status" : void 0 }, thinking ? phaseLabel : frame.current?.speech || idleHint),
-            thinking ? h2("div", { className: "ar-generation" }, h2("div", null, h2("small", null, actor?.reasoningEffort ? `\u63A8\u7406\u5F3A\u5EA6\uFF1A${actor.reasoningEffort}` : "\u6A21\u578B\u9ED8\u8BA4\u63A8\u7406"), h2("small", null, `\u5DF2\u7528 ${elapsedSeconds.toFixed(1)} \u79D2`))) : frame.current && h2("small", null, `${actionLabel(frame.current.action, match.game)} \xB7 ${(frame.current.elapsedMs / 1e3).toFixed(1)} \u79D2`)
+            h("div", { className: "ar-speaking-name" }, h(MessageCircle), actor ? h(import_react3.default.Fragment, null, h(SeatNo, { match, index: currentPlayer }), h(SideTag, { game: match.game, index: currentPlayer }), actor.name, h(RoleTag, { match, index: currentPlayer })) : "\u7B49\u5F85\u9009\u624B\u884C\u52A8"),
+            h("p", { role: thinking ? "status" : void 0 }, thinking ? phaseLabel : frame.current?.speech || idleHint),
+            thinking ? h("div", { className: "ar-generation" }, h("div", null, h("small", null, actor?.reasoningEffort ? `\u63A8\u7406\u5F3A\u5EA6\uFF1A${actor.reasoningEffort}` : "\u6A21\u578B\u9ED8\u8BA4\u63A8\u7406"), h("small", null, `\u5DF2\u7528 ${elapsedSeconds.toFixed(1)} \u79D2`))) : frame.current && h("small", null, `${actionLabel(frame.current.action, match.game)} \xB7 ${(frame.current.elapsedMs / 1e3).toFixed(1)} \u79D2`)
           )
         ),
-        frame.result && h2("div", { className: "ar-result", "data-tone": finale?.tone || "win" }, h2(finale?.tone === "win" ? Trophy : finale?.tone === "draw" ? Minus : Info), frame.result.message),
+        frame.result && h("div", { className: "ar-result", "data-tone": finale?.tone || "win" }, h(finale?.tone === "win" ? Trophy : finale?.tone === "draw" ? Minus : Info), frame.result.message),
         /* 判罚明细：把「第几手、连续几次、每次为什么、盘面停在哪」说全。原始回复折进 details，
            首屏只留结论，谁要追证再展开——与 DSH 官方对话里的「实际请求参数与原始结果」同规矩。 */
-        forfeit && h2(
+        forfeit && h(
           "div",
           { className: "ar-forfeit" },
-          h2(
+          h(
             "div",
             { className: "ar-forfeit-head" },
-            h2("strong", null, forfeit.attempts.length > 1 ? `\u8FDE\u7EED ${forfeit.attempts.length} \u6B21\u56DE\u590D\u672A\u88AB\u63A5\u53D7` : "\u4E00\u6B21\u56DE\u590D\u672A\u88AB\u63A5\u53D7"),
-            h2("span", null, `${forfeit.moveNumber === null ? "" : `\u7B2C ${forfeit.moveNumber} ${stepWord} \xB7 `}\u76D8\u9762\u505C\u5728 ${forfeit.boardMoves} ${stepWord}`)
+            h("strong", null, forfeit.attempts.length > 1 ? `\u8FDE\u7EED ${forfeit.attempts.length} \u6B21\u56DE\u590D\u672A\u88AB\u63A5\u53D7` : "\u4E00\u6B21\u56DE\u590D\u672A\u88AB\u63A5\u53D7"),
+            h("span", null, `${forfeit.moveNumber === null ? "" : `\u7B2C ${forfeit.moveNumber} ${stepWord} \xB7 `}\u76D8\u9762\u505C\u5728 ${forfeit.boardMoves} ${stepWord}`)
           ),
-          h2("ol", { className: "ar-forfeit-list" }, forfeit.attempts.map((attempt, index) => h2(
+          h("ol", { className: "ar-forfeit-list" }, forfeit.attempts.map((attempt, index) => h(
             "li",
             { key: index },
-            h2("i", null, `\u7B2C ${index + 1} \u6B21`),
-            h2("span", null, `${attempt.point ? `${attempt.point} \xB7 ` : ""}${attempt.error}`)
+            h("i", null, `\u7B2C ${index + 1} \u6B21`),
+            h("span", null, `${attempt.point ? `${attempt.point} \xB7 ` : ""}${attempt.error}`)
           ))),
-          forfeit.attempts.some((attempt) => attempt.raw) && h2(
+          forfeit.attempts.some((attempt) => attempt.raw) && h(
             "details",
             { className: "ar-raw ar-forfeit-raw" },
-            h2("summary", null, "\u539F\u59CB\u56DE\u590D"),
-            forfeit.attempts.map((attempt, index) => h2("pre", { key: index }, attempt.raw))
+            h("summary", null, "\u539F\u59CB\u56DE\u590D"),
+            forfeit.attempts.map((attempt, index) => h("pre", { key: index }, attempt.raw))
           )
         ),
-        h2("div", { className: "ar-transcript-title" }, h2("span", null, "\u56DE\u5408\u8BB0\u5F55"), h2("span", null, `${frame.speech.length + (forfeit ? 1 : 0)} \u6761`)),
+        h("div", { className: "ar-transcript-title" }, h("span", null, "\u56DE\u5408\u8BB0\u5F55"), h("span", null, `${frame.speech.length + (forfeit ? 1 : 0)} \u6761`)),
         /* 被判负的那一手没有落子，但必须在记录里占一行：否则观众只看到「记到第 18 手」然后判负。
            这一行不是可点的发言（那句话从未生效），所以用 div + data-invalid，样式与发言区分开。 */
-        h2("div", { className: "ar-transcript" }, frame.speech.length || forfeit ? [
+        h("div", { className: "ar-transcript" }, frame.speech.length || forfeit ? [
           /* 每一行同样带席号与身份（棋类是「哪一方」）：夜刀、查验、投票这些动作由谁说出来的，看行内就知道。 */
-          ...frame.speech.map((event) => h2("button", { key: event.turnId, className: "ar-speech", onClick: () => seek(event.moveNumber), "aria-label": `\u67E5\u770B\u7B2C ${event.moveNumber} ${stepWord}` }, h2("div", { className: "ar-speech-head" }, h2("span", { className: "ar-speech-num" }, event.moveNumber), h2(SeatNo, { match, index: event.player }), h2(SideTag, { game: match.game, index: event.player }), h2("strong", null, match.players[event.player].name), h2(RoleTag, { match, index: event.player }), h2("small", null, actionLabel(event.action, match.game))), h2("p", null, event.speech))),
-          forfeit && h2(
+          ...frame.speech.map((event) => h("button", { key: event.turnId, className: "ar-speech", onClick: () => seek(event.moveNumber), "aria-label": `\u67E5\u770B\u7B2C ${event.moveNumber} ${stepWord}` }, h("div", { className: "ar-speech-head" }, h("span", { className: "ar-speech-num" }, event.moveNumber), h(SeatNo, { match, index: event.player }), h(SideTag, { game: match.game, index: event.player }), h("strong", null, match.players[event.player].name), h(RoleTag, { match, index: event.player }), h("small", null, actionLabel(event.action, match.game))), h("p", null, event.speech))),
+          forfeit && h(
             "div",
             { key: "forfeit", className: "ar-speech", "data-invalid": "true" },
-            h2("div", { className: "ar-speech-head" }, h2("span", { className: "ar-speech-num" }, forfeit.moveNumber ?? moves.length + 1), h2(SeatNo, { match, index: forfeit.seat }), h2(SideTag, { game: match.game, index: forfeit.seat }), h2("strong", null, forfeit.name), h2(RoleTag, { match, index: forfeit.seat }), h2("small", null, actionWord)),
-            h2("p", null, `\u8FDE\u7EED ${forfeit.attempts.length} \u6B21\u56DE\u590D\u672A\u88AB\u63A5\u53D7\uFF1A${forfeit.reasons.join("\uFF1B")}`)
+            h("div", { className: "ar-speech-head" }, h("span", { className: "ar-speech-num" }, forfeit.moveNumber ?? moves.length + 1), h(SeatNo, { match, index: forfeit.seat }), h(SideTag, { game: match.game, index: forfeit.seat }), h("strong", null, forfeit.name), h(RoleTag, { match, index: forfeit.seat }), h("small", null, actionWord)),
+            h("p", null, `\u8FDE\u7EED ${forfeit.attempts.length} \u6B21\u56DE\u590D\u672A\u88AB\u63A5\u53D7\uFF1A${forfeit.reasons.join("\uFF1B")}`)
           )
-        ] : h2("div", { className: "ar-empty" }, "\u6682\u65E0\u56DE\u5408\u8BB0\u5F55"))
+        ] : h("div", { className: "ar-empty" }, "\u6682\u65E0\u56DE\u5408\u8BB0\u5F55"))
       )
     ),
-    h2(StatBar, { items: [{ label: match.game?.id === "werewolf" ? "\u5DF2\u5B8C\u6210\u52A8\u4F5C" : "\u5DF2\u5B8C\u6210\u8D70\u5B50", value: moves.length, tone: "brand" }, { label: "\u51B3\u7B56\u56DE\u5408", value: match.calls, detail: "\u542B\u8FDD\u89C4\u91CD\u8BD5\u4E0E\u672A\u5B8C\u6210\u56DE\u5408" }, { label: "\u7D2F\u8BA1 Token", value: match.tokens.toLocaleString(), detail: match.usageUnknown ? "\u7528\u91CF\u4E0D\u5B8C\u6574" : "\u670D\u52A1\u5546\u4E0A\u62A5\u7528\u91CF" }, { label: "\u6BD4\u8D5B\u72B6\u6001", value: progress?.stalled ? "\u505C\u6EDE\u4E2D" : statusLabel[match.status] || match.status, tone: progress?.stalled ? "warn" : match.status === "finished" ? "green" : void 0, detail: progress?.text, title: progress?.detail }] }),
-    (error || data.error) && h2("p", { className: "ar-error", role: "alert" }, error || data.error),
-    lastError && h2("p", { className: "ar-error", role: "alert" }, lastError.error),
-    h2(
+    h(StatBar, { items: [{ label: match.game?.id === "werewolf" ? "\u5DF2\u5B8C\u6210\u52A8\u4F5C" : "\u5DF2\u5B8C\u6210\u8D70\u5B50", value: moves.length, tone: "brand" }, { label: "\u51B3\u7B56\u56DE\u5408", value: match.calls, detail: "\u542B\u8FDD\u89C4\u91CD\u8BD5\u4E0E\u672A\u5B8C\u6210\u56DE\u5408" }, { label: "\u7D2F\u8BA1 Token", value: match.tokens.toLocaleString(), detail: match.usageUnknown ? "\u7528\u91CF\u4E0D\u5B8C\u6574" : "\u670D\u52A1\u5546\u4E0A\u62A5\u7528\u91CF" }, { label: "\u6BD4\u8D5B\u72B6\u6001", value: progress?.stalled ? "\u505C\u6EDE\u4E2D" : statusLabel[match.status] || match.status, tone: progress?.stalled ? "warn" : match.status === "finished" ? "green" : void 0, detail: progress?.text, title: progress?.detail }] }),
+    (error || data.error) && h("p", { className: "ar-error", role: "alert" }, error || data.error),
+    lastError && h("p", { className: "ar-error", role: "alert" }, lastError.error),
+    h(
       "div",
       { className: "ar-export" },
-      h2(
+      h(
         "div",
         { className: "ar-actions" },
-        h2(Button, { icon: FileText, disabled: !!busy, onClick: () => run("report", () => downloadRecord("markdown")) }, "\u6218\u62A5"),
-        h2(Button, { icon: Download, disabled: !!busy, onClick: () => run("json", () => downloadRecord("json")) }, "\u5B8C\u6574\u8BB0\u5F55"),
+        h(Button, { icon: FileText, disabled: !!busy, onClick: () => run("report", () => downloadRecord("markdown")) }, "\u6218\u62A5"),
+        h(Button, { icon: Download, disabled: !!busy, onClick: () => run("json", () => downloadRecord("json")) }, "\u5B8C\u6574\u8BB0\u5F55"),
         /* 无声回放是纯函数现算的（不落盘、不请求语音），永远跟着最新模板走；有声回放才值得复用。 */
-        h2(Button, { icon: Play, disabled: !!busy || rendering, onClick: () => run("html", () => withAudio ? replayArtifact ? downloadExport(replayArtifact.id, false) : api("exportReplay", { id }) : downloadRecord("html")) }, match.export?.kind === "html" && rendering ? `\u5408\u6210\u8BED\u97F3 ${match.export.speechDone || 0}/${match.export.speechTotal || "\u2026"}\u2026` : withAudio ? replayArtifact ? "\u4E0B\u8F7D\u6709\u58F0\u56DE\u653E" : "\u79BB\u7EBF\u56DE\u653E\uFF08\u6709\u58F0\uFF09" : "\u79BB\u7EBF\u56DE\u653E"),
-        withAudio && replayArtifact && h2(IconButton, { icon: RefreshCw, title: "\u91CD\u65B0\u5408\u6210\u6709\u58F0\u56DE\u653E", disabled: !!busy || rendering, onClick: () => run("html", () => api("exportReplay", { id })) })
+        h(Button, { icon: Play, disabled: !!busy || rendering, onClick: () => run("html", () => withAudio ? replayArtifact ? downloadExport(replayArtifact.id, false) : api("exportReplay", { id }) : downloadRecord("html")) }, match.export?.kind === "html" && rendering ? `\u5408\u6210\u8BED\u97F3 ${match.export.speechDone || 0}/${match.export.speechTotal || "\u2026"}\u2026` : withAudio ? replayArtifact ? "\u4E0B\u8F7D\u6709\u58F0\u56DE\u653E" : "\u79BB\u7EBF\u56DE\u653E\uFF08\u6709\u58F0\uFF09" : "\u79BB\u7EBF\u56DE\u653E"),
+        withAudio && replayArtifact && h(IconButton, { icon: RefreshCw, title: "\u91CD\u65B0\u5408\u6210\u6709\u58F0\u56DE\u653E", disabled: !!busy || rendering, onClick: () => run("html", () => api("exportReplay", { id })) })
       ),
-      h2("div", { className: "ar-actions" }, h2("label", null, "\u89C6\u9891", h2("select", { className: "ar-select", value: orientation, "aria-label": "\u89C6\u9891\u753B\u5E45", onChange: (event) => setOrientation(event.target.value) }, h2("option", { value: "landscape" }, "\u6A2A\u5C4F 16:9"), h2("option", { value: "portrait" }, "\u7AD6\u5C4F 9:16"))), h2("label", { className: "ar-audio" }, h2("input", { type: "checkbox", checked: withAudio && gate.enabled, disabled: !gate.enabled || !!busy, onChange: (event) => setWithAudio(event.target.checked) }), `\u751F\u6210\u58F0\u97F3${speechHint}`), gate.login && h2("button", { type: "button", className: "ar-button", onClick: () => lwbAccount?.openSettings?.() }, "\u767B\u5F55 LWB"), h2(Button, { icon: Film, disabled: !!busy || rendering || !["finished", "cancelled"].includes(match.status) || !moves.length, onClick: () => run(videoArtifact ? "video" : "render", () => videoArtifact ? downloadExport(videoArtifact.id, false) : api("exportVideo", { id, orientation, withAudio: withAudio && gate.enabled })) }, rendering ? match.export.phase === "speech" ? `\u5408\u6210\u8BED\u97F3 ${match.export.speechDone || 0}/${match.export.speechTotal || "\u2026"}\u2026` : "\u6E32\u67D3\u4E2D\u2026" : videoArtifact ? withAudio && gate.enabled ? "\u4E0B\u8F7D\u6709\u58F0 MP4" : "\u4E0B\u8F7D MP4" : withAudio && gate.enabled ? "\u5BFC\u51FA\u6709\u58F0 MP4" : "\u5BFC\u51FA MP4"), videoArtifact && h2(IconButton, { icon: RefreshCw, title: "\u91CD\u65B0\u6E32\u67D3", disabled: !!busy || rendering, onClick: () => run("render", () => api("exportVideo", { id, orientation, withAudio: withAudio && gate.enabled })) }), renderedVideo && h2(IconButton, { icon: Eye, title: "\u9884\u89C8\u6210\u7247", disabled: !!busy, onClick: () => run("preview", () => downloadExport(renderedVideo.id, true)) }), renderedVideo && h2(IconButton, { icon: Download, title: "\u4E0B\u8F7D MP4", disabled: !!busy, onClick: () => run("video", () => downloadExport(renderedVideo.id, false)) }))
+      h("div", { className: "ar-actions" }, h("label", null, "\u89C6\u9891", h("select", { className: "ar-select", value: orientation, "aria-label": "\u89C6\u9891\u753B\u5E45", onChange: (event) => setOrientation(event.target.value) }, h("option", { value: "landscape" }, "\u6A2A\u5C4F 16:9"), h("option", { value: "portrait" }, "\u7AD6\u5C4F 9:16"))), h("label", { className: "ar-audio" }, h("input", { type: "checkbox", checked: withAudio && gate.enabled, disabled: !gate.enabled || !!busy, onChange: (event) => setWithAudio(event.target.checked) }), `\u751F\u6210\u58F0\u97F3${speechHint}`), gate.login && h("button", { type: "button", className: "ar-button", onClick: () => lwbAccount?.openSettings?.() }, "\u767B\u5F55 LWB"), h(Button, { icon: Film, disabled: !!busy || rendering || !["finished", "cancelled"].includes(match.status) || !moves.length, onClick: () => run(videoArtifact ? "video" : "render", () => videoArtifact ? downloadExport(videoArtifact.id, false) : api("exportVideo", { id, orientation, withAudio: withAudio && gate.enabled })) }, rendering ? match.export.phase === "speech" ? `\u5408\u6210\u8BED\u97F3 ${match.export.speechDone || 0}/${match.export.speechTotal || "\u2026"}\u2026` : "\u6E32\u67D3\u4E2D\u2026" : videoArtifact ? withAudio && gate.enabled ? "\u4E0B\u8F7D\u6709\u58F0 MP4" : "\u4E0B\u8F7D MP4" : withAudio && gate.enabled ? "\u5BFC\u51FA\u6709\u58F0 MP4" : "\u5BFC\u51FA MP4"), videoArtifact && h(IconButton, { icon: RefreshCw, title: "\u91CD\u65B0\u6E32\u67D3", disabled: !!busy || rendering, onClick: () => run("render", () => api("exportVideo", { id, orientation, withAudio: withAudio && gate.enabled })) }), renderedVideo && h(IconButton, { icon: Eye, title: "\u9884\u89C8\u6210\u7247", disabled: !!busy, onClick: () => run("preview", () => downloadExport(renderedVideo.id, true)) }), renderedVideo && h(IconButton, { icon: Download, title: "\u4E0B\u8F7D MP4", disabled: !!busy, onClick: () => run("video", () => downloadExport(renderedVideo.id, false)) }))
     ),
-    h2("p", { className: gate.enabled ? "ar-muted" : "ar-notice", role: "status" }, lwbAccount ? gate.reason : "\u751F\u6210\u58F0\u97F3\u9700\u8981\u5728\u6BD4\u8D5B\u8BB0\u5F55\u4E2D\u5BFC\u51FA\u3002"),
-    match.export?.status === "failed" && h2("p", { className: "ar-error" }, match.export.error),
-    notice && h2("p", { className: "ar-notice", role: "status" }, notice),
-    videoUrl && h2("video", { className: "ar-video", src: videoUrl, controls: true }),
-    h2(Conversation, { match, turnId: step === null ? match.events.findLast((event) => event.type === "request")?.turnId : frame.current?.turnId, renderConversation, focusSession }),
-    confirmation
+    h("p", { className: gate.enabled ? "ar-muted" : "ar-notice", role: "status" }, lwbAccount ? gate.reason : "\u751F\u6210\u58F0\u97F3\u9700\u8981\u5728\u6BD4\u8D5B\u8BB0\u5F55\u4E2D\u5BFC\u51FA\u3002"),
+    match.export?.status === "failed" && h("p", { className: "ar-error" }, match.export.error),
+    notice && h("p", { className: "ar-notice", role: "status" }, notice),
+    videoUrl && h("video", { className: "ar-video", src: videoUrl, controls: true }),
+    h(Conversation, { match, turnId: step === null ? match.events.findLast((event) => event.type === "request")?.turnId : frame.current?.turnId, renderConversation, focusSession }),
+    dialog.request ? h(Confirmation, { dialog }) : null
   );
 }
 function WerewolfStage({ players, state, active, speech }) {
   const stage = werewolfStage({ players, state, active, speech });
   const act = stage.winnerSide ? "finale" : stage.deaths.length ? "death" : "move";
-  return h2(
+  return h(
     "div",
     {
       className: "ar-stage",
@@ -2361,42 +2329,42 @@ function WerewolfStage({ players, state, active, speech }) {
       /* 列数 / 行数写进自定义属性：条带的行模板与高度都从这两个量推，CSS 不再写死 6 列。 */
       style: { "--ar-cast-cols": String(stage.columns), "--ar-cast-rows": String(stage.rows) }
     },
-    h2("img", { className: "ar-stage-scene", alt: "", src: WEREWOLF_ART.scenes[stage.scene] }),
-    h2("div", { className: "ar-stage-mask", "aria-hidden": true }),
-    h2(
+    h("img", { className: "ar-stage-scene", alt: "", src: WEREWOLF_ART.scenes[stage.scene] }),
+    h("div", { className: "ar-stage-mask", "aria-hidden": true }),
+    h(
       "header",
       { className: "ar-stage-head" },
-      h2("span", { className: "ar-stage-day" }, `\u7B2C ${stage.day} \u5929 \xB7 ${stage.slot}`),
-      h2("b", { className: "ar-stage-phase" }, stage.phaseLabel)
+      h("span", { className: "ar-stage-day" }, `\u7B2C ${stage.day} \u5929 \xB7 ${stage.slot}`),
+      h("b", { className: "ar-stage-phase" }, stage.phaseLabel)
     ),
     /* 终局卡占据主持人那一格：最后一条结算播报就是它的正文，不再飘在画面中间压住席卡。
        正文取 `stage.host`（werewolfHostLine 的 finale 口径＝结算播报 + 裁决），与离线回放 /
        视频的胜负卡、以及终局那一格的配音读同一条；`stage.result` 只是裁决那一句，排在后面兜底。
        其余时候是主持人播报——出局与阶段由它一起说出，画面上最多两行（样式用 line-clamp
        兜住），整句留在 title 里。 */
-    stage.winnerSide ? h2(
+    stage.winnerSide ? h(
       "div",
       { className: "ar-stage-win", "data-side": stage.winnerSide },
-      h2("b", null, stage.winnerSide === "wolf" ? "\u72FC\u4EBA\u83B7\u80DC" : "\u597D\u4EBA\u83B7\u80DC"),
-      stage.host || stage.result ? h2("span", null, stage.host || stage.result) : null
-    ) : stage.host ? h2("div", { className: "ar-stage-host" }, h2("em", { className: "ar-host-badge" }, "\u4E3B\u6301\u4EBA"), h2("p", { title: stage.host }, stage.host)) : null,
+      h("b", null, stage.winnerSide === "wolf" ? "\u72FC\u4EBA\u83B7\u80DC" : "\u597D\u4EBA\u83B7\u80DC"),
+      stage.host || stage.result ? h("span", null, stage.host || stage.result) : null
+    ) : stage.host ? h("div", { className: "ar-stage-host" }, h("em", { className: "ar-host-badge" }, "\u4E3B\u6301\u4EBA"), h("p", { title: stage.host }, stage.host)) : null,
     /* 票型条：谁几票、这一轮是怎么裁的。它回答的是「为什么出局」，所以与主持人播报分两格 ——
        主持人说的是阶段与出局名单，这里说的是票数。9 人局一行放不下时省略号收尾，整句在 title 里；
        谁投了谁由席卡右上角的「→N」回答，不塞进这一行。终局不出（那一格整块让给胜负卡）。 */
-    !stage.winnerSide && stage.voteLine ? h2(
+    !stage.winnerSide && stage.voteLine ? h(
       "div",
       { className: "ar-stage-vote", "data-tone": stage.voteTone },
-      h2("em", { className: "ar-vote-badge" }, "\u7968\u578B"),
-      h2("p", { title: stage.voteLine }, stage.voteLine)
+      h("em", { className: "ar-vote-badge" }, "\u7968\u578B"),
+      h("p", { title: stage.voteLine }, stage.voteLine)
     ) : null,
     /* 场景留白：唯一可伸缩的一段。抬头、台词与席位条带都是 flex:none，任何人数都不会
        把它们挤出画幅；终局卡占了台词位，所以也不会盖在席卡上。 */
-    h2("div", { className: "ar-stage-center", "aria-hidden": true }),
-    speech && !stage.winnerSide ? h2("p", { className: "ar-stage-line" }, speech) : null,
-    h2(
+    h("div", { className: "ar-stage-center", "aria-hidden": true }),
+    speech && !stage.winnerSide ? h("p", { className: "ar-stage-line" }, speech) : null,
+    h(
       "div",
       { className: "ar-stage-cast" },
-      stage.seats.map((seat) => h2(
+      stage.seats.map((seat) => h(
         "figure",
         {
           key: seat.seat,
@@ -2406,19 +2374,19 @@ function WerewolfStage({ players, state, active, speech }) {
           "data-role": seat.role,
           "data-win": seat.winning ? "true" : void 0
         },
-        h2("span", { className: "ar-cast-no" }, seat.seat),
-        h2(
+        h("span", { className: "ar-cast-no" }, seat.seat),
+        h(
           "span",
           { className: "ar-cast-face" },
-          h2("img", { alt: seat.name, src: MODEL_ART.full[`${seat.portrait}${seat.alive ? "" : "-dead"}`] || MODEL_ART.full.generic }),
-          h2("i", { className: "ar-cast-veil" }),
+          h("img", { alt: seat.name, src: MODEL_ART.full[`${seat.portrait}${seat.alive ? "" : "-dead"}`] || MODEL_ART.full.generic }),
+          h("i", { className: "ar-cast-veil" }),
           /* 这一席投给了谁：箭头挂在投出票的那张卡上，「谁投了谁」不需要观众自己配对。 */
-          seat.voteOn ? h2("span", { className: "ar-cast-vote", title: `\u672C\u8F6E\u6295\u7ED9 ${seat.voteOn} \u53F7` }, `\u2192${seat.voteOn}`) : null,
+          seat.voteOn ? h("span", { className: "ar-cast-vote", title: `\u672C\u8F6E\u6295\u7ED9 ${seat.voteOn} \u53F7` }, `\u2192${seat.voteOn}`) : null,
           /* 这一席拿了几票：最高票着色，平票与单一领先分两种颜色（裁决不同，颜色必须分开）。 */
-          seat.voteCount ? h2("span", { className: "ar-cast-tally", "data-lead": seat.voteLead || void 0, title: `\u672C\u8F6E ${seat.voteCount} \u7968` }, `${seat.voteCount} \u7968`) : null,
-          seat.alive ? null : h2("span", { className: "ar-cast-out" }, seat.deathMark)
+          seat.voteCount ? h("span", { className: "ar-cast-tally", "data-lead": seat.voteLead || void 0, title: `\u672C\u8F6E ${seat.voteCount} \u7968` }, `${seat.voteCount} \u7968`) : null,
+          seat.alive ? null : h("span", { className: "ar-cast-out" }, seat.deathMark)
         ),
-        h2("figcaption", null, h2("b", null, seat.name), h2("em", { className: "ar-role-mark", "data-role": seat.role }, seat.mark), seat.badge ? h2("em", { className: "ar-cast-badge", "data-badge": seat.badge }, seat.badge) : null)
+        h("figcaption", null, h("b", null, seat.name), h("em", { className: "ar-role-mark", "data-role": seat.role }, seat.mark), seat.badge ? h("em", { className: "ar-cast-badge", "data-badge": seat.badge }, seat.badge) : null)
       ))
     )
   );
@@ -2427,23 +2395,23 @@ function SpeakingFigure({ player, portrait, speaks }) {
   const face = speaks && portrait ? MODEL_ART.full[portrait] || MODEL_ART.full.generic : "";
   const logo = player ? MODEL_ART.logos[logoKey(player)] : "";
   if (!player) return null;
-  return h2(
+  return h(
     "span",
     { className: "ar-speaking-figure", "data-quiet": face ? "false" : "true" },
-    face ? h2("img", { className: "ar-speaking-face", src: face, alt: "" }) : null,
-    logo ? h2("img", { className: "ar-speaking-mark", src: logo, alt: "" }) : null
+    face ? h("img", { className: "ar-speaking-face", src: face, alt: "" }) : null,
+    logo ? h("img", { className: "ar-speaking-mark", src: logo, alt: "" }) : null
   );
 }
 function Player({ player, index, gameId = "gomoku", badge = "" }) {
-  return h2("div", { className: "ar-player", "data-game": gameId }, h2("i", { className: "ar-stone", "data-player": index }), h2("div", null, h2("strong", null, player.name), h2("small", null, `${sideLabel(gameId, index)} / ${player.providerName}`)), badge ? h2("em", { className: "ar-player-badge", "data-badge": badge }, badge) : null);
+  return h("div", { className: "ar-player", "data-game": gameId }, h("i", { className: "ar-stone", "data-player": index }), h("div", null, h("strong", null, player.name), h("small", null, `${sideLabel(gameId, index)} / ${player.providerName}`)), badge ? h("em", { className: "ar-player-badge", "data-badge": badge }, badge) : null);
 }
 function Arena({ renderConversation, focusSession }) {
-  const [freshEntry] = import_react4.default.useState(() => arenaEntryMode === "fresh");
-  const [selectedGame, setSelectedGame] = import_react4.default.useState(rememberedGameId);
-  const [seats, setSeats] = import_react4.default.useState(rememberedSeats);
-  const [id, setId] = import_react4.default.useState(null), [initial, setInitial] = import_react4.default.useState(null), [setup, setSetup] = import_react4.default.useState(freshEntry);
+  const [freshEntry] = import_react3.default.useState(() => arenaEntryMode === "fresh");
+  const [selectedGame, setSelectedGame] = import_react3.default.useState(rememberedGameId);
+  const [seats, setSeats] = import_react3.default.useState(rememberedSeats);
+  const [id, setId] = import_react3.default.useState(null), [initial, setInitial] = import_react3.default.useState(null), [setup, setSetup] = import_react3.default.useState(freshEntry);
   const matchesData = useQuery("matches"), matches = matchesData.value || [], activeCount = activeMatchCount(matches);
-  import_react4.default.useEffect(() => {
+  import_react3.default.useEffect(() => {
     if (freshEntry || id) return;
     if (!matches.length) {
       setSetup(true);
@@ -2454,18 +2422,18 @@ function Arena({ renderConversation, focusSession }) {
     rememberedId = latest.id;
     setSetup(false);
   }, [freshEntry, id, matches]);
-  import_react4.default.useEffect(() => {
+  import_react3.default.useEffect(() => {
     const timer = setInterval(matchesData.refresh, 2e3);
     return () => clearInterval(timer);
   }, [matchesData.refresh]);
-  import_react4.default.useEffect(() => {
+  import_react3.default.useEffect(() => {
     if (freshEntry) arenaEntryMode = "resume";
   }, [freshEntry]);
   const displayedActiveCount = initial && ["running", "pausing"].includes(initial.status) && !matches.some((match) => match.id === initial.id) ? activeCount + 1 : activeCount;
-  return h2(
+  return h(
     Frame,
-    { tone: "orange", kicker: "\u6A21\u578B\u5BF9\u6218", title: "AI\u7ADE\u6280\u53F0", subtitle: "\u4E94\u5B50\u68CB / \u4E2D\u56FD\u8C61\u68CB / \u72FC\u4EBA\u6740 \xB7 \u6A21\u578B\u81EA\u4E3B\u51B3\u7B56 \xB7 \u9010\u624B\u56DE\u653E", actions: h2(Button, { primary: true, className: "ar-config-button", icon: Settings2, onClick: () => setSetup((previous) => !previous) }, "\u53C2\u8D5B\u914D\u7F6E") },
-    h2(Setup, { gameId: selectedGame, onGameChange: setSelectedGame, seats, onSeatsChange: (value) => {
+    { tone: "orange", kicker: "\u6A21\u578B\u5BF9\u6218", title: "AI\u7ADE\u6280\u53F0", subtitle: "\u4E94\u5B50\u68CB / \u4E2D\u56FD\u8C61\u68CB / \u72FC\u4EBA\u6740 \xB7 \u6A21\u578B\u81EA\u4E3B\u51B3\u7B56 \xB7 \u9010\u624B\u56DE\u653E", actions: h(Button, { primary: true, className: "ar-config-button", icon: Settings2, onClick: () => setSetup((previous) => !previous) }, "\u53C2\u8D5B\u914D\u7F6E") },
+    h(Setup, { gameId: selectedGame, onGameChange: setSelectedGame, seats, onSeatsChange: (value) => {
       rememberedSeats = value;
       setSeats(value);
     }, open: setup, onOpenChange: setSetup, activeCount, onStarted: (match) => {
@@ -2475,24 +2443,24 @@ function Arena({ renderConversation, focusSession }) {
       setSetup(false);
       matchesData.refresh();
     } }),
-    id ? h2(MatchView, { key: id, id, initial, activeCount: displayedActiveCount, renderConversation, focusSession }) : h2(
+    id ? h(MatchView, { key: id, id, initial, activeCount: displayedActiveCount, renderConversation, focusSession }) : h(
       "div",
       { className: "ar-match", "data-game": selectedGame },
-      h2("div", { className: "ar-board-col" }, selectedGame === "werewolf" ? h2(WerewolfStage, { players: Array.from({ length: seats }, (_, index) => ({ name: `${index + 1} \u53F7\u5F85\u9009` })), state: { phase: "night-wolf", players: Array.from({ length: seats }, (_, index) => ({ seat: index + 1, role: "villager", alive: true })) }, speech: `\u9009\u62E9 ${seats} \u540D\u6A21\u578B\u540E\u5F00\u8D5B\u3002` }) : h2(import_react4.default.Fragment, null, h2("div", { className: "ar-scoreboard" }, h2(Player, { index: 0, gameId: selectedGame, player: { name: "\u5F85\u9009\u6A21\u578B", providerName: "\u672A\u53C2\u8D5B" } }), h2("span", { className: "ar-vs" }, "VS"), h2(Player, { index: 1, gameId: selectedGame, player: { name: "\u5F85\u9009\u6A21\u578B", providerName: "\u672A\u53C2\u8D5B" } })), h2("div", { className: "ar-board", dangerouslySetInnerHTML: { __html: boardSvg([], { gameId: selectedGame }) } }))),
-      h2(
+      h("div", { className: "ar-board-col" }, selectedGame === "werewolf" ? h(WerewolfStage, { players: Array.from({ length: seats }, (_, index) => ({ name: `${index + 1} \u53F7\u5F85\u9009` })), state: { phase: "night-wolf", players: Array.from({ length: seats }, (_, index) => ({ seat: index + 1, role: "villager", alive: true })) }, speech: `\u9009\u62E9 ${seats} \u540D\u6A21\u578B\u540E\u5F00\u8D5B\u3002` }) : h(import_react3.default.Fragment, null, h("div", { className: "ar-scoreboard" }, h(Player, { index: 0, gameId: selectedGame, player: { name: "\u5F85\u9009\u6A21\u578B", providerName: "\u672A\u53C2\u8D5B" } }), h("span", { className: "ar-vs" }, "VS"), h(Player, { index: 1, gameId: selectedGame, player: { name: "\u5F85\u9009\u6A21\u578B", providerName: "\u672A\u53C2\u8D5B" } })), h("div", { className: "ar-board", dangerouslySetInnerHTML: { __html: boardSvg([], { gameId: selectedGame }) } }))),
+      h(
         "aside",
         { className: "ar-commentary" },
-        h2("div", { className: "ar-commentary-head" }, h2("h2", { className: "ar-section-title" }, "\u9009\u624B\u53D1\u8A00"), h2("span", { className: "ar-chip" }, "\u672A\u5F00\u59CB")),
-        h2("div", { className: "ar-speaking", "data-thinking": true }, h2("div", { className: "ar-speaking-name" }, h2(MessageCircle), "\u7B49\u5F85\u53C2\u8D5B\u9009\u624B"), h2("p", null, "\u6BD4\u8D5B\u5C1A\u672A\u5F00\u59CB")),
-        h2("div", { className: "ar-transcript-title" }, "\u56DE\u5408\u8BB0\u5F55"),
-        h2("div", { className: "ar-empty" }, activeCount ? `\u5DF2\u6709 ${activeCount} \u573A\u6BD4\u8D5B\u8FDB\u884C\u4E2D\uFF0C\u53EF\u5728\u6BD4\u8D5B\u8BB0\u5F55\u4E2D\u67E5\u770B\u3002` : "\u6682\u65E0\u56DE\u5408\u8BB0\u5F55")
+        h("div", { className: "ar-commentary-head" }, h("h2", { className: "ar-section-title" }, "\u9009\u624B\u53D1\u8A00"), h("span", { className: "ar-chip" }, "\u672A\u5F00\u59CB")),
+        h("div", { className: "ar-speaking", "data-thinking": true }, h("div", { className: "ar-speaking-name" }, h(MessageCircle), "\u7B49\u5F85\u53C2\u8D5B\u9009\u624B"), h("p", null, "\u6BD4\u8D5B\u5C1A\u672A\u5F00\u59CB")),
+        h("div", { className: "ar-transcript-title" }, "\u56DE\u5408\u8BB0\u5F55"),
+        h("div", { className: "ar-empty" }, activeCount ? `\u5DF2\u6709 ${activeCount} \u573A\u6BD4\u8D5B\u8FDB\u884C\u4E2D\uFF0C\u53EF\u5728\u6BD4\u8D5B\u8BB0\u5F55\u4E2D\u67E5\u770B\u3002` : "\u6682\u65E0\u56DE\u5408\u8BB0\u5F55")
       )
     )
   );
 }
 function History({ renderConversation, focusSession, lwbAccount }) {
-  const list = useQuery("matches"), [id, setId] = import_react4.default.useState(null), [search, setSearch] = import_react4.default.useState(""), [status, setStatus] = import_react4.default.useState("");
-  import_react4.default.useEffect(() => {
+  const list = useQuery("matches"), [id, setId] = import_react3.default.useState(null), [search, setSearch] = import_react3.default.useState(""), [status, setStatus] = import_react3.default.useState("");
+  import_react3.default.useEffect(() => {
     const timer = setInterval(list.refresh, 2e3);
     return () => clearInterval(timer);
   }, [list.refresh]);
@@ -2501,90 +2469,90 @@ function History({ renderConversation, focusSession, lwbAccount }) {
     return (!status || match.status === status) && [matchTitle(match), gameName(match.game), match.id, outcome?.label || "", outcome?.detail || ""].join(" ").toLowerCase().includes(search.trim().toLowerCase());
   });
   const selected = id ? matches.find((match) => match.id === id) : null;
-  if (id) return h2(Frame, { tone: "cyan", kicker: "\u6BD4\u8D5B\u8BB0\u5F55", title: "\u6BD4\u8D5B\u56DE\u653E", subtitle: selected ? matchTitle(selected) : null, actions: h2(Button, { primary: true, className: "ar-back-button", icon: ArrowLeft, onClick: () => setId(null) }, "\u8FD4\u56DE\u8BB0\u5F55") }, h2(MatchView, { key: id, id, activeCount: activeMatchCount(matches), onChange: list.refresh, renderConversation, focusSession, lwbAccount }));
-  return h2(
+  if (id) return h(Frame, { tone: "cyan", kicker: "\u6BD4\u8D5B\u8BB0\u5F55", title: "\u6BD4\u8D5B\u56DE\u653E", subtitle: selected ? matchTitle(selected) : null, actions: h(Button, { primary: true, className: "ar-back-button", icon: ArrowLeft, onClick: () => setId(null) }, "\u8FD4\u56DE\u8BB0\u5F55") }, h(MatchView, { key: id, id, activeCount: activeMatchCount(matches), onChange: list.refresh, renderConversation, focusSession, lwbAccount }));
+  return h(
     Frame,
-    { tone: "cyan", kicker: "\u5BF9\u6218\u6863\u6848", title: "\u6BD4\u8D5B\u8BB0\u5F55", subtitle: "\u4E94\u5B50\u68CB / \u4E2D\u56FD\u8C61\u68CB / \u72FC\u4EBA\u6740", actions: h2(IconButton, { icon: RefreshCw, title: "\u5237\u65B0\u6BD4\u8D5B\u8BB0\u5F55", onClick: list.refresh }) },
-    list.error && h2("p", { className: "ar-error" }, list.error),
-    h2(StatBar, { items: [{ label: "\u5168\u90E8\u6BD4\u8D5B", value: matches.length, tone: "brand" }, { label: "\u6B63\u5728\u6BD4\u8D5B", value: activeMatchCount(matches) }, { label: "\u5DF2\u7ED3\u675F", value: matches.filter((match) => match.status === "finished").length, tone: "green" }, { label: "\u7D2F\u8BA1\u843D\u5B50", value: matches.reduce((total, match) => total + match.moves, 0) }] }),
-    h2("div", { className: "ar-history-toolbar" }, h2("h2", { className: "ar-section-title" }, "\u5BF9\u6218\u8BB0\u5F55"), h2("div", { className: "ar-actions" }, h2("input", { className: "ar-search", type: "search", placeholder: "\u641C\u7D22\u6A21\u578B\u3001\u83B7\u80DC\u65B9\u6216\u6BD4\u8D5B\u7F16\u53F7", "aria-label": "\u641C\u7D22\u6BD4\u8D5B", value: search, onChange: (event) => setSearch(event.target.value) }), h2("select", { className: "ar-select", "aria-label": "\u6BD4\u8D5B\u72B6\u6001\u7B5B\u9009", value: status, onChange: (event) => setStatus(event.target.value) }, h2("option", { value: "" }, "\u5168\u90E8\u72B6\u6001"), Object.entries(statusLabel).map(([value, label]) => h2("option", { key: value, value }, label))))),
-    filtered.length ? h2("nav", { className: "ar-history-list", "aria-label": "\u5386\u53F2\u6BD4\u8D5B" }, h2("div", { className: "ar-history-columns", "aria-hidden": true }, h2("span", null, "\u53C2\u8D5B\u9009\u624B"), h2("span", null, "\u6BD4\u8D5B\u65F6\u95F4"), h2("span", null, "\u843D\u5B50"), h2("span", null, "\u7ED3\u679C"), h2("span", null, "\u72B6\u6001"), h2("span")), filtered.map((match) => {
+    { tone: "cyan", kicker: "\u5BF9\u6218\u6863\u6848", title: "\u6BD4\u8D5B\u8BB0\u5F55", subtitle: "\u4E94\u5B50\u68CB / \u4E2D\u56FD\u8C61\u68CB / \u72FC\u4EBA\u6740", actions: h(IconButton, { icon: RefreshCw, title: "\u5237\u65B0\u6BD4\u8D5B\u8BB0\u5F55", onClick: list.refresh }) },
+    list.error && h("p", { className: "ar-error" }, list.error),
+    h(StatBar, { items: [{ label: "\u5168\u90E8\u6BD4\u8D5B", value: matches.length, tone: "brand" }, { label: "\u6B63\u5728\u6BD4\u8D5B", value: activeMatchCount(matches) }, { label: "\u5DF2\u7ED3\u675F", value: matches.filter((match) => match.status === "finished").length, tone: "green" }, { label: "\u7D2F\u8BA1\u843D\u5B50", value: matches.reduce((total, match) => total + match.moves, 0) }] }),
+    h("div", { className: "ar-history-toolbar" }, h("h2", { className: "ar-section-title" }, "\u5BF9\u6218\u8BB0\u5F55"), h("div", { className: "ar-actions" }, h("input", { className: "ar-search", type: "search", placeholder: "\u641C\u7D22\u6A21\u578B\u3001\u83B7\u80DC\u65B9\u6216\u6BD4\u8D5B\u7F16\u53F7", "aria-label": "\u641C\u7D22\u6BD4\u8D5B", value: search, onChange: (event) => setSearch(event.target.value) }), h("select", { className: "ar-select", "aria-label": "\u6BD4\u8D5B\u72B6\u6001\u7B5B\u9009", value: status, onChange: (event) => setStatus(event.target.value) }, h("option", { value: "" }, "\u5168\u90E8\u72B6\u6001"), Object.entries(statusLabel).map(([value, label]) => h("option", { key: value, value }, label))))),
+    filtered.length ? h("nav", { className: "ar-history-list", "aria-label": "\u5386\u53F2\u6BD4\u8D5B" }, h("div", { className: "ar-history-columns", "aria-hidden": true }, h("span", null, "\u53C2\u8D5B\u9009\u624B"), h("span", null, "\u6BD4\u8D5B\u65F6\u95F4"), h("span", null, "\u843D\u5B50"), h("span", null, "\u7ED3\u679C"), h("span", null, "\u72B6\u6001"), h("span")), filtered.map((match) => {
       const outcome = matchOutcome(match), unit = match.game?.id === "werewolf" ? "\u6B65" : "\u624B", title = matchTitle(match);
       const progress = noProgressClock(match.game, match.halfmoveClock);
-      return h2(
+      return h(
         "button",
         { key: match.id, className: "ar-row", onClick: () => setId(match.id), "aria-label": `\u56DE\u653E ${title} \xB7 ${match.moves} ${unit}` },
-        h2("span", { className: "ar-row-title" }, h2("strong", null, title), h2("small", null, match.id.slice(0, 8))),
-        h2("span", { className: "ar-row-date" }, new Date(match.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })),
-        h2("span", { className: "ar-row-count" }, `${match.moves} ${unit}`),
+        h("span", { className: "ar-row-title" }, h("strong", null, title), h("small", null, match.id.slice(0, 8))),
+        h("span", { className: "ar-row-date" }, new Date(match.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })),
+        h("span", { className: "ar-row-count" }, `${match.moves} ${unit}`),
         /* 结果列：只有已裁决的比赛有文案，其余用占位保持列宽稳定；悬停给出完整裁决话术。 */
-        h2("span", { className: "ar-outcome", "data-outcome": outcome?.tone || "pending", title: outcome?.detail || "" }, outcome?.label || "\u2014"),
-        h2(Status, { status: match.status, stalled: progress?.stalled, title: progress ? `${progress.detail} \xB7 ${progress.text}` : void 0 }),
-        h2(ChevronRight)
+        h("span", { className: "ar-outcome", "data-outcome": outcome?.tone || "pending", title: outcome?.detail || "" }, outcome?.label || "\u2014"),
+        h(Status, { status: match.status, stalled: progress?.stalled, title: progress ? `${progress.detail} \xB7 ${progress.text}` : void 0 }),
+        h(ChevronRight)
       );
-    })) : h2("div", { className: "ar-empty" }, h2(Trophy), list.value ? search || status ? "\u6CA1\u6709\u7B26\u5408\u6761\u4EF6\u7684\u6BD4\u8D5B" : "\u6682\u65E0\u6BD4\u8D5B\u8BB0\u5F55" : "\u6B63\u5728\u8BFB\u53D6\u6BD4\u8D5B\u8BB0\u5F55\u2026")
+    })) : h("div", { className: "ar-empty" }, h(Trophy), list.value ? search || status ? "\u6CA1\u6709\u7B26\u5408\u6761\u4EF6\u7684\u6BD4\u8D5B" : "\u6682\u65E0\u6BD4\u8D5B\u8BB0\u5F55" : "\u6B63\u5728\u8BFB\u53D6\u6BD4\u8D5B\u8BB0\u5F55\u2026")
   );
 }
 function GameCover({ game }) {
   const card = gameCard(game), svg = gameCoverSvg(game);
-  if (card.cover === "werewolf") return h2(
+  if (card.cover === "werewolf") return h(
     "div",
     { className: "ar-game-cover-art ar-wf" },
-    h2("img", { className: "ar-wf-scene", alt: "", src: WEREWOLF_ART.scenes.night }),
-    h2("div", { className: "ar-wf-scrim" }),
-    h2("div", { className: "ar-wf-head" }, h2("span", null, "\u7B2C 1 \u591C"), h2("strong", null, "\u72FC\u4EBA\u884C\u52A8")),
-    h2("div", { className: "ar-wf-cast", role: "img", "aria-label": "\u72FC\u4EBA\u6740\u516D\u5E2D\u821E\u53F0\uFF1A2 \u72FC\u4EBA\u3001\u9884\u8A00\u5BB6\u3001\u5973\u5DEB\u3001\u730E\u4EBA\u3001\u6751\u6C11" }, werewolfCoverSeats().map((seat) => h2(
+    h("img", { className: "ar-wf-scene", alt: "", src: WEREWOLF_ART.scenes.night }),
+    h("div", { className: "ar-wf-scrim" }),
+    h("div", { className: "ar-wf-head" }, h("span", null, "\u7B2C 1 \u591C"), h("strong", null, "\u72FC\u4EBA\u884C\u52A8")),
+    h("div", { className: "ar-wf-cast", role: "img", "aria-label": "\u72FC\u4EBA\u6740\u516D\u5E2D\u821E\u53F0\uFF1A2 \u72FC\u4EBA\u3001\u9884\u8A00\u5BB6\u3001\u5973\u5DEB\u3001\u730E\u4EBA\u3001\u6751\u6C11" }, werewolfCoverSeats().map((seat) => h(
       "figure",
       { key: seat.seat, className: "ar-wf-seat", "data-active": seat.active ? "true" : void 0 },
-      h2("span", { className: "ar-wf-no" }, seat.seat),
-      h2("img", { alt: "", src: MODEL_ART.full[seat.portrait] || MODEL_ART.full.generic }),
-      h2("em", { className: "ar-wf-mark", "data-role": seat.role, title: seat.roleName }, seat.mark)
+      h("span", { className: "ar-wf-no" }, seat.seat),
+      h("img", { alt: "", src: MODEL_ART.full[seat.portrait] || MODEL_ART.full.generic }),
+      h("em", { className: "ar-wf-mark", "data-role": seat.role, title: seat.roleName }, seat.mark)
     )))
   );
-  return h2("div", { className: "ar-game-cover-art" }, svg ? h2("div", { className: "ar-game-board", dangerouslySetInnerHTML: { __html: svg } }) : h2("div", { className: "ar-game-poster" }, h2("span", null, card.poster || "\u68CB")));
+  return h("div", { className: "ar-game-cover-art" }, svg ? h("div", { className: "ar-game-board", dangerouslySetInnerHTML: { __html: svg } }) : h("div", { className: "ar-game-poster" }, h("span", null, card.poster || "\u68CB")));
 }
 function gameRecord(game, matches) {
   const own = matches.filter((match) => match.game?.id === game.id), running = activeMatchCount(own);
-  if (running > 0) return h2("b", { className: "ar-game-live" }, `\u8FDB\u884C\u4E2D ${running}`);
+  if (running > 0) return h("b", { className: "ar-game-live" }, `\u8FDB\u884C\u4E2D ${running}`);
   const finished = own.filter((match) => match.status === "finished").length;
   return finished > 0 ? `\u5DF2\u5B8C\u6210 ${finished}` : "\u5C1A\u65E0\u6BD4\u8D5B";
 }
 function GameCard({ game, matches, onStart }) {
   const card = gameCard(game);
-  return h2(
+  return h(
     "article",
     { className: "ar-game", "data-game": game.id },
-    h2("div", { className: "ar-game-cover" }, h2(GameCover, { game }), card.badge && h2("span", { className: "ar-game-cover-badge" }, card.badge), card.note && h2("span", { className: "ar-game-cover-note" }, card.note)),
-    h2(
+    h("div", { className: "ar-game-cover" }, h(GameCover, { game }), card.badge && h("span", { className: "ar-game-cover-badge" }, card.badge), card.note && h("span", { className: "ar-game-cover-note" }, card.note)),
+    h(
       "div",
       { className: "ar-game-body" },
-      h2("div", { className: "ar-game-title" }, h2("h2", null, game.name), h2("span", { className: "ar-chip", "data-tone": "page" }, "\u53EF\u7ADE\u6280")),
-      card.tagline && h2("p", { className: "ar-game-rule" }, card.tagline),
-      card.facts.length ? h2("div", { className: "ar-game-facts" }, card.facts.map((fact, index) => h2("span", { key: index, className: "ar-chip" }, fact))) : null,
-      h2("div", { className: "ar-game-footer" }, h2("span", null, `\u89C4\u5219 ${game.version} \xB7 `, gameRecord(game, matches)), h2(Button, { primary: true, icon: Play, onClick: () => onStart(game) }, "\u5F00\u59CB\u6BD4\u8D5B"))
+      h("div", { className: "ar-game-title" }, h("h2", null, game.name), h("span", { className: "ar-chip", "data-tone": "page" }, "\u53EF\u7ADE\u6280")),
+      card.tagline && h("p", { className: "ar-game-rule" }, card.tagline),
+      card.facts.length ? h("div", { className: "ar-game-facts" }, card.facts.map((fact, index) => h("span", { key: index, className: "ar-chip" }, fact))) : null,
+      h("div", { className: "ar-game-footer" }, h("span", null, `\u89C4\u5219 ${game.version} \xB7 `, gameRecord(game, matches)), h(Button, { primary: true, icon: Play, onClick: () => onStart(game) }, "\u5F00\u59CB\u6BD4\u8D5B"))
     )
   );
 }
 function Games({ openPackMenu }) {
-  const [confirm, confirmation] = useConfirmation();
+  const dialog = import_lwb_dsh_bundle.ui.useDialog();
   const games = useQuery("games"), matches = useQuery("matches"), activeCount = activeMatchCount(matches.value || []);
-  import_react4.default.useEffect(() => {
+  import_react3.default.useEffect(() => {
     const timer = setInterval(matches.refresh, 2e3);
     return () => clearInterval(timer);
   }, [matches.refresh]);
   const enterArena = async (game) => {
-    if (!await confirm({ title: `\u51C6\u5907\u4E00\u573A\u65B0\u7684${game.name}\u6BD4\u8D5B\uFF1F`, description: "\u786E\u8BA4\u540E\u8FDB\u5165\u5168\u65B0\u68CB\u76D8\uFF0C\u518D\u9009\u62E9\u53C2\u8D5B\u6A21\u578B\u548C\u6BD4\u8D5B\u914D\u7F6E\u3002\u5386\u53F2\u6BD4\u8D5B\u4FDD\u7559\u5728\u6BD4\u8D5B\u8BB0\u5F55\u4E2D\u3002", notice: activeCount > 0 ? `\u5DF2\u6709 ${activeCount} \u573A\u6BD4\u8D5B\u8FDB\u884C\u4E2D\uFF0C\u8FDB\u5165\u65B0\u68CB\u76D8\u4E0D\u4F1A\u4E2D\u65AD\u8FD9\u4E9B\u6BD4\u8D5B\u3002` : null, confirmLabel: "\u8FDB\u5165\u7ADE\u6280\u53F0" })) return;
+    if (!await dialog.confirm({ title: `\u51C6\u5907\u4E00\u573A\u65B0\u7684${game.name}\u6BD4\u8D5B\uFF1F`, description: "\u786E\u8BA4\u540E\u8FDB\u5165\u5168\u65B0\u68CB\u76D8\uFF0C\u518D\u9009\u62E9\u53C2\u8D5B\u6A21\u578B\u548C\u6BD4\u8D5B\u914D\u7F6E\u3002\u5386\u53F2\u6BD4\u8D5B\u4FDD\u7559\u5728\u6BD4\u8D5B\u8BB0\u5F55\u4E2D\u3002", notice: activeCount > 0 ? `\u5DF2\u6709 ${activeCount} \u573A\u6BD4\u8D5B\u8FDB\u884C\u4E2D\uFF0C\u8FDB\u5165\u65B0\u68CB\u76D8\u4E0D\u4F1A\u4E2D\u65AD\u8FD9\u4E9B\u6BD4\u8D5B\u3002` : null, confirmLabel: "\u8FDB\u5165\u7ADE\u6280\u53F0" })) return;
     rememberedId = null;
     rememberedGameId = game.id;
     arenaEntryMode = "fresh";
     openPackMenu?.("arena");
   };
-  return h2(
+  return h(
     Frame,
     { tone: "violet", kicker: "\u7ADE\u6280\u6E38\u620F", title: "\u6E38\u620F\u5E93", subtitle: `${games.value?.length || 0} \u6B3E\u6E38\u620F` },
-    games.error && h2("p", { className: "ar-error" }, games.error),
-    h2("div", { className: "ar-game-grid" }, (games.value || []).map((game) => h2(GameCard, { key: game.id, game, matches: matches.value || [], onStart: enterArena }))),
-    confirmation
+    games.error && h("p", { className: "ar-error" }, games.error),
+    h("div", { className: "ar-game-grid" }, (games.value || []).map((game) => h(GameCard, { key: game.id, game, matches: matches.value || [], onStart: enterArena }))),
+    dialog.request ? h(Confirmation, { dialog }) : null
   );
 }
 function apply(ctx) {

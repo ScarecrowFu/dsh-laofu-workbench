@@ -1,15 +1,41 @@
 import React from 'react'
-import { Trophy, Settings2, Play, Pause, Square, SkipBack, ChevronDown, ChevronLeft, ChevronRight, ArrowLeft, Download, FileText, Film, RefreshCw, MessageCircle, Radio, Eye, Minus, Info } from 'lucide-react'
+import { Trophy, Settings2, Play, Pause, Square, SkipBack, ChevronDown, ChevronLeft, ChevronRight, ArrowLeft, Download, FileText, Film, RefreshCw, MessageCircle, Radio, Eye, Minus, Info, X } from 'lucide-react'
 import { boardSvg, frameAt, movesOf, gameName, matchTitle, matchOutcome, playerSide, actionLabel, werewolfStage, winningRun, xiangqiFinaleMark, finaleInfo, forfeitDetail, seatBadge, seatIdentity, sideIdentity, gameCard, gameCoverSvg, werewolfCoverSeats, assignPortraits, noProgressSummary, noProgressClock } from './presentation.mjs'
 import { werewolfTimeline, werewolfStageState } from './werewolf-projection.mjs'
 import { WEREWOLF_ART } from './werewolf-art.mjs'
 import { MODEL_ART } from './model-art.mjs'
 import { logoKey } from './models.mjs'
 import { CSS } from './styles.mjs'
-import { activeMatchCount, useConfirmation } from './confirmation.mjs'
+import { activeMatchCount } from './confirmation.mjs'
+import { ui } from '@scitiger-ai/lwb-dsh-bundle'
 import { turnRecords, turnUsage } from './turn-records.mjs'
 
 const h = React.createElement
+
+/**
+ * The arena's confirmation markup, on a native `<dialog>`.
+ *
+ * The element stays because `showModal()` gives real modality — top layer, page
+ * inert, focus trapped by the browser. What it no longer does itself is the
+ * pending guard, the resolve promise and returning focus to the opener; those
+ * come from the host's `ui.useDialog()`, which every pack shares.
+ */
+function Confirmation({ dialog }) {
+  const { request, resolve } = dialog
+  const card = React.useRef(null)
+  React.useEffect(() => {
+    const element = card.current
+    element.showModal()
+    element.querySelector('.ar-confirm-actions button').focus()
+    return () => { element.close() }
+  }, [])
+  return h('dialog', { ref: card, className: 'ar-confirm', 'aria-label': request.title, onCancel: event => { event.preventDefault(); resolve(false) } },
+    h('div', { className: 'ar-confirm-head' }, h('span', { className: 'ar-confirm-mark' }, h(Play)), h('button', { className: 'ar-icon', type: 'button', 'aria-label': '关闭确认框', onClick: () => resolve(false) }, h(X))),
+    h('h2', null, request.title), h('p', { className: 'ar-confirm-copy' }, request.description),
+    request.notice && h('p', { className: 'ar-confirm-notice' }, request.notice),
+    request.players && h('div', { className: 'ar-confirm-players' }, request.players.map((name, index) => h('div', { key: index }, h('small', null, request.playerLabels?.[index] || (index ? '白方 · 后手' : '黑方 · 先手')), h('strong', null, name)))),
+    h('div', { className: 'ar-confirm-actions' }, h('button', { type: 'button', className: 'ar-button', onClick: () => resolve(false) }, '取消'), h('button', { type: 'button', className: 'ar-button ar-primary', onClick: () => resolve(true) }, request.confirmLabel)))
+}
 let connection, rememberedId = null, rememberedGameId = 'gomoku', rememberedSeats = 6, arenaEntryMode = 'resume'
 const statusLabel = { running: '比赛中', pausing: '回合结算后暂停', paused: '已暂停', finished: '已结束', cancelled: '已取消' }
 const gameLabel = id => id === 'xiangqi' ? '中国象棋' : id === 'werewolf' ? '狼人杀' : '五子棋'
@@ -77,7 +103,7 @@ function saveBlob(blob, filename) {
 }
 function Field({ label, children }) { return h('label', { className: 'ar-field' }, h('span', null, label), children) }
 function Setup({ onStarted, open, onOpenChange, activeCount = 0, gameId = rememberedGameId, onGameChange, seats = rememberedSeats, onSeatsChange }) {
-  const [confirm, confirmation] = useConfirmation()
+  const dialog = ui.useDialog()
   const catalog = useQuery('models'), gamesData = useQuery('games'), [selected, setSelected] = React.useState(() => Array(SEAT_BUFFER).fill(''))
   const [selectedGame, setSelectedGame] = React.useState(gameId || 'gomoku')
   const [effort, setEffort] = React.useState(() => Array(SEAT_BUFFER).fill('')), [busy, setBusy] = React.useState(false), [error, setError] = React.useState('')
@@ -111,7 +137,7 @@ function Setup({ onStarted, open, onOpenChange, activeCount = 0, gameId = rememb
     if (busy) return
     const label = game?.name || gameLabel(selectedGame)
     const slots = Array.from({ length: seatsUsed }, (_, index) => index)
-    if (!await confirm({ title: `开始新的${label}${seatsUsed > 2 ? `（${seatsUsed} 人）` : ''}比赛？`, description: '确认后将调用参赛模型并记录用量。竞技台展示这场新比赛，其他比赛可在比赛记录中查看。', notice: activeCount > 0 ? `已有 ${activeCount} 场比赛进行中。继续开始将并行运行一场新比赛。` : null, playerLabels: slots.map(index => sideLabel(selectedGame, index)), players: slots.map(index => { const model = models.find(item => item.key === selected[index]); return model?.name || model?.id }), confirmLabel: '确认开始' })) return
+    if (!await dialog.confirm({ title: `开始新的${label}${seatsUsed > 2 ? `（${seatsUsed} 人）` : ''}比赛？`, description: '确认后将调用参赛模型并记录用量。竞技台展示这场新比赛，其他比赛可在比赛记录中查看。', notice: activeCount > 0 ? `已有 ${activeCount} 场比赛进行中。继续开始将并行运行一场新比赛。` : null, playerLabels: slots.map(index => sideLabel(selectedGame, index)), players: slots.map(index => { const model = models.find(item => item.key === selected[index]); return model?.name || model?.id }), confirmLabel: '确认开始' })) return
     setBusy(true); setError('')
     try {
       const players = slots.map(i => { const model = models.find(item => item.key === selected[i]); return { provider: model.provider, model: model.id, ...(effort[i] ? { reasoningEffort: effort[i] } : {}) } })
@@ -132,7 +158,7 @@ function Setup({ onStarted, open, onOpenChange, activeCount = 0, gameId = rememb
         model?.reasoning?.efforts?.length ? h(Field, { label: '推理强度' }, h('select', { value: effort[index], onChange: event => setEffort(previous => previous.map((item, i) => i === index ? event.target.value : item)) }, h('option', { value: '' }, '模型默认'), model.reasoning.efforts.map(item => h('option', { key: item.id, value: item.id }, item.label || item.id)))) : null)
     })),
     h('div', { className: 'ar-submit' }, h('span', { className: 'ar-muted' }, selectedGame === 'werewolf' ? `按狼人杀规则判定胜负 · ${seatsUsed} 人档位 · 违规重试一次后判负` : '按棋规判定胜负 · 违规重试一次后判负'), h('button', { className: 'ar-button ar-primary', type: 'submit', disabled: busy || selected.slice(0, seatsUsed).some(key => !models.some(model => model.key === key && model.selectable !== false)) }, h(Play, { size: 16 }), busy ? '准备比赛…' : '开始比赛')),
-    (error || catalog.error) && h('div', { className: 'ar-error', role: 'alert' }, error || catalog.error)), confirmation)
+    (error || catalog.error) && h('div', { className: 'ar-error', role: 'alert' }, error || catalog.error)), dialog.request ? h(Confirmation, { dialog }) : null)
 }
 function Conversation({ match, turnId, renderConversation, focusSession }) {
   const [player, setPlayer] = React.useState(null), [selected, setSelected] = React.useState(null)
@@ -168,7 +194,7 @@ function speechGate(account) {
   return { enabled: true, reason: '按每手发言调用语音服务，以实际扣费为准。积分在合成过程中耗尽会中止。' }
 }
 function MatchView({ id, initial, onChange, renderConversation, focusSession, activeCount = 0, lwbAccount }) {
-  const [confirm, confirmation] = useConfirmation()
+  const dialog = ui.useDialog()
   const data = useQuery('match', { id }, id), match = data.value || initial
   const [step, setStep] = React.useState(null), [playing, setPlaying] = React.useState(false), [speed, setSpeed] = React.useState('1')
   const [busy, setBusy] = React.useState(''), [error, setError] = React.useState(''), [notice, setNotice] = React.useState('')
@@ -293,7 +319,7 @@ function MatchView({ id, initial, onChange, renderConversation, focusSession, ac
   return h('section', { className: 'ar-match-view', 'data-ar-match': id, 'data-game': match.game?.id },
     h('div', { className: 'ar-match-head' }, h('div', null, h('div', { className: 'ar-match-title' }, h('h2', { className: 'ar-section-title' }, gameName(match.game)), h('span', { className: 'ar-match-count' }, `${activeCount} 场进行中`)), h('p', null, `${new Date(match.createdAt).toLocaleString('zh-CN')} · ${id.slice(0, 8)}`)), h('div', { className: 'ar-actions' }, match.config.pace === 'fast' && h('span', { className: 'ar-chip' }, '历史快棋对局'), h(Status, { status: match.status, stalled: progress?.stalled, title: progress?.detail }),
       match.status === 'running' && h(IconButton, { icon: Pause, title: '回合结束后暂停', disabled: !!busy, onClick: () => run('pause', () => api('control', { id, action: 'pause' })) }),
-      ['running', 'pausing', 'paused'].includes(match.status) && h(IconButton, { icon: Square, title: '取消比赛', disabled: !!busy, onClick: async () => { if (await confirm({ title: '取消这场比赛？', description: '取消后停止继续落子，已完成的落子、选手发言和用量记录会保留。', confirmLabel: '确认取消比赛' })) run('cancel', () => api('control', { id, action: 'cancel' })) } }))),
+      ['running', 'pausing', 'paused'].includes(match.status) && h(IconButton, { icon: Square, title: '取消比赛', disabled: !!busy, onClick: async () => { if (await dialog.confirm({ title: '取消这场比赛？', description: '取消后停止继续落子，已完成的落子、选手发言和用量记录会保留。', confirmLabel: '确认取消比赛' })) run('cancel', () => api('control', { id, action: 'cancel' })) } }))),
     match.status === 'paused' && h(Button, { primary: true, icon: Play, disabled: !!busy, onClick: () => run('resume', () => api('control', { id, action: 'resume' })) }, '继续比赛'),
     h('div', { className: 'ar-match' },
       h('div', { className: 'ar-board-col' },
@@ -362,7 +388,7 @@ function MatchView({ id, initial, onChange, renderConversation, focusSession, ac
       h('div', { className: 'ar-actions' }, h('label', null, '视频', h('select', { className: 'ar-select', value: orientation, 'aria-label': '视频画幅', onChange: event => setOrientation(event.target.value) }, h('option', { value: 'landscape' }, '横屏 16:9'), h('option', { value: 'portrait' }, '竖屏 9:16'))), h('label', { className: 'ar-audio' }, h('input', { type: 'checkbox', checked: withAudio && gate.enabled, disabled: !gate.enabled || !!busy, onChange: event => setWithAudio(event.target.checked) }), `生成声音${speechHint}`), gate.login && h('button', { type: 'button', className: 'ar-button', onClick: () => lwbAccount?.openSettings?.() }, '登录 LWB'), h(Button, { icon: Film, disabled: !!busy || rendering || !['finished', 'cancelled'].includes(match.status) || !moves.length, onClick: () => run(videoArtifact ? 'video' : 'render', () => videoArtifact ? downloadExport(videoArtifact.id, false) : api('exportVideo', { id, orientation, withAudio: withAudio && gate.enabled })) }, rendering ? (match.export.phase === 'speech' ? `合成语音 ${match.export.speechDone || 0}/${match.export.speechTotal || '…'}…` : '渲染中…') : videoArtifact ? (withAudio && gate.enabled ? '下载有声 MP4' : '下载 MP4') : (withAudio && gate.enabled ? '导出有声 MP4' : '导出 MP4')), videoArtifact && h(IconButton, { icon: RefreshCw, title: '重新渲染', disabled: !!busy || rendering, onClick: () => run('render', () => api('exportVideo', { id, orientation, withAudio: withAudio && gate.enabled })) }), renderedVideo && h(IconButton, { icon: Eye, title: '预览成片', disabled: !!busy, onClick: () => run('preview', () => downloadExport(renderedVideo.id, true)) }), renderedVideo && h(IconButton, { icon: Download, title: '下载 MP4', disabled: !!busy, onClick: () => run('video', () => downloadExport(renderedVideo.id, false)) }))),
     h('p', { className: gate.enabled ? 'ar-muted' : 'ar-notice', role: 'status' }, lwbAccount ? gate.reason : '生成声音需要在比赛记录中导出。'),
     match.export?.status === 'failed' && h('p', { className: 'ar-error' }, match.export.error), notice && h('p', { className: 'ar-notice', role: 'status' }, notice), videoUrl && h('video', { className: 'ar-video', src: videoUrl, controls: true }),
-    h(Conversation, { match, turnId: step === null ? match.events.findLast(event => event.type === 'request')?.turnId : frame.current?.turnId, renderConversation, focusSession }), confirmation)
+    h(Conversation, { match, turnId: step === null ? match.events.findLast(event => event.type === 'request')?.turnId : frame.current?.turnId, renderConversation, focusSession }), dialog.request ? h(Confirmation, { dialog }) : null)
 }
 /* 席位舞台：从上到下依次是抬头、主持人播报（终局换成胜负卡）、票型条、场景留白、
    本手台词、席位条带。全都参与布局流，没有只对 6 人局成立的绝对定位数值：席位条带高度
@@ -517,15 +543,15 @@ function GameCard({ game, matches, onStart }) {
       h('div', { className: 'ar-game-footer' }, h('span', null, `规则 ${game.version} · `, gameRecord(game, matches)), h(Button, { primary: true, icon: Play, onClick: () => onStart(game) }, '开始比赛'))))
 }
 function Games({ openPackMenu }) {
-  const [confirm, confirmation] = useConfirmation()
+  const dialog = ui.useDialog()
   const games = useQuery('games'), matches = useQuery('matches'), activeCount = activeMatchCount(matches.value || [])
   React.useEffect(() => { const timer = setInterval(matches.refresh, 2000); return () => clearInterval(timer) }, [matches.refresh])
   const enterArena = async game => {
-    if (!await confirm({ title: `准备一场新的${game.name}比赛？`, description: '确认后进入全新棋盘，再选择参赛模型和比赛配置。历史比赛保留在比赛记录中。', notice: activeCount > 0 ? `已有 ${activeCount} 场比赛进行中，进入新棋盘不会中断这些比赛。` : null, confirmLabel: '进入竞技台' })) return
+    if (!await dialog.confirm({ title: `准备一场新的${game.name}比赛？`, description: '确认后进入全新棋盘，再选择参赛模型和比赛配置。历史比赛保留在比赛记录中。', notice: activeCount > 0 ? `已有 ${activeCount} 场比赛进行中，进入新棋盘不会中断这些比赛。` : null, confirmLabel: '进入竞技台' })) return
     rememberedId = null; rememberedGameId = game.id; arenaEntryMode = 'fresh'; openPackMenu?.('arena')
   }
   return h(Frame, { tone: 'violet', kicker: '竞技游戏', title: '游戏库', subtitle: `${games.value?.length || 0} 款游戏` }, games.error && h('p', { className: 'ar-error' }, games.error),
-    h('div', { className: 'ar-game-grid' }, (games.value || []).map(game => h(GameCard, { key: game.id, game, matches: matches.value || [], onStart: enterArena }))), confirmation)
+    h('div', { className: 'ar-game-grid' }, (games.value || []).map(game => h(GameCard, { key: game.id, game, matches: matches.value || [], onStart: enterArena }))), dialog.request ? h(Confirmation, { dialog }) : null)
 }
 export function apply(ctx) {
   connection = ctx.connection
