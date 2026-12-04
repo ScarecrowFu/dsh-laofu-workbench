@@ -262,7 +262,7 @@ npm run snapshot:product -- --dry-run         # 只报告将写入什么
 npm run snapshot:check                        # 比对 .build 与本地 main：过期就退出 1
 ```
 
-默认写入 `../dsh-laofu-workbench-commercial/.build/`：新的 `product-source.tar.gz` 与更新后的 `inputs.json`。`inputs.json` 只刷新本次能确定的三项（`productSnapshotCommit`、`productArchiveSha256`、`includesLocalTrackedChanges`），`productBaseCommit`、`commercialBaseCommit`、`mode`、`buildHosts`、`targets`、`editions` 等发布输入保持不变。该文件没有任何工具读取，只作溯源记录。刷新后需在私有仓库提交推送 `.build/`，再触发 workflow。构建结束后脚本打印本次新增的产物、大小与 SHA256，并给出可复现的命令行。`--signed` 改用官方签名环境文件，`--release` 使用正式版本号，`--dir` 只出未打包 App。发行用的 `SHA256SUMS.txt` 与构建报告仍由 `node scripts/collect-desktop-artifacts.mjs --edition <edition> --target <target>` 汇总。版本号和是否正式版都从产物里的 `build.json` 读取，不依赖运行时的环境变量；只汇总文件名带本次版本号的产物，目录里残留的旧版本文件不会被算进去。
+默认写入 `../dsh-laofu-workbench-commercial/.build/`：新的 `product-source.tar.gz` 与更新后的 `inputs.json`。`inputs.json` 只刷新本次能确定的三项（`productSnapshotCommit`、`productArchiveSha256`、`includesLocalTrackedChanges`），`productBaseCommit`、`commercialBaseCommit`、`mode`、`buildHosts`、`targets`、`editions` 等发布输入保持不变。该文件同时是发布溯源记录：Windows workflow 解压快照后会读其中的 `productSnapshotCommit`，与公开仓库 `main` 的当前提交比对，**不一致就在构建开始前失败**，不会再出现"包还是上一次快照的内容、但一切显示绿色"；确需用旧快照构建时显式传 `allow_stale_snapshot=true`，读不到远端时只警告不阻塞。刷新后需在私有仓库提交推送 `.build/`，再触发 workflow。构建结束后脚本打印本次新增的产物、大小与 SHA256，并给出可复现的命令行。`--signed` 改用官方签名环境文件，`--release` 使用正式版本号，`--dir` 只出未打包 App。发行用的 `SHA256SUMS.txt` 与构建报告仍由 `node scripts/collect-desktop-artifacts.mjs --edition <edition> --target <target>` 汇总。版本号和是否正式版都从产物里的 `build.json` 读取，不依赖运行时的环境变量；只汇总文件名带本次版本号的产物，目录里残留的旧版本文件不会被算进去。
 
 ### 统一官方便携版构建
 
@@ -338,6 +338,8 @@ npm run package:desktop:official
 | 商业 → 公开 | 反向操作：目录移入 `lwb/packs/<id>` 并由 Git 跟踪，`license` 改为本仓库许可证，`editions.json` 两个构建输入都列出且不写 `source`，清单删除 `access`；同步本文、README 与[许可证说明](licensing-and-commercial-use.md)的能力包表格 |
 
 `yuchi` 于 2026-11-20 走的就是「商业 → 公开」这条：四个能力包现在都随两个构建输入发行，都不要求会员。`commercial` 构建输入保留下来，是留给下一个商业包的插槽。
+
+两个方向都有测试兜底，漏写清单不会静默：公开仓库 `lwb/packs/` 里出现的包必须被**每个**构建输入列出；私有 checkout `packs/` 里出现的包必须被 `commercial` 列出。`_` 前缀表示"还不是包"，两处扫描都会跳过。
 
 包数据按 id 存放在 `pack-state/workspaces/<id>/`，归属调整不影响已有数据。开发机上若 `lwb/local/current/packs.json` 还登记着旧的源码路径，用 `npm run pack:remove -- <id>` 清掉，让市场重新发现。
 
