@@ -8,6 +8,11 @@ import { join } from 'node:path'
 import { LwbEditionError, loadEditionManifest, resolveEdition } from './editions.mjs'
 
 const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url))
+// The release runner extracts the private checkout elsewhere and names it in
+// LWB_COMMERCIAL_PACK_DIR; a developer machine keeps it beside this repository.
+// Either way the private packs are only checked when a checkout supplies them.
+const COMMERCIAL_ROOT = process.env.LWB_COMMERCIAL_PACK_DIR?.trim()
+  || join(PROJECT_ROOT, '..', 'dsh-laofu-workbench-commercial')
 
 async function temporaryRoot(t) {
   const root = await mkdtemp(join(tmpdir(), 'lwb-edition-'))
@@ -245,4 +250,29 @@ test('every capability pack in the repository is shipped by every build input', 
     const missing = repository.filter(id => !listed.has(id))
     assert.deepEqual(missing, [], `edition ${name} does not ship ${missing.join(', ')}; add it to lwb/desktop/editions.json`)
   }
+})
+
+test('every pack in the private checkout is declared by the commercial build input', async () => {
+  // The mirror of the test above, for the packs that do not live here. A private
+  // pack reaches a build only when the *snapshot's* editions.json names it; a
+  // pack that sits in the checkout but is not listed is linked into the build's
+  // runtime and then quietly left out of the payload. Nothing else reads the
+  // checkout's own packs/ directory, so this is the run that would otherwise be
+  // green while the release ships without the pack.
+  const packsRoot = join(COMMERCIAL_ROOT, 'packs')
+  if (!existsSync(packsRoot)) return // public checkouts and CI have no private packs
+  const shipped = (await readdir(packsRoot, { withFileTypes: true }))
+    // `_` marks work in progress that is not a pack yet, the same rule the
+    // marketplace and the repository coverage test use.
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('_') && existsSync(join(packsRoot, entry.name, 'lwb-pack.json')))
+    .map(entry => entry.name)
+    .sort()
+
+  const manifest = await loadEditionManifest(PROJECT_ROOT)
+  const listed = new Set(manifest.editions.commercial.packs.map(pack => pack.id))
+  assert.deepEqual(
+    shipped.filter(id => !listed.has(id)),
+    [],
+    `the commercial edition does not ship ${shipped.filter(id => !listed.has(id)).join(', ')}; declare it with a source in lwb/desktop/editions.json (or prefix the directory with _ while it is not part of a build)`,
+  )
 })
