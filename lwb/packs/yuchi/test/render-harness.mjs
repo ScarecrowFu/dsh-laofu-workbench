@@ -222,6 +222,19 @@ export function loadPack({ api, client = '../client.js' }) {
       },
     },
   }
+  // The pack reaches the host through `ui.api`; bind that helper to this
+  // harness's fake connection so page effects exercise the same call path.
+  // This mirrors `packApi` in `lwb/dsh-bundle/client.js` — the harness cannot
+  // reach the host's services object, so keep the envelope in sync by hand.
+  const host = {
+    ui: {
+      api: (namespace, fallback = '服务请求失败。') => async (method, request) => {
+        const result = await connection.rpc.call('/api', `${namespace}/${method}`, { args: request === undefined ? {} : { request } })
+        if (!result?.ok) throw new Error(result?.error?.message || fallback)
+        return result.value
+      },
+    },
+  }
   let registered = null
   const sandbox = {
     console, setTimeout, clearTimeout,
@@ -259,7 +272,7 @@ export function loadPack({ api, client = '../client.js' }) {
       body: { append() {} },
     },
     window: {
-      __ModuleLoader__: { load: ({ factory }) => { plugin = factory(name => name === 'react' ? shim : {}) } },
+      __ModuleLoader__: { load: ({ factory }) => { plugin = factory(name => name === 'react' ? shim : name === '@scitiger-ai/lwb-dsh-bundle' ? host : {}) } },
       addEventListener: () => {},
       removeEventListener: () => {},
     },

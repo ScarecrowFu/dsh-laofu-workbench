@@ -4,7 +4,7 @@
 
 ## 注册与生命周期
 
-仓库 `lwb/packs/` 下的包自动出现在目录中，首次点击“加载”。外部包通过 CLI 登记：
+仓库 `lwb/packs/` 下的包自动出现在目录中，首次点击“加载”；`_` 开头的目录不是包，市场扫描、`editions.json` 覆盖率检查、依赖检查和 `pack:test` 都会跳过它。外部包通过 CLI 登记：
 
 ```sh
 npm run pack:install -- /absolute/path/to/pack
@@ -41,22 +41,26 @@ npm run pack:remove -- pack-id
 
 | 字段 | 约束 |
 |---|---|
+| `order` | 0–999 的整数；市场按升序排列，未声明按 1000，同值保持名称顺序 |
 | `introduction` | 最多 500 字符；缺省使用 description |
 | `workflowHint` | 最多 240 字符 |
 | `gettingStarted` | 1–8 条，每条最多 240 字符 |
 | `features` | 1–16 项；title ≤80、description ≤240、可选 icon ≤32 字符 |
 
-`features.menuId` 必须引用本包菜单且不重复；缺省从菜单生成卡片。图标支持 pack、target、signal、idea、write、audio、video、publish、calendar、book、history、fish、work、memory、settings；未列出的名称回退该菜单的字形（`glyph`）。清单校验只限制长度、不限制取值，这样为新 Host 写的包仍能在旧 Host 加载。详情抽屉固定标题和操作，中部独立滚动，支持 Escape、遮罩关闭、焦点约束及返回入口。
+`features.menuId` 必须引用本包菜单且不重复；缺省从菜单生成卡片。图标支持 pack、target、signal、idea、write、audio、video、publish、calendar、book、history、fish、work、memory、settings；未列出的名称回退该菜单的字形（`glyph`）。图标名只限制长度、不限制取值，这样为新 Host 写的包仍能在旧 Host 加载；`tone` 仍只接受 blue、green、orange、pink、red、violet，未知值会让清单校验失败。详情抽屉固定标题和操作，中部独立滚动，支持 Escape、遮罩关闭、焦点约束及返回入口。
 
 可选服务字段：
 
 | 字段 | 语义 |
 |---|---|
 | `requiredServices` | 逻辑服务，如 tts、subtitle、cover-image；未声明就调用会被 Host 拒绝 |
-| `providers` | 支持 official、ats、custom 来源 |
 | `access` | `{ account: 'lwb', membershipRequired: true }` 启用 Host 会员校验；当前四个随包能力包都没有声明它 |
 
-**会员只有 `access` 一个入口。** 清单里不再接受 `minHostVersion` 与 `entitlements`：前者从没和运行中的 Host 版本比较过，后者也从没和账号权益比对过，写进清单只会让人以为它们生效。兼容性由锁定的基座版本约束（见[基座锁定与升级](08-base-lock.md)），逐包权益目前没有服务端接口（`status().entitlements` 恒为 `null`）。
+`providers` 仍会被校验接受，用于兼容已有清单，但当前没有任何运行时判断读取它；不要把它当作来源限制或权限声明。
+
+**会员只有 `access` 一个入口。** 清单里不再读取 `minHostVersion` 与 `entitlements`：带这两个字段的旧清单仍能加载，但它们会被丢弃；前者从没和运行中的 Host 版本比较过，后者也从没和账号权益比对过，写进清单只会让人以为它们生效。兼容性由锁定的基座版本约束（见[基座锁定与升级](08-base-lock.md)），逐包权益目前没有服务端接口（`status().entitlements` 恒为 `null`）。
+
+`access` 是整包级：一个包一旦要求会员，它的所有页面与业务接口都受同一道门禁；没有按菜单或单个功能拆分的权益接口。要把某个功能单独收费，只能拆成独立能力包。
 
 Host 对声明了 `access` 的能力包在加载和业务请求时校验 ATS 会员状态；菜单禁用只是反馈。声明与本地校验不替代云端计费授权，也不能把任意 JavaScript 插件变成沙箱。接入见[账号与服务契约](40-lwb-account-model-and-media-services.md)。
 
@@ -69,7 +73,9 @@ ctx.effect(() => ctx.lwbPackClient.register({
 }), 'example-pack: register capability pages')
 ```
 
-包的业务接口是一个 Typert Remote 服务：继承 SDK 的 `LwbPackGateway`，用 `declareRemotes` 声明页面可调用的方法，页面用 `ui.api(<命名空间>)` 调用。协议接缝由 SDK 拥有，包不要 import `@deepseek-ai/dsh-typert-protocol`。
+包的业务接口是一个 Typert Remote 服务：继承 SDK 的 `LwbPackGateway`，用 `declareRemotes`（批量）或 `declareRemote`（逐个）声明页面可调用的方法。页面用 `ui.api(<命名空间>)` 调用；四个随包能力包都已走这个入口。协议接缝由 SDK 拥有，包不要 import `@deepseek-ai/dsh-typert-protocol`。
+
+SDK 的导入路径随包的位置变：仓库内的包在 `store`/`media` 这类模块里用相对路径 `../../pack-sdk/...`；仓库外和商业 checkout 用裸包名 `@scitiger-ai/lwb-pack-sdk/...`，`npm run prepare:packs` 会把 SDK 与声明的依赖链接进包自己的 `node_modules`。
 
 页面获得公开 pack/menu、packId、导航回调及宿主会话能力。禁止 import 核心 `lwb/dsh-bundle/client.js` 或假定宿主理解业务路由。动态样式创建时须标记 `data-plugin` 为本包 package name，避免被其他模块认领并在卸载时误删。
 

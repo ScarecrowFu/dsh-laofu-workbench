@@ -87,6 +87,8 @@ npm run package:oneclick -- --community --release
 | `LWB_DESKTOP_TARGET_ARCH` / `--arch` | 未指定时跟随构建机；Windows 恒为 x64。macOS 的 `x64` 可在 Intel 上原生构建，也可在 Apple Silicon 上经 Rosetta 构建 |
 | `ELECTRON_MIRROR` | 未设置时先探测 `github.com`；不可达才切到 `https://cdn.npmmirror.com/binaries/electron/`（`LWB_ELECTRON_MIRROR=off` 可关掉探测） |
 
+`--edition` 的默认值有两个入口：`scripts/package-desktop.mjs` 默认 `commercial`（官方发行），`lwb/desktop/package.mjs` 不带 `--edition` 时用清单默认 `community`。当前两个 edition 的包集相同，看不出差别；一旦分开，不写 `--edition` 的结果就取决于用了哪个入口。发布命令一律显式写 `--edition`。
+
 目标平台由构建机决定，目标架构由 `--arch`（或 `LWB_DESKTOP_TARGET_ARCH`）决定，未指定时跟随构建机。Windows 包在 Windows x64 上构建：本机或发行 runner；`--host win --dry-run` 可以在 macOS 上查看 Windows 那条命令的确切内容。
 
 Windows 那条腿额外需要 **Go 1.22+**：产物不再是自解压 exe，而是一个启动器加一份应用压缩包（见下文「Windows 启动器包」）。`package.mjs` 自己在构建机上跑 `go build`（并且显式指定 `GOOS=windows GOARCH=amd64`，否则 Go 会跟着构建机架构走），也可以用 `LWB_LAUNCHER_BINARY=<path>` 复用预先编好的启动器。启动器本身的测试是 Go 用例，不在 `npm test` 里（避免给所有开发机加一条硬依赖）：`npm run launcher:test`。在 macOS 上想单独编一个来检查时，必须显式给目标，否则 `-o *.exe` 会让 Go 按宿主机架构出包：
@@ -330,16 +332,9 @@ npm run package:desktop:official
 
 ### 调整能力包的公开 / 商业归属
 
-一个包属于公开还是商业，由三处一起决定：源码所在仓库（决定许可证）、`editions.json`（决定随带范围）、`lwb-pack.json` 的 `access`（决定是否要求会员）。新增的商业包一律要求会员。调整归属不需要改宿主代码：
+归属由三处一起决定：源码所在仓库（决定许可证）、`editions.json`（决定随带范围）、`lwb-pack.json` 的 `access`（决定是否要求会员）。操作步骤、导入路径和失败后果见[能力包发行与归属](13-pack-release.md)。
 
-| 方向 | 操作 |
-|---|---|
-| 公开 → 商业 | 目录从 `lwb/packs/<id>` 移到商业 checkout 的 `packs/<id>`，`package.json` 的 `license` 改为 `UNLICENSED`；`editions.json` 里从 `community` 移除，`commercial` 中该项加上 `"source": "${LWB_COMMERCIAL_PACK_DIR}/packs/<id>"`；清单加上 `"access": {"account": "lwb", "membershipRequired": true}` |
-| 商业 → 公开 | 反向操作：目录移入 `lwb/packs/<id>` 并由 Git 跟踪，`license` 改为本仓库许可证，`editions.json` 两个构建输入都列出且不写 `source`，清单删除 `access`；同步本文、README 与[许可证说明](licensing-and-commercial-use.md)的能力包表格 |
-
-`yuchi` 于 2026-11-20 走的就是「商业 → 公开」这条：四个能力包现在都随两个构建输入发行，都不要求会员。`commercial` 构建输入保留下来，是留给下一个商业包的插槽。
-
-两个方向都有测试兜底，漏写清单不会静默：公开仓库 `lwb/packs/` 里出现的包必须被**每个**构建输入列出；私有 checkout `packs/` 里出现的包必须被 `commercial` 列出。`_` 前缀表示"还不是包"，两处扫描都会跳过。
+宿主不写死任何商业包 id，切换不需要改宿主代码；`community` 与 `commercial` 目前都随带四个公开包，`commercial` 是留给下一个商业包的插槽。当前没有要求会员的能力包。
 
 包数据按 id 存放在 `pack-state/workspaces/<id>/`，归属调整不影响已有数据。开发机上若 `lwb/local/current/packs.json` 还登记着旧的源码路径，用 `npm run pack:remove -- <id>` 清掉，让市场重新发现。
 

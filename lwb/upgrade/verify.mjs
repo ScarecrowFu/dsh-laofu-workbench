@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertUpstream, DSH_ROOT, UPSTREAM } from '../upstream.mjs'
@@ -10,10 +10,17 @@ const result = assertUpstream()
 // upstream primitives must fail upgrade acceptance before opening a window.
 const primitives = readFileSync(join(dshPackageDirectory('@deepseek-ai/dsh-client-ui-primitives'), 'src/index.ts'), 'utf8')
 const icons = readFileSync(join(dshPackageDirectory('@deepseek-ai/dsh-client-ui-primitives'), 'src/icons/index.tsx'), 'utf8')
-for (const file of ['../dsh-bundle/client.js', '../packs/spoken-video/client.js']) {
-  const source = readFileSync(new URL(file, import.meta.url), 'utf8')
+const clients = [fileURLToPath(new URL('../dsh-bundle/client.js', import.meta.url))]
+const packsDir = fileURLToPath(new URL('../packs/', import.meta.url))
+for (const entry of readdirSync(packsDir, { withFileTypes: true })) {
+  if (!entry.isDirectory() || entry.name.startsWith('_')) continue
+  const client = join(packsDir, entry.name, 'client.js')
+  if (existsSync(client)) clients.push(client)
+}
+for (const file of clients) {
+  const source = readFileSync(file, 'utf8')
   const names = source.match(/const \{ ([^}]+) \} = require\('@deepseek-ai\/dsh-client-ui-primitives'\)/u)?.[1].split(', ').map(name => name.trim()) ?? []
-  for (const name of names) if (!new RegExp(`\\b${name}\\b`, 'u').test(primitives + icons)) throw new Error(`Missing DSH client export: ${name}`)
+  for (const name of names) if (!new RegExp(`\\b${name}\\b`, 'u').test(primitives + icons)) throw new Error(`Missing DSH client export: ${name} (${file})`)
 }
 for (const path of ['apps/cli/lib/bin.js', 'apps/desktop/lib/main.js']) {
   if (!existsSync(join(DSH_ROOT, path))) throw new Error(`Missing official build: ${path}; run npm run setup`)

@@ -254,6 +254,18 @@ export function loadPack({ api, client = '../client.js' }) {
     },
   }
   const host = loadHostSurface(shim)
+  // The pack now calls the host's `ui.api`; point that helper at this
+  // harness's fake connection so pages still exercise their real call path.
+  // This mirrors `packApi` in `lwb/dsh-bundle/client.js` — the harness cannot
+  // reach the host's services object, so keep the envelope in sync by hand.
+  host.ui = {
+    ...host.ui,
+    api: (namespace, fallback = '服务请求失败。') => async (method, request) => {
+      const response = await connection.rpc.call('/api', `${namespace}/${method}`, { args: request === undefined ? {} : { request } })
+      if (!response?.ok) throw new Error(response?.error?.message || fallback)
+      return response.value
+    },
+  }
   let registered = null
   const sandbox = {
     console, setTimeout, clearTimeout,

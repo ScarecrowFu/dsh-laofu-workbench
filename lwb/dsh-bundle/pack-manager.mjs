@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LWB_RUNTIME } from './runtime-config.mjs'
 
@@ -171,8 +171,18 @@ export async function installLwbPack(directory, options = {}) {
   const inspected = await inspectLwbPack(directory)
   const registry = await readRegistry()
   const conflict = registry.packs.find((item) => item.id === inspected.manifest.id || item.packageName === inspected.manifest.packageName)
-  if (conflict && (conflict.id !== inspected.manifest.id || conflict.packageName !== inspected.manifest.packageName || resolve(conflict.source) !== inspected.source)) {
+  if (conflict && (conflict.id !== inspected.manifest.id || conflict.packageName !== inspected.manifest.packageName)) {
     throw new Error(`A different LWB pack is already installed as ${conflict.id}; remove it before installing ${inspected.manifest.id}.`)
+  }
+  if (conflict && resolve(conflict.source) !== inspected.source) {
+    // The same pack registered at two live paths is a fork, not a move: shipping
+    // either one silently would make the marketplace and the build disagree.
+    // A path that no longer inspects is the normal "the pack moved" case, and
+    // the new source replaces it without a manual `pack:remove`.
+    const previousStillThere = await inspectLwbPack(conflict.source).then(() => true).catch(() => false)
+    if (previousStillThere) {
+      throw new Error(`LWB pack ${conflict.id} is already installed from ${conflict.source}; remove that registration before installing ${inspected.source}.`)
+    }
   }
   // Registration only makes a pack discoverable. Loading it from the workbench
   // explicitly supplies enabled: true, which also records startup intent.
@@ -245,6 +255,10 @@ async function commercialPackSources() {
   const sources = []
   for (const entry of await readdir(nested, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+    // `_` is the "not a pack yet" marker in both checkouts; a work-in-progress
+    // directory must not appear as an installable product just because it lives
+    // in the private checkout.
+    if (entry.name.startsWith('_')) continue
     const source = join(nested, entry.name)
     try {
       const stats = await lstat(source)
@@ -294,22 +308,65 @@ export async function marketplaceLwbPacks() {
   }
 
   for (const record of registry.packs) await add(record.source, 'local', record)
-  const discovered = [...await workspacePackSources(), ...await commercialPackSources()]
-  for (const source of discovered) {
+  const discovered = [
+    ...(await workspacePackSources()).map((source) => ({ source, origin: 'workspace' })),
+    ...(await commercialPackSources()).map((source) => ({ source, origin: 'commercial' })),
+  ]
+  for (const { source, origin } of discovered) {
     let inspected
     try {
       inspected = await inspectLwbPack(source)
-    } catch (_) {
+    } catch (error) {
+      const id = basename(source)
+      if (!/^[a-z][a-z0-9-]{1,62}$/u.test(id) || results.has(id)) continue
+      // A broken manifest is the most common "my new pack does not appear" case.
+      // Keep a row that names the reason instead of dropping it silently.
+      results.set(id, {
+        manifest: {
+          schemaVersion: 1,
+          id,
+          packageName: `lwb-${id}`,
+          name: id,
+          version: '0.0.0',
+          description: '能力包清单无法读取。',
+          // The browser's catalog normalizer refuses an empty menu list; a
+          // broken pack still needs one placeholder so the rest of the market
+          // can render and show the error.
+          menus: [{ id: 'home', label: '清单错误', glyph: '!', tone: 'blue' }],
+        },
+        source,
+        enabled: false,
+        origin,
+        available: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
       continue
     }
-    if (!results.has(inspected.manifest.id)) {
+    const existing = results.get(inspected.manifest.id)
+    if (!existing) {
       results.set(inspected.manifest.id, {
         ...inspected,
         enabled: false,
-        origin: 'workspace',
+        origin,
         available: true,
       })
+      continue
     }
+    if (existing.source === inspected.source) continue
+    if (existing.available === false) {
+      // The registry still points at the old path after a pack moved. The new
+      // location is the live one; let it take over instead of showing a card
+      // that can never load.
+      results.set(inspected.manifest.id, {
+        ...inspected,
+        installedAt: existing.installedAt,
+        enabled: existing.enabled === true,
+        origin,
+        available: true,
+      })
+      continue
+    }
+    throw new Error(`Marketplace has conflicting sources for LWB pack ${JSON.stringify(inspected.manifest.id)}: ${existing.source} and ${inspected.source}.`)
   }
   return [...results.values()].sort((left, right) => left.manifest.name.localeCompare(right.manifest.name, 'zh-Hans-CN'))
 }

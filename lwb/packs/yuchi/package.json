@@ -16,7 +16,6 @@
     "./package.json": "./package.json"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-llm": "0.2.1-rc.2",
     "@scitiger-ai/lwb-pack-sdk": "0.1.0"
   },
   "dsh": {

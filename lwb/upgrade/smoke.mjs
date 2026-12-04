@@ -58,27 +58,66 @@ async function start() {
     return result.value
   }
 }
+/** Wait for startup restoration to publish every enabled pack, or fail. */
+async function waitForRestored(rpc, ids, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs
+  let catalog
+  while (Date.now() < deadline) {
+    catalog = await rpc('lwbPacks/list')
+    const startup = catalog.startup ?? {}
+    const present = new Set(catalog.packs.map(pack => pack.id))
+    if (startup.started === true && startup.restoring !== true && ids.every(id => present.has(id))) return catalog
+    await delay(200)
+  }
+  throw new Error(`startup restore did not publish ${ids.join(', ')}: ${JSON.stringify(catalog?.startup)}`)
+}
+
 try {
   let rpc = await start()
   assert.equal((await rpc('lwbPacks/list')).packs.length, 0)
-  const loaded = await rpc('lwbPacks/load', { request: { id: 'spoken-video' } })
-  assert.equal(loaded.status, 'loaded')
-  assert.ok(loaded.client.url.startsWith('plugins/'))
-  const catalog = await rpc('lwbPacks/list')
-  assert.equal(catalog.packs[0].menus.length, 8)
-  assert.ok((await rpc('lwbPacks/clientGraph')).entries.some(row => row.id === loaded.packageName))
-  await rpc('spokenVideo/createAccount', { request: { name: 'Acceptance account' } })
-  await rpc('lwbPacks/unload', { request: { id: 'spoken-video' } })
+  // Exercise the packs this checkout ships, not one name chosen in advance.
+  // A pack the edition does not ship (or one gated by membership) is skipped;
+  // moving a pack between repositories must not break this acceptance.
+  const advertised = (await rpc('lwbPacks/market')).packs
+  const unavailable = advertised.filter(pack => pack.status === 'unavailable')
+  assert.deepEqual(unavailable, [], `capability packs failed inspection: ${unavailable.map(pack => `${pack.id}: ${pack.error || 'unknown'}`).join('; ')}`)
+  const market = advertised.filter(pack => pack.access?.membershipRequired !== true)
+  assert.ok(market.length > 0, 'the checkout must expose at least one loadable capability pack')
+  const loaded = []
+  for (const pack of market) {
+    const result = await rpc('lwbPacks/load', { request: { id: pack.id } })
+    assert.equal(result.status, 'loaded')
+    assert.ok(result.client.url.startsWith('plugins/'))
+    const catalog = await rpc('lwbPacks/list')
+    assert.equal(catalog.packs.find(row => row.id === pack.id).menus.length, pack.menus.length)
+    assert.ok((await rpc('lwbPacks/clientGraph')).entries.some(row => row.id === result.packageName))
+    loaded.push(result)
+  }
+  // The account fixture is spoken-video's own durable record: it proves that
+  // unload/reload keeps pack data, not just the registry. Keep it optional so a
+  // commercial build that does not ship that pack still gets the lifecycle run.
+  const hasSpokenVideo = market.some(pack => pack.id === 'spoken-video')
+  if (hasSpokenVideo) {
+    await rpc('spokenVideo/createAccount', { request: { name: 'Acceptance account' } })
+    // The pack's scheduler starts a source collection on load; a first RPC can
+    // sit behind that network work for longer than the acceptance deadline.
+    // Disable the feeds so this run measures the host, not the public internet.
+    for (const source of await rpc('spokenVideo/sources')) {
+      await rpc('spokenVideo/setSourceEnabled', { request: { sourceId: source.id, enabled: false } })
+    }
+  }
+  for (const result of loaded) await rpc('lwbPacks/unload', { request: { id: result.id } })
   assert.equal((await rpc('lwbPacks/list')).packs.length, 0)
-  assert.ok(!(await rpc('lwbPacks/clientGraph')).entries.some(row => row.id === loaded.packageName))
-  await rpc('lwbPacks/load', { request: { id: 'spoken-video' } })
-  assert.equal((await rpc('spokenVideo/listAccounts')).accounts[0].name, 'Acceptance account')
+  for (const result of loaded) assert.ok(!(await rpc('lwbPacks/clientGraph')).entries.some(row => row.id === result.packageName))
+  for (const result of loaded) await rpc('lwbPacks/load', { request: { id: result.id } })
+  if (hasSpokenVideo) assert.equal((await rpc('spokenVideo/listAccounts')).accounts[0].name, 'Acceptance account')
   await stop()
   rpc = await start()
-  assert.equal((await rpc('lwbPacks/list')).packs[0].id, 'spoken-video')
-  assert.equal((await rpc('spokenVideo/listAccounts')).accounts[0].name, 'Acceptance account')
-  await rpc('lwbPacks/unload', { request: { id: 'spoken-video' } })
-  console.log('Host acceptance passed: native auth, dynamic load/unload, 8 menus, account retention and startup restore.')
+  const restored = await waitForRestored(rpc, loaded.map(result => result.id))
+  assert.deepEqual(restored.packs.map(pack => pack.id).sort(), loaded.map(result => result.id).sort())
+  if (hasSpokenVideo) assert.equal((await rpc('spokenVideo/listAccounts')).accounts[0].name, 'Acceptance account')
+  for (const result of loaded) await rpc('lwbPacks/unload', { request: { id: result.id } })
+  console.log(`Host acceptance passed: native auth, ${loaded.length} pack(s) load/unload/reload, data retention and startup restore.`)
 } catch (error) {
   console.error(output.replace(/token=[^\s&]+/gu, 'token=[redacted]'))
   throw error

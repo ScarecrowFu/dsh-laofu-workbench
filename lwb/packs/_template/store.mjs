@@ -1,3 +1,8 @@
+// Relative import: this template lives in `lwb/packs/<id>`, beside `pack-sdk/`.
+// A pack kept outside this repository (a private checkout, or `pack:install` of
+// an external directory) must import `@scitiger-ai/lwb-pack-sdk/store` instead:
+// there is no sibling `pack-sdk/` to resolve, and the host links that package
+// into the pack's own node_modules when it loads it.
 import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { join } from 'node:path'
 import { mkdir, readFile } from 'node:fs/promises'

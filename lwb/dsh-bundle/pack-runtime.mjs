@@ -64,6 +64,10 @@ export class LwbPackRuntime {
     this.started = false
     this.restoring = false
     this.mountTimeoutMs = Number.isFinite(options.mountTimeoutMs) ? options.mountTimeoutMs : 20_000
+    // An explicit load is a user action, not startup: give it longer than the
+    // restore budget, but never let one stuck package hold the serial queue
+    // (and every later load/unload) open for the rest of the process.
+    this.loadTimeoutMs = Number.isFinite(options.loadTimeoutMs) ? options.loadTimeoutMs : 60_000
   }
 
   /** Record that restoration is about to wait for its activation conditions. */
@@ -256,8 +260,15 @@ export class LwbPackRuntime {
         }
       }
       const pack = await loadMarketplaceLwbPack(id)
+      const budget = this.loadTimeoutMs >= 1_000
+        ? `${Math.round(this.loadTimeoutMs / 1_000)} 秒`
+        : `${Math.round(this.loadTimeoutMs)} 毫秒`
       try {
-        const result = await this.mount(pack)
+        const result = await withinTimeout(
+          this.mount(pack),
+          this.loadTimeoutMs,
+          `能力包 ${JSON.stringify(id)} 在 ${budget}内没有完成加载。`,
+        )
         this.restoreFailures.delete(id)
         return result
       } catch (error) {

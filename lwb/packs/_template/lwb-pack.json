@@ -5,7 +5,6 @@
   "name": "我的场景能力包",
   "version": "0.1.0",
   "description": "一句话说清这个包替用户完成什么，不超过 500 字。",
-  "providers": ["official", "ats", "custom"],
   "market": {
     "category": "示例",
     "tags": ["示例"],

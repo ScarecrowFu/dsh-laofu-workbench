@@ -96,7 +96,8 @@ test('audio workbench selects saved scripts by account, preserves standalone tas
   assert.ok(start >= 0 && end > start, 'AudioCaptionsPageV2 must remain a standalone component')
   const page = source.slice(start, end)
 
-  assert.match(source, /async function remoteStatic\(method, request\) \{[\s\S]*?args: request === undefined \? \{\} : \{ request \}/u)
+  assert.match(source, /const api = ui\.api\('spokenVideo', '口播视频操作未完成。'\)/u)
+  assert.match(source, /async function remoteStatic\(method, request\) \{ return api\(method, request\); \}/u)
   assert.match(page, /remote\(packId, 'listScripts', \{ query: pickerQuery, offset: pickerPage \* 8, limit: 8,/u)
   assert.match(page, /activeTab === GENERAL_TAB \? \{ general: true \} : \{ accountId: activeTab \}/u)
   assert.match(page, /按账号筛选稿件/u)

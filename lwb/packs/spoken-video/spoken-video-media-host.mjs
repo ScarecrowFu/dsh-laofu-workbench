@@ -1,11 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
-import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { spokenVideoDataPath } from './spoken-video-paths.mjs'
 import { executionEvent, executionTransition, mediaRunArtifact } from './spoken-video-execution.mjs'
@@ -37,15 +36,31 @@ import {
 } from './spoken-video-remotion.mjs'
 import { validateSrt } from './spoken-video-subtitles.mjs'
 import { buildVideoCreatorPrompt, buildVideoCreatorRepairPrompt, buildVideoEditorialRepairPrompt, buildVideoReviewerPrompt, normalizeVideoReview, VIDEO_REVIEW_SCHEMA } from './spoken-video-video-agent.mjs'
+import {
+  BAILIAN_ASR_SAMPLE_RATE,
+  closeSocket,
+  commandError,
+  delay,
+  execFileAsync,
+  extractVideoReviewFrames,
+  ffmpegConcatEntry,
+  ffmpegSubtitleFilter,
+  measureVisualVariation,
+  portableRelative,
+  repairUnboundedWavHeader,
+  sendRealtimePcm,
+  sendSocket,
+  waitForChild,
+  wavContainerError,
+} from './spoken-video-media-audio.mjs'
+import {
+  fail,
+  mediaErrorMessage,
+  providerFailure,
+  retryableUpload,
+  unreachable,
+} from './spoken-video-media-errors.mjs'
 
-const execFilePromise = promisify(execFile)
-async function execFileAsync(...args) {
-  const result = execFilePromise(...args)
-  // AbortError may reject before the child has exited. Keep the workspace
-  // lease until close, so reset cannot race the child's final file writes.
-  const closed = new Promise((resolvePromise) => result.child.once('close', resolvePromise))
-  try { return await result } finally { await closed }
-}
 const PROJECT_ID = /^[a-f0-9-]{36}$/iu
 const MAX_MEDIA_BYTES = 80 * 1024 * 1024
 const MAX_VOICE_REFERENCE_BYTES = 20 * 1024 * 1024
@@ -86,9 +101,6 @@ const BAILIAN_TTS_RESYNTHESIS_ATTEMPTS = 2
 const BAILIAN_TTS_RETRY_DELAY_MS = 800
 /** 分段缓存的保留时间：失败任务留下的段只在这段时间内可复用，之后由下次运行清掉。 */
 const VOICEOVER_SEGMENT_TTL_MS = 24 * 60 * 60 * 1000
-const BAILIAN_ASR_SAMPLE_RATE = 16_000
-const BAILIAN_ASR_CHUNK_MS = 100
-const BAILIAN_ASR_CHUNK_BYTES = BAILIAN_ASR_SAMPLE_RATE * 2 * BAILIAN_ASR_CHUNK_MS / 1_000
 const VIDEO_EDITORIAL_REPAIR_MAX_ATTEMPTS = 2
 const PACK_ROOT = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_VOICE_FILE = join(PACK_ROOT, DEFAULT_VOICE_PROFILE.file)
@@ -96,101 +108,6 @@ const AUDIO_TASKS_FILE = 'audio-tasks.json'
 const AUDIO_TASK_LIMIT = 240
 const RUN_RECOVERY_GRACE_MS = 2_000
 
-function fail(code, message) {
-  throw new SpokenVideoMediaError(code, message)
-}
-
-function mediaErrorMessage(error) {
-  return String(error instanceof Error ? error.message : error).replace(/^Error \[[A-Z0-9_]+\]\s*/u, '')
-}
-
-/** 传输失败向下追溯的层数：`fetch failed` → 聚合错误 → 具体 socket 错误，通常 3 层到底。 */
-const TRANSPORT_CAUSE_DEPTH = 4
-/** 聚合错误里最多展开的候选地址数：Happy Eyeballs 会为每个候选地址各报一条。 */
-const TRANSPORT_CAUSE_BRANCHES = 4
-
-/** 耗时写成人读得懂的一小段：小于一秒给毫秒，否则给一位小数的秒。 */
-function elapsedText(milliseconds) {
-  return milliseconds < 1_000 ? `${milliseconds}ms` : `${(milliseconds / 1_000).toFixed(1)}s`
-}
-
-/** 一个错误节点读成 `Name [CODE]: message (syscall address:port)`；读不出内容时返回空串。 */
-function transportCauseLabel(value) {
-  const name = typeof value.name === 'string' ? value.name.trim() : ''
-  const code = typeof value.code === 'string' ? value.code.trim() : ''
-  const message = typeof value.message === 'string' ? value.message.trim() : ''
-  // 地址只在 message 没提到时补上，避免 `connect ECONNREFUSED 1.2.3.4:443 (connect 1.2.3.4:443)`。
-  const named = typeof value.address === 'string' && value.address && !message.includes(value.address)
-    ? [value.syscall, value.address].filter(part => typeof part === 'string' && part).join(' ')
-      + (Number.isInteger(value.port) ? `:${value.port}` : '')
-    : ''
-  const head = name && name !== 'Error' ? `${name}${code ? ` [${code}]` : ''}` : code ? `[${code}]` : ''
-  return [head, [message, named].filter(Boolean).join(' ')].filter(Boolean).join(': ')
-}
-
-/**
- * A `fetch` rejection, flattened onto one line.
- *
- * undici reduces every DNS, connect, TLS, timeout and peer-close failure to a bare
- * `TypeError: fetch failed`; the actionable part — `ENOTFOUND`, `ECONNRESET`,
- * `UND_ERR_HEADERS_TIMEOUT`, the address that refused — lives only on `cause`.
- * Happy Eyeballs reports one error per candidate address through
- * `AggregateError.errors`, so the branches are walked as well. Without this the
- * only thing an operator can see is "fetch failed", which names no failure at all.
- */
-function transportFailureDetail(error) {
-  const seen = new Set()
-  const labels = []
-  const visit = (value, depth) => {
-    if (value === null || value === undefined || depth > TRANSPORT_CAUSE_DEPTH) return
-    if (typeof value !== 'object') { labels.push(String(value)); return }
-    if (seen.has(value)) return
-    seen.add(value)
-    const label = transportCauseLabel(value)
-    if (label) labels.push(label)
-    visit(value.cause, depth + 1)
-    if (Array.isArray(value.errors)) for (const nested of value.errors.slice(0, TRANSPORT_CAUSE_BRANCHES)) visit(nested, depth + 1)
-  }
-  visit(error, 0)
-  return labels.length ? labels.join(' → ') : mediaErrorMessage(error)
-}
-
-/**
- * 一次没拿到任何响应的请求。错误码保持 `SPOKEN_VIDEO_MEDIA_SERVICE_UNREACHABLE`，
- * 只是把「等了多久」和整条原因链写进文案：连接被拒是立刻失败，超时是几十秒后失败，
- * 两者只有耗时能分开，而具体原因只有 `cause` 知道。
- */
-function unreachable(label, error, startedAt) {
-  return new SpokenVideoMediaError(
-    'SPOKEN_VIDEO_MEDIA_SERVICE_UNREACHABLE',
-    `${label}不可访问（耗时 ${elapsedText(Date.now() - startedAt)}；原因 ${transportFailureDetail(error)}）`,
-  )
-}
-
-function providerFailure(label, detail) {
-  if (label.startsWith('LWB') && /(?:insufficient[ _-]*points|积分不足|余额不足)/iu.test(detail)) {
-    return new SpokenVideoMediaError(
-      'SPOKEN_VIDEO_MEDIA_INSUFFICIENT_POINTS',
-      'LWB 账户积分不足，请充值后重试，或切换到百炼 BYOK。',
-    )
-  }
-  return new SpokenVideoMediaError('SPOKEN_VIDEO_MEDIA_SERVICE_FAILED', `${label}失败：${detail}`)
-}
-
-/**
- * 这次上传失败值不值得重传。
- *
- * 只认「服务端没拿到完整文件」这一类：超时、传输不可达、以及客户端主动中止。
- * 401/402/4xx 与「已返回但缺资产 id」都是确定结论，重传只会掩盖真正的原因。
- */
-function retryableUpload(error) {
-  const code = String(error?.code || '')
-  if (code === 'LWB_ATS_SERVICE_TIMEOUT' || code === 'SPOKEN_VIDEO_MEDIA_SERVICE_TIMEOUT') return true
-  if (code === 'SPOKEN_VIDEO_MEDIA_SERVICE_UNREACHABLE') return true
-  // undici 自己抛的、尚未被上层包装的超时/中断。
-  if (error?.name === 'TimeoutError') return true
-  return /aborted due to timeout|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|ECONNRESET|socket hang up/iu.test(String(error?.message || ''))
-}
 
 function object(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('SPOKEN_VIDEO_MEDIA_INVALID_INPUT', `${label}必须是对象。`)
@@ -541,9 +458,6 @@ function requestId() {
   return randomUUID().replace(/-/gu, '')
 }
 
-function delay(milliseconds) {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds))
-}
 
 async function awaitWithin(promise, milliseconds, code, message) {
   let timeout
@@ -739,207 +653,6 @@ function splitTtsText(value, maximum = 400) {
   return pieces
 }
 
-function wavSizeIsUnbounded(value) {
-  // Some Bailian voice-clone WAVs retain a non-final size near the 2 GiB RIFF limit.
-  return value === 0xffffffff || value >= 0x7fff0000
-}
-
-function wavContainerError(bytes, options = {}) {
-  const allowUnboundedSize = options.allowUnboundedSize === true
-  if (!Buffer.isBuffer(bytes) || bytes.length < 44 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE') {
-    return '返回的不是有效 WAV 音频'
-  }
-  const riffSize = bytes.readUInt32LE(4)
-  if (riffSize !== 0xffffffff && riffSize + 8 > bytes.length && !(allowUnboundedSize && wavSizeIsUnbounded(riffSize))) {
-    return `RIFF 声明 ${riffSize + 8} 字节，实际仅下载 ${bytes.length} 字节`
-  }
-  let offset = 12
-  let hasFormat = false
-  let hasData = false
-  while (offset + 8 <= bytes.length) {
-    const name = bytes.toString('ascii', offset, offset + 4)
-    const size = bytes.readUInt32LE(offset + 4)
-    const content = offset + 8
-    const end = content + size
-    if (end > bytes.length) {
-      if (allowUnboundedSize && name === 'data' && wavSizeIsUnbounded(size) && content < bytes.length) {
-        hasData = true
-        break
-      }
-      return `${name.trim() || '未知'} 块声明 ${size} 字节，但文件在第 ${bytes.length} 字节结束`
-    }
-    if (name === 'fmt ' && size >= 16) hasFormat = true
-    if (name === 'data' && size > 0) hasData = true
-    offset = end + (size % 2)
-  }
-  if (!hasFormat) return '缺少有效的 fmt 格式块'
-  if (!hasData) return '缺少非空的 data 音频块'
-  return null
-}
-
-function repairUnboundedWavHeader(bytes) {
-  const repaired = Buffer.from(bytes)
-  const actualRiffSize = repaired.length - 8
-  if (wavSizeIsUnbounded(repaired.readUInt32LE(4))) repaired.writeUInt32LE(actualRiffSize, 4)
-  let offset = 12
-  while (offset + 8 <= repaired.length) {
-    const name = repaired.toString('ascii', offset, offset + 4)
-    const size = repaired.readUInt32LE(offset + 4)
-    const content = offset + 8
-    const end = content + size
-    if (end > repaired.length) {
-      if (name === 'data' && wavSizeIsUnbounded(size) && content < repaired.length) {
-        repaired.writeUInt32LE(repaired.length - content, offset + 4)
-      }
-      break
-    }
-    offset = end + (size % 2)
-  }
-  return repaired
-}
-
-function ffmpegConcatEntry(file) {
-  return `file '${file.replace(/'/gu, "'\\''")}'`
-}
-
-function sendSocket(socket, data, options) {
-  return new Promise((resolvePromise, reject) => {
-    socket.send(data, options, (error) => error ? reject(error) : resolvePromise())
-  })
-}
-
-async function sendRealtimePcm(socket, stream, failure) {
-  let pending = Buffer.alloc(0)
-  let nextSendAt = Date.now()
-  const send = async (chunk) => {
-    const wait = nextSendAt - Date.now()
-    if (wait > 0) await Promise.race([delay(wait), failure])
-    await Promise.race([
-      sendSocket(socket, JSON.stringify({ type: 'input_audio_buffer.append', event_id: randomUUID(), audio: chunk.toString('base64') })),
-      failure,
-    ])
-    nextSendAt = Math.max(nextSendAt + BAILIAN_ASR_CHUNK_MS, Date.now())
-  }
-  for await (const chunk of stream) {
-    pending = pending.length ? Buffer.concat([pending, chunk]) : Buffer.from(chunk)
-    while (pending.length >= BAILIAN_ASR_CHUNK_BYTES) {
-      await send(pending.subarray(0, BAILIAN_ASR_CHUNK_BYTES))
-      pending = pending.subarray(BAILIAN_ASR_CHUNK_BYTES)
-    }
-  }
-  if (pending.length) await send(pending)
-}
-
-function closeSocket(socket) {
-  if (socket.readyState === WebSocket.CLOSED) return Promise.resolve()
-  return new Promise((resolvePromise) => {
-    let settled = false
-    const done = () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timeout)
-      resolvePromise()
-    }
-    const timeout = setTimeout(() => {
-      socket.terminate()
-      done()
-    }, 2_000)
-    socket.once('close', done)
-    socket.close()
-  })
-}
-
-function waitForChild(child, label) {
-  return new Promise((resolvePromise, reject) => {
-    let stderr = ''
-    let failure
-    child.stderr?.on('data', (chunk) => { stderr = `${stderr}${chunk}`.slice(-2000) })
-    child.once('error', (error) => { failure = commandError(error, label) })
-    child.once('close', (code) => {
-      if (failure) reject(failure)
-      else if (code === 0) resolvePromise()
-      else reject(new SpokenVideoMediaError('SPOKEN_VIDEO_MEDIA_COMMAND_FAILED', `${label}失败：${stderr.trim() || `退出码 ${code}`}`))
-    })
-  })
-}
-
-function commandError(error, label) {
-  const detail = typeof error?.stderr === 'string' ? error.stderr.trim().slice(-900) : error?.message || String(error)
-  return new SpokenVideoMediaError('SPOKEN_VIDEO_MEDIA_COMMAND_FAILED', `${label}失败：${detail}`)
-}
-
-function ffmpegSubtitleFilter(file) {
-  const escaped = file.replace(/\\/gu, '\\\\').replace(/:/gu, '\\:').replace(/'/gu, "\\'")
-  return `subtitles=filename='${escaped}':force_style='FontSize=24,PrimaryColour=&H00FFFFFF,OutlineColour=&H00131F32,BorderStyle=1,Outline=3,Shadow=0,Alignment=2,MarginV=180'`
-}
-
-function portableRelative(root, file) {
-  return relative(root, file).split(sep).join('/')
-}
-
-function reviewTimestamps(durationSeconds) {
-  const duration = Math.max(0.2, Number(durationSeconds) || 0.2)
-  const end = Math.max(0.05, duration - Math.min(0.12, duration * 0.05))
-  const factors = duration < 2 ? [0.08, 0.32, 0.58, 0.86] : [0.03, 0.2, 0.4, 0.6, 0.8, 0.97]
-  return [...new Set(factors.map((factor) => Math.min(end, Math.max(0, duration * factor)).toFixed(3)))].map(Number)
-}
-
-async function extractVideoReviewFrames(videoPath, outputDir, durationSeconds, signal) {
-  await mkdir(outputDir, { recursive: true, mode: 0o700 })
-  const timestamps = reviewTimestamps(durationSeconds)
-  const frameFiles = timestamps.map((_, index) => join(outputDir, `frame-${String(index + 1).padStart(2, '0')}.png`))
-  const results = await Promise.allSettled(frameFiles.map(async (file, index) => {
-    try {
-      await execFileAsync('ffmpeg', ['-v', 'error', '-y', '-ss', String(timestamps[index]), '-i', videoPath, '-frames:v', '1', file], { signal, maxBuffer: 1024 * 1024 * 4 })
-      const info = await stat(file)
-      if (!info.isFile() || info.size < 256) throw new Error('抽帧文件为空')
-    } catch (error) {
-      throw commandError(error, `成片抽帧（${timestamps[index]} 秒）`)
-    }
-  }))
-  const failure = results.find((result) => result.status === 'rejected')
-  if (failure) throw failure.reason
-  return { timestamps, frameFiles }
-}
-
-async function normalizedMainFrame(file, orientation, signal) {
-  const crop = orientation === 'landscape' ? 'crop=iw:ih*0.80:0:0' : 'crop=iw*0.88:ih*0.70:0:0'
-  try {
-    const { stdout } = await execFileAsync('ffmpeg', ['-v', 'error', '-i', file, '-vf', `${crop},scale=96:96,format=gray`, '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1'], { signal, encoding: 'buffer', maxBuffer: 1024 * 1024 })
-    return Buffer.from(stdout)
-  } catch (error) {
-    throw commandError(error, '主画面变化检测')
-  }
-}
-
-function frameDifference(left, right) {
-  const length = Math.min(left.length, right.length)
-  if (!length) return 0
-  let difference = 0
-  for (let index = 0; index < length; index += 1) difference += Math.abs(left[index] - right[index])
-  return difference / length
-}
-
-async function measureVisualVariation(frameFiles, orientation, durationSeconds, signal) {
-  const frames = await Promise.all(frameFiles.map((file) => normalizedMainFrame(file, orientation, signal)))
-  const pairDifferences = frames.slice(1).map((frame, index) => Number(frameDifference(frames[index], frame).toFixed(3)))
-  const hashes = new Set(frames.map((frame) => createHash('sha256').update(frame).digest('hex')))
-  const meaningfulPairs = pairDifferences.filter((value) => value >= 1.5).length
-  const averagePairDifference = pairDifferences.length ? pairDifferences.reduce((sum, value) => sum + value, 0) / pairDifferences.length : 0
-  const assessed = Number(durationSeconds) >= 4
-  const passed = !assessed || (hashes.size >= Math.min(3, frames.length) && (meaningfulPairs >= 2 || averagePairDifference >= 4))
-  return {
-    assessed,
-    passed,
-    sampledFrameCount: frames.length,
-    distinctMainFrames: hashes.size,
-    meaningfulPairs,
-    averagePairDifference: Number(averagePairDifference.toFixed(3)),
-    pairDifferences,
-    crop: orientation === 'landscape' ? 'top 80%' : 'left 88%, top 70%',
-    ...(assessed ? {} : { note: '成片短于 4 秒，仅记录变化数据，不启用变化阈值。' }),
-  }
-}
 
 /**
  * Host-side media adapter. It owns provider calls and local binaries; the browser

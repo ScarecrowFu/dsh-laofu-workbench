@@ -9,7 +9,7 @@
 | 需要什么 | 说明 |
 |---|---|
 | 文本模型 | 场景任务默认模型跟随 DSH，或单独指定；未配置时有预检提示 |
-| 配音 / 字幕 / 封面 | 声明 `requiredServices: tts / subtitle / cover-image`，可用 LWB 账号服务，也可自己配百炼 Key |
+| 配音 / 字幕 / 封面 | 声明 `requiredServices: tts / subtitle / cover-image`，走 LWB 账号服务；鱼池没有 BYOK 直连分支 |
 | 渲染 | 短视频导出需要 FFmpeg 与渲染浏览器 |
 | 渠道（可选） | 飞书、企业微信 |
 

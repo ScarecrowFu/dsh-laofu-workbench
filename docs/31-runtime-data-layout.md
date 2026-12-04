@@ -16,6 +16,7 @@ lwb/local/current/
 ├── electron-user-data/       # 窗口状态
 └── pack-state/
     ├── ownership.json
+    ├── browser/              # 预设浏览器 shim 等共享运行时文件
     ├── workspaces/           # 每个能力包一个专属工作区
     │   ├── spoken-video/
     │   │   ├── settings/     # media.json、publish.json；不含模型密钥
@@ -24,7 +25,7 @@ lwb/local/current/
     │   │   ├── settings/     # arena-voices.json（选手与主持人的音色匹配）
     │   │   └── data/matches/<matchId>/   # match.json、audio/、离线回放与 MP4 产物
     │   ├── model-review/     # 题库、任务历史与 runs/<taskId>/<runId>/ 会话目录
-    │   └── yuchi/            # fish.json、card.png、memory/<日期>.md 与工作记录（runs.md / notes.md）
+    │   └── yuchi/            # pond.json、voice/、fish/<id>/（fish.json、card.png、memory/、tasks/<id>/runs.md 与 notes.md）、archive/<id>/
     └── retained/             # “清空业务数据”留下的可恢复副本
 ```
 

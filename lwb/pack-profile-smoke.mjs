@@ -1,13 +1,23 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const launcher = join(root, 'lwb', 'dsh-launcher.mjs')
-const packSource = join(root, 'lwb', 'packs', 'spoken-video')
+// Pick any repository pack: the assertion is that a local capability pack never
+// enters the static Profile, not that a particular pack exists. Naming one here
+// made this gate fail as soon as that pack moved to the commercial checkout.
+const packsRoot = join(root, 'lwb', 'packs')
+const packs = (await readdir(packsRoot, { withFileTypes: true }))
+  .filter(entry => entry.isDirectory() && !entry.name.startsWith('_'))
+  .map(entry => entry.name)
+  .sort()
+if (packs.length === 0) throw new Error('The repository must contain at least one capability pack')
+const packSource = join(packsRoot, packs[0])
 const packManifest = JSON.parse(await readFile(join(packSource, 'lwb-pack.json'), 'utf8'))
+const packNames = await Promise.all(packs.map(async (id) => JSON.parse(await readFile(join(packsRoot, id, 'lwb-pack.json'), 'utf8')).packageName))
 const temporary = await mkdtemp(join(tmpdir(), 'lwb-pack-profile-smoke-'))
 
 function dump(registryPath) {
@@ -26,7 +36,7 @@ function dump(registryPath) {
 
 try {
   const base = dump(join(temporary, 'missing-packs.json'))
-  if (base.includes('@scitiger-ai/lwb-runtime-packs') || base.includes('@scitiger-ai/lwb-spoken-video')) {
+  if (['@scitiger-ai/lwb-runtime-packs', ...packNames].some((name) => base.includes(name))) {
     throw new Error('Base Profile unexpectedly mounted a local capability pack')
   }
 
@@ -34,8 +44,8 @@ try {
   await writeFile(registry, `${JSON.stringify({
     schemaVersion: 2,
     packs: [{
-      id: 'spoken-video',
-      packageName: '@scitiger-ai/lwb-spoken-video',
+      id: packManifest.id,
+      packageName: packManifest.packageName,
       source: packSource,
       installedAt: new Date().toISOString(),
       enabled: true,
@@ -43,8 +53,14 @@ try {
     }],
   }, null, 2)}\n`)
   const registered = dump(registry)
-  for (const forbidden of ['@scitiger-ai/lwb-runtime-packs', '@scitiger-ai/lwb-spoken-video', 'lwb-pack-spoken-video', 'lwb-pack-spoken-video-client']) {
-    if (registered.includes(forbidden)) throw new Error(`Registered capability pack unexpectedly entered the static Profile config: ${forbidden}`)
+  const forbidden = [
+    '@scitiger-ai/lwb-runtime-packs',
+    packManifest.packageName,
+    `lwb-pack-${packManifest.id}`,
+    `lwb-pack-${packManifest.id}-client`,
+  ]
+  for (const name of forbidden) {
+    if (registered.includes(name)) throw new Error(`Registered capability pack unexpectedly entered the static Profile config: ${name}`)
   }
   process.stdout.write('LWB static capability-pack Profile smoke passed\n')
 } finally {

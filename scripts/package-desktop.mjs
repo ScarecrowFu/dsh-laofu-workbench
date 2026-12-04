@@ -144,16 +144,28 @@ async function electronVersion() {
   return declared.devDependencies?.electron?.replace(/^[^\d]*/u, '') || undefined
 }
 
-/** Compare the running Node version against the repository's engine floor. */
+/** Compare the running Node version against the repository's engine range. */
 function assertNodeEngine(manifest) {
-  const floor = />=(\d+)\.(\d+)\.(\d+)/u.exec(manifest.engines?.node ?? '')
-  if (floor === null) return
+  const range = manifest.engines?.node
+  if (!range) return
   const current = process.versions.node.split('.').map(Number)
-  const required = floor.slice(1).map(Number)
   const rank = parts => parts[0] * 1e6 + parts[1] * 1e3 + parts[2]
-  if (rank(current) < rank(required)) {
-    fail(`Node ${manifest.engines.node} is required; this host runs ${process.versions.node}.`)
+  const parse = value => {
+    const match = /^(\^|>=)?(\d+)\.(\d+)\.(\d+)$/u.exec(value.trim())
+    return match === null ? null : { operator: match[1] ?? '', parts: match.slice(2).map(Number) }
   }
+  const satisfied = range.split('||').some((clause) => {
+    const parsed = parse(clause)
+    if (parsed === null) return false
+    const { operator, parts } = parsed
+    if (rank(current) < rank(parts)) return false
+    // `^22.19.0` means "22.x, at least 22.19.0"; `^0.x` would mean the same
+    // minor, but this repository's engine range never uses a 0 major.
+    if (operator === '^' && parts[0] > 0 && current[0] !== parts[0]) return false
+    if (operator === '^' && parts[0] === 0 && current[0] !== 0) return false
+    return true
+  })
+  if (!satisfied) fail(`Node ${range} is required; this host runs ${process.versions.node}.`)
 }
 
 /** Build the official packaging command and the environment overrides it needs. */

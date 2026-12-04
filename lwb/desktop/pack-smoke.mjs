@@ -207,6 +207,10 @@ export async function verifyPackagedPacks({ executable, resources, target }) {
     }
     const free = packs.filter(pack => !pack.access?.membershipRequired)
     assert.ok(free.length, 'the edition must ship a keyless pack for lifecycle acceptance')
+    // The durable-record fixture belongs to one pack. Keep it conditional so a
+    // commercial build whose only free packs are others still runs the generic
+    // load/unload/restore acceptance.
+    const hasSpokenVideo = free.some(pack => pack.id === 'spoken-video')
     await prepareProfile()
     let rpc = await start()
     assert.equal((await restoredCatalog(rpc)).packs.length, 0)
@@ -224,10 +228,12 @@ export async function verifyPackagedPacks({ executable, resources, target }) {
       assert.ok(!(await rpc('lwbPacks/clientGraph')).entries.some(row => row.id === pack.packageName))
       await rpc('lwbPacks/load', { request: { id: pack.id } })
     }
-    await rpc('spokenVideo/createAccount', { request: { name: 'Packaged acceptance account' } })
-    // Keep lifecycle acceptance independent of scheduled external feed fetches.
-    for (const source of await rpc('spokenVideo/sources')) {
-      await rpc('spokenVideo/setSourceEnabled', { request: { sourceId: source.id, enabled: false } })
+    if (hasSpokenVideo) {
+      await rpc('spokenVideo/createAccount', { request: { name: 'Packaged acceptance account' } })
+      // Keep lifecycle acceptance independent of scheduled external feed fetches.
+      for (const source of await rpc('spokenVideo/sources')) {
+        await rpc('spokenVideo/setSourceEnabled', { request: { sourceId: source.id, enabled: false } })
+      }
     }
     await stop()
     await seedUpgrade(free, true)
@@ -236,7 +242,7 @@ export async function verifyPackagedPacks({ executable, resources, target }) {
     for (const pack of free) {
       assert.ok(restored.packs.some(row => row.id === pack.id), `${pack.id} was not restored: ${JSON.stringify(restored.startup)}`)
     }
-    assert.equal((await rpc('spokenVideo/listAccounts')).accounts[0].name, 'Packaged acceptance account')
+    if (hasSpokenVideo) assert.equal((await rpc('spokenVideo/listAccounts')).accounts[0].name, 'Packaged acceptance account')
     for (const pack of free) await rpc('lwbPacks/unload', { request: { id: pack.id } })
     await stop()
     // Membership-gated packs are imported for dependency completeness, without

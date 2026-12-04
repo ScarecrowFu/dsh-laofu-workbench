@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     // Dialog behaviour (pending guard, Escape, focus) is the host's; the look is ours.
     const { ui } = require('@scitiger-ai/lwb-dsh-bundle');
     const h = React.createElement;
-    let connection; let executionRemote; let executionStreams;
+    let executionRemote; let executionStreams;
     let audioCaptionsHandoff = null;
     let publishHandoff = null;
     const STAGES = ['signals', 'topic', 'script', 'voiceover', 'subtitles', 'video', 'qc', 'packaging'];
@@ -974,18 +974,12 @@ window.__ModuleLoader__.load({
       const hash = String(name || '').split('').reduce((sum, char) => (sum * 31 + char.codePointAt(0)) >>> 0, 7);
       return { letter, background: `hsl(${AVATAR_HUES[hash % AVATAR_HUES.length]}, 62%, 47%)` };
     }
+    const api = ui.api('spokenVideo', '口播视频操作未完成。');
     async function remote(packId, method, request) {
-      if (packId !== 'spoken-video' || !connection?.rpc?.call) throw new Error('能力包连接尚未就绪。');
-      const response = await connection.rpc.call('/api', `spokenVideo/${method}`, { args: request === undefined ? {} : { request } });
-      if (!response?.ok) throw new Error(response?.error?.message || '口播视频操作未完成。');
-      return response.value;
+      if (packId !== 'spoken-video') throw new Error('能力包标识不匹配。');
+      return api(method, request);
     }
-    async function remoteStatic(method, request) {
-      if (!connection?.rpc?.call) throw new Error('工作台连接不可用。');
-      const response = await connection.rpc.call('/api', `spokenVideo/${method}`, { args: request === undefined ? {} : { request } });
-      if (!response?.ok) throw new Error(response?.error?.message || '口播视频操作未完成。');
-      return response.value;
-    }
+    async function remoteStatic(method, request) { return api(method, request); }
     async function base64FromAudioFile(file) {
       if (!file || typeof FileReader !== 'function') throw new Error('当前浏览器无法读取所选音频。');
       return await new Promise((resolve, reject) => {
@@ -4678,7 +4672,7 @@ window.__ModuleLoader__.load({
     }
     async function apply(ctx) {
       try {
-      connection = ctx.get('connection'); executionStreams = ctx.get('remote');
+      executionStreams = ctx.get('remote');
       // Mount the pack's dynamic contract on the same native mux used by ordinary conversations.
       await executionStreams.$mount({ package: '@scitiger-ai/lwb-spoken-video', descriptors: [{
         id: '@scitiger-ai/lwb-spoken-video#spokenVideo/followExecution', service: 'spokenVideo', namespace: 'spokenVideo', method: 'followExecution', mode: 'stream', invocation: { kind: 'direct' },
@@ -4689,6 +4683,6 @@ window.__ModuleLoader__.load({
       installStyle(); ctx.effect(() => ctx.lwbPackClient.register({ packId: 'spoken-video', pages: { positioning: AccountPositioningPage, signals: SignalsPage, topics: TopicsPage, scripts: ScriptPage, 'audio-captions': AudioCaptionsPageV2, 'video-preview': VideoPreviewPageV2, publish: PublishPageV4, 'content-schedule': ContentSchedulePage } }), 'spoken-video: register capability pages');
       } catch (error) { console.error('LWB capability page activation failed', error); throw error; }
     }
-    exports.inject = ['connection', 'lwbPackClient', 'remote']; exports.apply = apply; return module.exports;
+    exports.inject = ['lwbPackClient', 'remote']; exports.apply = apply; return module.exports;
   },
 });

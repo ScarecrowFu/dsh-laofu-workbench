@@ -6,7 +6,6 @@
   "version": "0.2.0",
   "description": "养一缸会记住你、也能替你跑腿的鱼：最多六条，各有性格。常来跟它们说话，它们就会慢慢长大，会自己留话，也能查资料、读文件、动手做事。",
   "requiredServices": ["tts", "cover-image", "subtitle"],
-  "providers": ["official", "ats", "custom"],
   "market": {
     "category": "养成陪伴",
     "tags": ["养成", "陪伴", "长期记忆", "主动消息", "人设卡", "浏览器", "短视频"],

@@ -22,9 +22,12 @@ function expose(prototype, method, name = method) {
   // Typert derives named wire arguments from this function's source. A rest
   // parameter is rejected, even when the wrapped implementation has no args.
   prototype[method] = function (request) {
-    return this.ctx.yuchiScope?.request
-      ? this.ctx.yuchiScope.request(() => operation.call(this, request))
-      : operation.call(this, request)
+    const scope = this.ctx.yuchiScope
+    // Never run a browser-callable method outside the pack scope: the scope is
+    // where the host checks membership and opens the workspace. A missing scope
+    // is a broken mount, not a reason to skip the gate.
+    if (!scope?.request) throw new Error('御池能力包作用域不可用，无法校验访问权限。')
+    return scope.request(() => operation.call(this, request))
   }
   remotes.push(...declareRemote(prototype, method, name))
 }

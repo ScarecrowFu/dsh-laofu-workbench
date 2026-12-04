@@ -9,7 +9,6 @@ window.__ModuleLoader__.load({
     // lives in the host; the look stays here.
     const { ui } = require('@scitiger-ai/lwb-dsh-bundle');
     const h = React.createElement;
-    let connection;
 
     /**
      * Product visual system for this pack.
@@ -271,11 +270,9 @@ window.__ModuleLoader__.load({
       @media(prefers-reduced-motion:reduce){.mr-page *{scroll-behavior:auto!important;animation:none!important}}
     `;
 
-    const api = async (method, request) => {
-      const response = await connection.rpc.call('/api', `modelReview/${method}`, { args: request === undefined ? {} : { request } });
-      if (!response?.ok) throw new Error(response?.error?.message || '模型测评服务请求失败。');
-      return response.value;
-    };
+    // The envelope check and the namespace belong to the host; this only names
+    // the pack's own sentence for a refusal without a message.
+    const api = ui.api('modelReview', '模型测评服务请求失败。');
     function useAsync(loader, deps) {
       const [state, setState] = React.useState({ busy: true, error: null, value: null });
       React.useEffect(() => {
@@ -2000,13 +1997,12 @@ ${closed}
     }
 
     function apply(ctx) {
-      connection = ctx.get('connection');
       ctx.effect(() => ctx.lwbPackClient.register({
         packId: 'model-review',
         pages: { 'question-bank': QuestionBank, evaluation: Evaluation, history: History },
       }), 'model-review: register capability pages');
     }
-    exports.inject = ['connection', 'lwbPackClient'];
+    exports.inject = ['lwbPackClient'];
     exports.apply = apply;
     return module.exports;
   },

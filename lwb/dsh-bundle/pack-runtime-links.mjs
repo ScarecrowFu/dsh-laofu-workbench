@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { cp, lstat, mkdir, readFile, readlink, realpath, rm, symlink, unlink } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -53,23 +54,44 @@ async function preparePackSource(pack) {
   return target
 }
 
-/** Make a locally registered package resolvable by the active DSH Profile. */
-export async function linkLwbPackForRuntime(pack, profileDir = lwbProfilePath()) {
+/**
+ * Link the packages a capability pack declares into its own `node_modules`.
+ *
+ * A pack outside this repository has no sibling `pack-sdk/` and no parent
+ * `node_modules`, so both the host and a plain `node --test` need these links.
+ * This is the piece the host used to do only at mount time: a fresh checkout
+ * could not run the pack tests until somebody had loaded every pack once.
+ *
+ * @param pack - inspected pack (`source` + `manifest`).
+ * @returns the source directory the links were created in.
+ */
+export async function linkLwbPackDependencies(pack) {
   if (!pack?.source || !pack?.manifest?.packageName) throw new Error('Cannot link an invalid LWB pack for runtime use.')
   const source = await preparePackSource(pack)
-  const profileNodeModules = join(profileDir, 'node_modules')
-  await mkdir(profileNodeModules, { recursive: true })
-  await ensureLwbRuntimeSymlink(packagePath(profileNodeModules, pack.manifest.packageName), source)
-
   const packageJson = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'))
   const declared = Object.assign({}, packageJson.dependencies, packageJson.peerDependencies)
   const packageNodeModules = join(source, 'node_modules')
   for (const name of Object.keys(declared)) {
+    // A pack outside this checkout has no parent `node_modules`, so its ordinary
+    // third-party dependencies (ws, postcss, …) have to resolve through the
+    // product's own install. Without this the packaged build works and the
+    // development load does not, which is the worst possible split.
+    const productDependency = join(ROOT_DIR, 'node_modules', ...name.split('/'))
     const target = name === '@scitiger-ai/lwb-pack-sdk'
       ? join(ROOT_DIR, 'lwb', 'pack-sdk')
-      : name.startsWith('@deepseek-ai/') ? dshPackageDirectory(name) : undefined
+      : name.startsWith('@deepseek-ai/') ? dshPackageDirectory(name)
+        : existsSync(productDependency) ? productDependency : undefined
     if (target) await ensureLwbRuntimeSymlink(packagePath(packageNodeModules, name), target)
   }
+  return source
+}
+
+/** Make a locally registered package resolvable by the active DSH Profile. */
+export async function linkLwbPackForRuntime(pack, profileDir = lwbProfilePath()) {
+  const source = await linkLwbPackDependencies(pack)
+  const profileNodeModules = join(profileDir, 'node_modules')
+  await mkdir(profileNodeModules, { recursive: true })
+  await ensureLwbRuntimeSymlink(packagePath(profileNodeModules, pack.manifest.packageName), source)
 }
 
 /** Update existing pack links before starting a host with immutable path caches. */

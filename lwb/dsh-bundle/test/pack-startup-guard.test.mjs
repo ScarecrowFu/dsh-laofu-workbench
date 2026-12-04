@@ -138,3 +138,55 @@ test('a stuck pack mount fails with a reason instead of holding restoration open
   assert.deepEqual(runtime.status().failed.map((row) => row.id), [id])
   assert.equal(errors.length, 1)
 })
+
+test('an explicit load that never mounts fails on its own deadline', async (t) => {
+  const temporary = await mkdtemp(join(tmpdir(), 'lwb-load-guard-'))
+  const previousRegistry = process.env.LWB_PACK_REGISTRY
+  const previousHome = process.env.LWB_DSH_HOME
+  process.env.LWB_PACK_REGISTRY = join(temporary, 'packs.json')
+  process.env.LWB_DSH_HOME = join(temporary, 'dsh-home')
+  t.after(async () => {
+    if (previousRegistry === undefined) delete process.env.LWB_PACK_REGISTRY
+    else process.env.LWB_PACK_REGISTRY = previousRegistry
+    if (previousHome === undefined) delete process.env.LWB_DSH_HOME
+    else process.env.LWB_DSH_HOME = previousHome
+    await rm(temporary, { recursive: true, force: true })
+  })
+
+  const id = 'slow-pack'
+  const source = join(temporary, id)
+  await mkdir(source, { recursive: true })
+  await writeFile(join(source, 'lwb-pack.json'), `${JSON.stringify({
+    schemaVersion: 1,
+    id,
+    packageName: '@example/lwb-slow-pack',
+    name: id,
+    version: '0.1.0',
+    description: 'a pack whose explicit load never finishes',
+    menus: [{ id: 'home', label: 'Home', glyph: 'H', tone: 'blue' }],
+  })}\n`)
+  await writeFile(join(source, 'package.json'), `${JSON.stringify({
+    name: '@example/lwb-slow-pack',
+    version: '0.1.0',
+    type: 'module',
+    exports: { '.': './index.mjs', './client': './client.js' },
+    dsh: { client: { platform: 'web' } },
+  })}\n`)
+  await writeFile(join(source, 'index.mjs'), 'export function apply() {}\n')
+  await writeFile(join(source, 'client.js'), 'export const apply = () => {}\n')
+
+  const tag = `${Date.now()}-${Math.random()}`
+  const manager = await import(`../../pack-manager.mjs?loadguard=${tag}`)
+  const { LwbPackRuntime } = await import(`../pack-runtime.mjs?loadguard=${tag}`)
+  await manager.installLwbPack(source)
+
+  const runtime = new LwbPackRuntime({
+    lwbPackRegistry: { list: () => [] },
+    logger: { info: () => {}, error: () => {} },
+  }, { driver: {}, loadTimeoutMs: 40 })
+  runtime.mount = () => new Promise(() => {})
+
+  const startedAt = Date.now()
+  await assert.rejects(runtime.load({ id }), /在 40 毫秒内没有完成加载/u)
+  assert.ok(Date.now() - startedAt < 2_000, 'the serial queue must not wait for the stuck mount')
+})

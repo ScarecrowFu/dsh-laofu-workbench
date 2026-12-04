@@ -120,6 +120,7 @@ export async function resolveEdition(manifest, name, { projectRoot, ownedPacks, 
   }
   const edition = object(manifest.editions[name], `Edition ${name}`)
   const packs = []
+  const packageNames = new Set()
   for (const entry of edition.packs) {
     const label = `Edition ${name} pack ${entry.id}`
     let source
@@ -129,6 +130,12 @@ export async function resolveEdition(manifest, name, { projectRoot, ownedPacks, 
       }
       source = join(projectRoot, 'lwb', 'packs', entry.id)
     } else {
+      // `community` is the public build input: it must stay buildable from this
+      // checkout alone. A private source belongs to `commercial`, and letting it
+      // slip into community is how a public release starts needing a checkout.
+      if (name === 'community') {
+        throw new LwbEditionError(`${label} cannot declare a source; community ships only repository-owned packs`)
+      }
       const expanded = expandVariables(entry.source, label, env)
       if (!isAbsolute(expanded)) throw new LwbEditionError(`${label} source must be absolute after expansion, got ${JSON.stringify(expanded)}`)
       source = resolve(expanded)
@@ -139,6 +146,12 @@ export async function resolveEdition(manifest, name, { projectRoot, ownedPacks, 
     if (inspected.manifest.id !== entry.id) {
       throw new LwbEditionError(`${label} resolves to capability pack ${inspected.manifest.id} at ${inspected.source}`)
     }
+    // Two ids sharing one package would overwrite each other's Profile link at
+    // mount time, so the build has to reject it before it copies anything.
+    if (packageNames.has(inspected.manifest.packageName)) {
+      throw new LwbEditionError(`${label} reuses packageName ${JSON.stringify(inspected.manifest.packageName)}`)
+    }
+    packageNames.add(inspected.manifest.packageName)
     packs.push(Object.freeze({
       id: entry.id,
       packageName: inspected.manifest.packageName,

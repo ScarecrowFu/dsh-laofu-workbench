@@ -15,7 +15,7 @@
 ### 2.1 是什么
 
 - LWB 的第一个**人格型**能力包。已有能力包（口播视频、AI 竞技台、模型博主测评）都是"干活"的，鱼池用来证明能力包也能承载情感产品。
-- 一个**公开包**：不声明 `access`，社区版与官方发行版都完整提供；它用到的模型与媒体服务仍按账号的积分和会员规则计费。
+- 一个**公开包**：不声明 `access`，`community` 与 `commercial` 两个构建输入都完整提供；它用到的模型与媒体服务仍按账号的积分和会员规则计费。
 
 ### 2.2 不是什么
 
@@ -312,7 +312,9 @@
 
 ### 9.7 通路选择：ATS 还是 BYOK
 
-两条通路都已存在，能力不等。
+本节是 2026-10 的方案比较，不是当前实现。鱼池现在只走 LWB 账号通路，没有 BYOK 直连分支；运行前提见[鱼池说明](README.md)。
+
+两条通路在方案里都已存在，能力不等。
 
 | | LWB / ATS 通路 | 百炼 BYOK 直连 |
 |---|---|---|
@@ -462,14 +464,15 @@ GET  /api/v1/tts/jobs/:id          → result.audio_url
 
 ### 12.1 包清单
 
-鱼池是公开能力包：清单不声明 `access`，`community` 与 `commercial` 两个构建输入都随带，社区版与官方发行版都完整提供。
+鱼池是公开能力包：清单不声明 `access`，`community` 与 `commercial` 两个构建输入都随带，`community` 与 `commercial` 两个构建输入都完整提供。
 
 ```json
 {
-  "requiredServices": ["tts", "cover-image", "subtitle"],
-  "providers": ["official", "ats", "custom"]
+  "requiredServices": ["tts", "cover-image", "subtitle"]
 }
 ```
+
+`providers` 曾被写进这类示例，但当前不参与任何运行时判断；鱼池的清单不要声明它。
 
 花钱的地方不在「能不能装」，而在用起来之后：模型、语音、字幕与封面按账户的积分和会员规则计费。
 

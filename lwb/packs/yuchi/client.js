@@ -5,8 +5,8 @@ window.__ModuleLoader__.load({
     var module = { exports: {} };
     var exports = module.exports;
     const React = require('react');
+    const { ui } = require('@scitiger-ai/lwb-dsh-bundle');
     const h = React.createElement;
-    let connection;
 
     /* ---------------------------------------------------------- voice trail */
 
@@ -643,14 +643,11 @@ window.__ModuleLoader__.load({
      * is dead" for this reason.
      */
     const api = async (method, request) => {
-      let result;
       try {
-        result = await connection.rpc.call('/api', `yuchi/${method}`, { args: request === undefined ? {} : { request } });
+        return await ui.api('yuchi', '鱼池服务请求失败。')(method, request);
       } catch (error) {
         throw new Error(error?.message || '鱼池服务暂时连不上，请稍后重试。');
       }
-      if (!result?.ok) throw new Error(result?.error?.message || '鱼池服务请求失败。');
-      return result.value;
     };
 
     function useQuery(method, request, dependency = '') {
@@ -3829,7 +3826,6 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
-      connection = ctx.get('connection');
       ctx.effect(() => {
         const style = document.createElement('style');
         style.dataset.plugin = '@scitiger-ai/lwb-yuchi';
@@ -3866,7 +3862,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    exports.inject = ['connection', 'lwbPackClient'];
+    exports.inject = ['lwbPackClient'];
     exports.apply = apply;
     /** Pure pieces, for tests; the host only reads `inject` and `apply`. */
     exports.internals = { behaviorOf, periodOf, inQuietHours, ZONES, perksOf, unlocksOf, STAGE_PERKS, estimateSeconds, clockText };

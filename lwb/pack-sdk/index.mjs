@@ -68,6 +68,14 @@ function optionalDeclarationList(value, label, maxItems, maxLength) {
   return values
 }
 
+/**
+ * Legacy metadata, validated but not read by the host.
+ *
+ * It was meant to describe which service sources a pack supports. No runtime
+ * decision reads it, so it cannot restrict or grant anything; the field stays in
+ * the validator so older manifests keep loading, and new manifests should not
+ * declare it. Service access is decided by `requiredServices` and `access`.
+ */
 function optionalProviders(value) {
   const providers = optionalStringList(value, 'providers', 3, 16)
   if (providers === undefined) return undefined
@@ -99,6 +107,13 @@ function optionalMarket(value) {
   if (value === undefined) return undefined
   const input = record(value, 'market')
   const category = optionalText(input.category, 'market.category', 48)
+  let order
+  if (input.order !== undefined) {
+    if (!Number.isInteger(input.order) || input.order < 0 || input.order > 999) {
+      throw new LwbPackManifestError('market.order must be an integer between 0 and 999')
+    }
+    order = input.order
+  }
   const tags = optionalStringList(input.tags, 'market.tags', 8, 32)
   const workflow = optionalStringList(input.workflow, 'market.workflow', 16, 80)
   const icon = optionalText(input.icon, 'market.icon', 8)
@@ -125,11 +140,12 @@ function optionalMarket(value) {
       }
     })
   }
-  if ([category, tags, workflow, icon, introduction, workflowHint, gettingStarted, features].every(value => value === undefined)) {
+  if ([category, order, tags, workflow, icon, introduction, workflowHint, gettingStarted, features].every(value => value === undefined)) {
     throw new LwbPackManifestError('market must declare at least one field')
   }
   return {
     ...(category === undefined ? {} : { category }),
+    ...(order === undefined ? {} : { order }),
     ...(tags === undefined ? {} : { tags }),
     ...(workflow === undefined ? {} : { workflow }),
     ...(icon === undefined ? {} : { icon }),

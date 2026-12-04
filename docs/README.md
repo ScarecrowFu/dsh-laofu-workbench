@@ -10,12 +10,13 @@
 | 使用 AI 竞技台（五子棋 / 中国象棋 / 狼人杀） | [AI 竞技台](ai-arena.md) |
 | 使用鱼池（养成陪伴、派活、记忆） | [鱼池](yuchi/README.md) |
 | 查模型博主测评的界面契约与当前口径 | [测评界面契约](model-review-ui-contract.md) |
-| 看一个未实施的能力包方案（存档） | [Vibe 音乐视频（已归档）](plans/2026-10-19-vibe-music-video-pack.md) |
+| 看一个已归档的能力包方案（存档） | [Vibe 音乐视频（已归档）](plans/2026-10-19-vibe-music-video-pack.md) |
 | 使用 Web / Desktop 或制作发行包 | [Desktop 与 Web](37-desktop-parity.md) |
 | 排查安装、模型、媒体或包加载问题 | [故障排查](troubleshooting.md) |
 | 查数据位置、备份和可恢复副本 | [运行数据目录](31-runtime-data-layout.md) |
 | 判断许可与商业使用范围 | [许可证与商业使用](licensing-and-commercial-use.md)、[第三方说明](../THIRD_PARTY_NOTICES.md) |
-| 开发新的场景能力包 | [开发入门](develop-a-pack.md)、[能力包契约](12-capability-packs.md) |
+| 开发新的场景能力包 | [开发入门](develop-a-pack.md)、[能力包契约](12-capability-packs.md)、[模板](../lwb/packs/_template/README.md) |
+| 新增包、或调整公开/商业归属 | [能力包发行与归属](13-pack-release.md) |
 | 理解产品、DSH 和业务包的职责 | [总体架构](01-architecture.md) |
 | 更新上游 DSH | [基座锁定与升级](08-base-lock.md) |
 | 接入 LWB 账号、文本模型和媒体服务 | [账号与服务契约](40-lwb-account-model-and-media-services.md) |

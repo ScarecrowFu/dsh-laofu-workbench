@@ -13,14 +13,14 @@ test('browser client exports a loadable DSH module without global CommonJS varia
           if (name === 'react') return { createElement() {} }
           // The one module a pack is expected to pull from the table; anything
           // else would be a dependency the host does not guarantee.
-          if (name === '@scitiger-ai/lwb-dsh-bundle') return { ui: { api: () => {}, useDialog: () => ({}) } }
+          if (name === '@scitiger-ai/lwb-dsh-bundle') return { ui: { api: () => async () => {}, useDialog: () => ({}) } }
           throw new Error(`Unexpected browser dependency: ${name}`)
         })
       },
     },
   }
   vm.runInNewContext(await readFile(new URL('../client.js', import.meta.url), 'utf8'), { window })
-  assert.deepEqual(Array.from(plugin.inject), ['connection', 'lwbPackClient'])
+  assert.deepEqual(Array.from(plugin.inject), ['lwbPackClient'])
   assert.equal(typeof plugin.apply, 'function')
 })
 

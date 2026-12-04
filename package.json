@@ -5,7 +5,7 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "description": "Laofu Workbench product profile built on the pinned DeepSeek Harness composition.",
   "engines": {
-    "node": ">=22.19.0"
+    "node": "^22.19.0 || >=24.0.0"
   },
   "scripts": {
     "dev": "node lwb/dsh-launcher.mjs",
@@ -37,13 +37,15 @@
     "dsh:dump": "node lwb/dsh-launcher.mjs --dump-config",
     "profile:check": "node lwb/profile-smoke.mjs",
     "pack:profile-check": "node lwb/pack-profile-smoke.mjs",
-    "test": "npm run check && npm run profile:check && npm run pack:profile-check && npm run unit:test && npm run arena:test && npm run yuchi:test",
+    "test": "npm run check && npm run profile:check && npm run pack:profile-check && npm run unit:test && npm run pack:test",
     "upstream:check": "node lwb/upgrade/verify.mjs",
-    "unit:test": "node --test lwb/test/*.test.mjs lwb/pack-sdk/test/*.test.mjs lwb/desktop/*.test.mjs lwb/dsh-bundle/test/pack-*.test.mjs lwb/dsh-bundle/test/browser-shim.test.mjs lwb/dsh-bundle/test/ats-client.test.mjs lwb/dsh-bundle/test/task-model.test.mjs lwb/dsh-bundle/test/lwb-model.test.mjs lwb/dsh-bundle/test/web-router.test.mjs lwb/dsh-bundle/test/client-*.test.mjs lwb/dsh-bundle/test/runtime-config.test.mjs lwb/dsh-bundle/test/update-manifest.test.mjs lwb/packs/spoken-video/test/*.test.mjs lwb/packs/model-review/test/*.test.mjs",
+    "unit:test": "node --test lwb/test/*.test.mjs lwb/pack-sdk/test/*.test.mjs lwb/desktop/*.test.mjs lwb/dsh-bundle/test/*.test.mjs",
+    "pack:test": "node scripts/prepare-pack-links.mjs && node scripts/test-packs.mjs",
     "upstream:refs": "sh lwb/upgrade/check-upstream.sh",
     "test:integration": "node lwb/upgrade/smoke.mjs",
     "launcher:test": "go -C lwb/desktop/launcher test ./...",
-    "snapshot:check": "node scripts/pack-product-source.mjs --check --ref main"
+    "snapshot:check": "node scripts/pack-product-source.mjs --check --ref main",
+    "prepare:packs": "node scripts/prepare-pack-links.mjs"
   },
   "packageManager": "pnpm@11.23.0+sha512.f00082e5b283a199b74e079da28d155c008fe232f44c8a06ea7ddfa014ecf719fc362f790ecc67b28106ddac2afb24c49a9a079159da560b2ce7d1e98efd11af",
   "dependencies": {

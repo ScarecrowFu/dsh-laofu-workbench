@@ -94,6 +94,13 @@ test('drops the declarations nothing enforces instead of carrying them along', (
   assert.equal('entitlements' in result, false)
 })
 
+test('normalizes market order and rejects values outside 0-999', () => {
+  const result = validateLwbPackManifest({ ...manifest, market: { ...manifest.market, order: 5 } })
+  assert.equal(result.market.order, 5)
+  assert.throws(() => validateLwbPackManifest({ ...manifest, market: { ...manifest.market, order: 1.5 } }), /market\.order/u)
+  assert.throws(() => validateLwbPackManifest({ ...manifest, market: { ...manifest.market, order: 1000 } }), /market\.order/u)
+})
+
 test('normalizes the host-enforced LWB membership access policy', () => {
   const result = validateLwbPackManifest({ ...manifest, access: { account: 'lwb', membershipRequired: true } })
   assert.deepEqual(result.access, { account: 'lwb', membershipRequired: true })

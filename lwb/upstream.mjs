@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { LWB_RUNTIME } from './dsh-bundle/runtime-config.mjs'
 
 export const UPSTREAM = Object.freeze(JSON.parse(readFileSync(new URL('./UPSTREAM.lock.json', import.meta.url), 'utf8')))
@@ -19,10 +20,20 @@ export function assertUpstream(root = DSH_ROOT, lock = UPSTREAM) {
       throw new Error(`DSH release mismatch: ${path}; expected ${version}`)
     }
   }
-  for (const path of ['dsh-bundle', 'pack-sdk', 'packs/spoken-video']) {
-    const manifest = JSON.parse(readFileSync(new URL(`./${path}/package.json`, import.meta.url), 'utf8'))
+  // Every package that binds a DSH peer is checked, including every capability
+  // pack. A pack added with an older peer must fail this gate instead of
+  // loading against a runtime it was not written for; naming one pack here is
+  // how the check went stale as soon as a second pack existed.
+  const manifests = ['dsh-bundle/package.json', 'pack-sdk/package.json']
+  const packsDir = fileURLToPath(new URL('./packs/', import.meta.url))
+  for (const entry of readdirSync(packsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('_')) continue
+    if (existsSync(join(packsDir, entry.name, 'package.json'))) manifests.push(`packs/${entry.name}/package.json`)
+  }
+  for (const path of manifests) {
+    const manifest = JSON.parse(readFileSync(new URL(`./${path}`, import.meta.url), 'utf8'))
     for (const [name, required] of Object.entries(manifest.peerDependencies ?? {})) {
-      if (name.startsWith('@deepseek-ai/dsh-') && required !== version) throw new Error(`LWB adapter ${path} requires ${name}@${required}, lock requires ${version}`)
+      if (name.startsWith('@deepseek-ai/dsh-') && required !== version) throw new Error(`LWB package ${path} requires ${name}@${required}, lock requires ${version}`)
     }
   }
   return { commit: head, version }

@@ -1849,7 +1849,6 @@ function Confirmation({ dialog }) {
     h("div", { className: "ar-confirm-actions" }, h("button", { type: "button", className: "ar-button", onClick: () => resolve(false) }, "\u53D6\u6D88"), h("button", { type: "button", className: "ar-button ar-primary", onClick: () => resolve(true) }, request.confirmLabel))
   );
 }
-var connection;
 var rememberedId = null;
 var rememberedGameId = "gomoku";
 var rememberedSeats = 6;
@@ -1860,11 +1859,7 @@ var gameSeatOptions = (game) => Array.isArray(game?.seatOptions) && game.seatOpt
 var SEAT_BUFFER = 9;
 var SECONDS_PER_MOVE = 3;
 var sideLabel = (gameId, index) => gameId === "werewolf" ? `${playerSide({ id: gameId }, index)}\u4F4D` : `${playerSide({ id: gameId }, index)} \xB7 ${index ? "\u540E\u624B" : "\u5148\u624B"}`;
-var api = async (method, request) => {
-  const result = await connection.rpc.call("/api", `aiArena/${method}`, { args: request === void 0 ? {} : { request } });
-  if (!result?.ok) throw new Error(result?.error?.message || "\u7ADE\u6280\u53F0\u670D\u52A1\u8BF7\u6C42\u5931\u8D25\u3002");
-  return result.value;
-};
+var api = import_lwb_dsh_bundle.ui.api("aiArena", "\u7ADE\u6280\u53F0\u670D\u52A1\u8BF7\u6C42\u5931\u8D25\u3002");
 function IconButton({ icon, title, onClick, disabled, ...rest }) {
   return h("button", { type: "button", className: "ar-icon", title, "aria-label": title, onClick, disabled, ...rest }, h(icon));
 }
@@ -2556,7 +2551,6 @@ function Games({ openPackMenu }) {
   );
 }
 function apply(ctx) {
-  connection = ctx.connection;
   ctx.effect(() => {
     const style = document.createElement("style");
     style.dataset.plugin = "@scitiger-ai/lwb-ai-arena";
@@ -2566,7 +2560,7 @@ function apply(ctx) {
   }, "ai-arena: styles");
   ctx.effect(() => ctx.lwbPackClient.register({ packId: "ai-arena", pages: { games: Games, arena: Arena, history: History } }), "ai-arena: pages");
 }
-var inject = ["lwbPackClient", "connection"];
+var inject = ["lwbPackClient"];
 /*! Bundled license information:
 
 lucide-react/dist/esm/shared/src/utils.js:

@@ -15,8 +15,10 @@
  * Not every poller belongs here. `spoken-video` keeps its own, because it serves
  * subtitle jobs too — where success is a terminal status rather than an audio URL
  * — and maps failures onto that pack's own error codes for the page to show.
- * Folding it in would mean passing predicates and losing those codes, which is a
- * worse trade than one remaining copy with a different job.
+ * `yuchi` keeps one for the same reason: its image and subtitle jobs finish
+ * without an audio URL and surface `yuchi-media-*` codes. Folding either in
+ * would mean passing predicates and losing those codes, which is a worse trade
+ * than one remaining copy with a different job.
  *
  * @module pack-sdk/media
  */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -9,18 +9,26 @@ import test from 'node:test'
 
 const execFileAsync = promisify(execFile)
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url))
+const packsRoot = join(projectRoot, 'lwb', 'packs')
+// Any repository pack exercises the same link migration; naming one made the
+// test fail when that pack moved to the commercial checkout.
+const packId = (await readdir(packsRoot, { withFileTypes: true }))
+  .filter(entry => entry.isDirectory() && !entry.name.startsWith('_'))
+  .map(entry => entry.name)
+  .sort()[0]
+if (!packId) throw new Error('the repository must contain at least one capability pack')
 
 for (const enabled of [false, true]) {
   test(`Profile startup migrates old pack links before host resolution (enabled=${enabled})`, async t => {
     const home = await mkdtemp(join(tmpdir(), 'lwb-profile-upgrade-'))
     t.after(() => rm(home, { recursive: true, force: true }))
-    const oldSource = join(home, 'runtime', 'old-build', 'lwb', 'packs', 'spoken-video')
+    const oldSource = join(home, 'runtime', 'old-build', 'lwb', 'packs', packId)
     const runtime = join(home, 'runtime', 'current-build')
-    const source = join(runtime, 'lwb', 'packs', 'spoken-video')
+    const source = join(runtime, 'lwb', 'packs', packId)
     const profile = join(home, 'dsh-home', 'profiles', 'desktop')
-    const link = join(profile, 'node_modules', '@scitiger-ai', 'lwb-spoken-video')
-    const manifest = JSON.parse(await readFile(new URL('../packs/spoken-video/lwb-pack.json', import.meta.url)))
-    const packageJson = JSON.parse(await readFile(new URL('../packs/spoken-video/package.json', import.meta.url)))
+    const manifest = JSON.parse(await readFile(join(packsRoot, packId, 'lwb-pack.json')))
+    const packageJson = JSON.parse(await readFile(join(packsRoot, packId, 'package.json')))
+    const link = join(profile, 'node_modules', ...manifest.packageName.split('/'))
     for (const directory of [oldSource, source]) {
       await mkdir(directory, { recursive: true })
       await writeFile(join(directory, 'lwb-pack.json'), JSON.stringify(manifest))

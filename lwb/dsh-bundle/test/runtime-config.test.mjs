@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 import { join, resolve } from 'node:path'
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -104,7 +105,9 @@ test('the product version has one source per installation and no configured copy
   assert.doesNotMatch(entry.split(/\n\s*- id:/u)[0], /^\s*version:/mu)
 })
 
-test('switching Web → Desktop → Web retains enabled packs, accounts, projects and configuration', async (t) => {
+const spokenVideoPresent = existsSync(resolve('lwb/packs/spoken-video/lwb-pack.json'))
+
+test('switching Web → Desktop → Web retains enabled packs, accounts, projects and configuration', { skip: spokenVideoPresent ? false : 'spoken-video is not in this checkout' }, async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'lwb-carrier-data-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const home = join(root, 'dsh-home')

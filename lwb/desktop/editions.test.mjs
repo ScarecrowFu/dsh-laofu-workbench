@@ -67,31 +67,67 @@ test('the shipped manifest declares community as the default', async () => {
   const manifest = await loadEditionManifest(PROJECT_ROOT)
   assert.deepEqual(manifest.names, ['commercial', 'community'])
   assert.equal(manifest.default, 'community')
+  assert.ok(manifest.editions.community.packs.every((pack) => pack.source === undefined),
+    'the public build input must not depend on a private checkout')
 })
 
-const OWNED_PACKS = new Set(['spoken-video', 'ai-arena', 'model-review', 'yuchi'])
+/** Pack ids this checkout owns: a directory under `lwb/packs`, `_` excluded. */
+async function repositoryPackIds() {
+  const packsRoot = join(PROJECT_ROOT, 'lwb', 'packs')
+  return (await readdir(packsRoot, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('_') && existsSync(join(packsRoot, entry.name, 'lwb-pack.json')))
+    .map(entry => entry.name)
+    .sort()
+}
 
-test('the community edition resolves only repository-owned packs', async () => {
+test('the community edition resolves every repository-owned pack', async () => {
+  const repository = await repositoryPackIds()
   const manifest = await loadEditionManifest(PROJECT_ROOT)
   const edition = await resolveEdition(manifest, 'community', {
     projectRoot: PROJECT_ROOT,
-    ownedPacks: OWNED_PACKS,
+    ownedPacks: new Set(repository),
   })
-  assert.deepEqual(edition.packs.map(pack => pack.id), ['spoken-video', 'ai-arena', 'model-review', 'yuchi'])
-  assert.equal(edition.packs[0].packageName, '@scitiger-ai/lwb-spoken-video')
+  assert.deepEqual(edition.packs.map(pack => pack.id).sort(), repository)
+  assert.ok(edition.packs.every(pack => pack.source.startsWith(PROJECT_ROOT)), 'community packages only this repository')
   assert.equal(edition.productHome, 'LaofuWorkbench')
   assert.equal(edition.protocolScheme, 'lwb')
 })
 
-// Every pack is repository-owned today, so both build inputs ship the same four
-// and neither needs the private checkout. A commercial pack returns by adding a
-// `source` entry to the commercial list alone.
-test('both shipped editions package the same repository-owned packs without a checkout', async () => {
+// A source-less entry has to be a directory this checkout owns. That is what
+// makes the edition manifest safe to edit when a pack moves: a pack in the
+// private checkout must say `source`, and a source-less entry cannot point at
+// a pack this repository does not have. The exact set of packs is deliberately
+// not hard-coded, so adding one does not require editing this test.
+test('every source-less entry in every shipped edition is a repository-owned pack', async () => {
+  const repository = await repositoryPackIds()
   const manifest = await loadEditionManifest(PROJECT_ROOT)
+  const checkout = process.env.LWB_COMMERCIAL_PACK_DIR?.trim() || COMMERCIAL_ROOT
+  const checkoutPresent = existsSync(join(checkout, 'packs'))
   for (const name of manifest.names) {
-    const edition = await resolveEdition(manifest, name, { projectRoot: PROJECT_ROOT, ownedPacks: OWNED_PACKS, env: {} })
-    assert.deepEqual(edition.packs.map(pack => pack.id), ['spoken-video', 'ai-arena', 'model-review', 'yuchi'])
-    assert.ok(edition.packs.every(pack => pack.source.startsWith(PROJECT_ROOT)), `${name} packages only this repository`)
+    const sourceLess = manifest.editions[name].packs
+      .filter(pack => pack.source === undefined)
+      .map(pack => pack.id)
+      .sort()
+    assert.deepEqual(sourceLess, repository, `${name} must list every repository pack without a source, and no one else`)
+    for (const pack of manifest.editions[name].packs) {
+      if (pack.source !== undefined) assert.match(pack.source, /\$\{LWB_COMMERCIAL_PACK_DIR\}/u, `${name}/${pack.id} source must be a pinned commercial checkout`)
+    }
+    // Resolve each edition so a bad source path or a broken pack manifest is a
+    // test failure, not a build-time surprise. A sourced edition needs the
+    // private checkout; public CI does not have it, so only resolve then.
+    const sourced = manifest.editions[name].packs.some(pack => pack.source !== undefined)
+    if (!sourced) {
+      const edition = await resolveEdition(manifest, name, { projectRoot: PROJECT_ROOT, ownedPacks: new Set(repository), env: {} })
+      assert.deepEqual(edition.packs.map(pack => pack.id).sort(), repository)
+      assert.ok(edition.packs.every(pack => pack.source.startsWith(PROJECT_ROOT)), `${name} packages only this repository`)
+    } else if (checkoutPresent) {
+      const edition = await resolveEdition(manifest, name, {
+        projectRoot: PROJECT_ROOT,
+        ownedPacks: new Set(repository),
+        env: { ...process.env, LWB_COMMERCIAL_PACK_DIR: checkout },
+      })
+      assert.deepEqual(edition.packs.map(pack => pack.id).sort(), manifest.editions[name].packs.map(pack => pack.id).sort())
+    }
   }
 })
 
@@ -163,6 +199,37 @@ test('a resolved pack must match the id the edition declares', async (t) => {
   await assert.rejects(
     resolveEdition(manifest, 'private', { projectRoot: root, env: { FIXTURE_PACK: other } }),
     (error) => error instanceof LwbEditionError && /resolves to capability pack something-else/u.test(error.message),
+  )
+})
+
+test('community cannot declare a private source', async (t) => {
+  const root = await temporaryRoot(t)
+  const external = await writePack(root, { id: 'pack-one', packageName: '@acme/pack-one' })
+  await writeProjectManifest(root, {
+    schemaVersion: 1,
+    default: 'community',
+    editions: { community: editionFixture({ packs: [{ id: 'pack-one', source: '${FIXTURE_PACK}' }] }) },
+  })
+  const manifest = await loadEditionManifest(root)
+  await assert.rejects(
+    resolveEdition(manifest, 'community', { projectRoot: root, env: { FIXTURE_PACK: external } }),
+    (error) => error instanceof LwbEditionError && /community ships only repository-owned packs/u.test(error.message),
+  )
+})
+
+test('one edition cannot reuse a packageName', async (t) => {
+  const root = await temporaryRoot(t)
+  await writePack(root, { id: 'pack-one', packageName: '@acme/same', directory: 'lwb/packs/pack-one' })
+  await writePack(root, { id: 'pack-two', packageName: '@acme/same', directory: 'lwb/packs/pack-two' })
+  await writeProjectManifest(root, {
+    schemaVersion: 1,
+    default: 'community',
+    editions: { community: editionFixture({ packs: [{ id: 'pack-one' }, { id: 'pack-two' }] }) },
+  })
+  const manifest = await loadEditionManifest(root)
+  await assert.rejects(
+    resolveEdition(manifest, 'community', { projectRoot: root, ownedPacks: new Set(['pack-one', 'pack-two']) }),
+    (error) => error instanceof LwbEditionError && /reuses packageName/u.test(error.message),
   )
 })
 

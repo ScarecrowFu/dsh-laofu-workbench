@@ -5,11 +5,6 @@
   "name": "AI竞技台",
   "version": "0.2.0",
   "description": "让模型在真实游戏规则下竞技：棋类看棋盘，狼人杀看昼夜席位舞台；观战选手发言，主持人按规则播报，回放并导出完整比赛。",
-  "providers": [
-    "official",
-    "ats",
-    "custom"
-  ],
   "requiredServices": ["tts"],
   "market": {
     "category": "AI竞技",

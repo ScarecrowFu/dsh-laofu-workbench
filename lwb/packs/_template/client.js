@@ -9,7 +9,6 @@ window.__ModuleLoader__.load({
     // owns what it looks like. Never re-implement Escape, focus or Tab here.
     const { ui } = require('@scitiger-ai/lwb-dsh-bundle');
     const h = React.createElement;
-    let connection;
 
     const css = `
       .tm-page { display:grid; gap:16px; max-width:960px; margin:0 auto; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
@@ -109,7 +108,6 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
-      connection = ctx.get('connection');
       ctx.effect(() => {
         const style = document.createElement('style');
         // The attribute is the pack's identity; without it the host cannot take
@@ -125,7 +123,7 @@ window.__ModuleLoader__.load({
       }), 'my-pack: register pages');
     }
 
-    exports.inject = ['connection', 'lwbPackClient'];
+    exports.inject = ['lwbPackClient'];
     exports.apply = apply;
     return module.exports;
   },

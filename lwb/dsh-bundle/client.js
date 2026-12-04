@@ -636,6 +636,7 @@ window.__ModuleLoader__.load({
           status,
           origin: ['workspace', 'local'].includes(candidate.origin) ? candidate.origin : 'workspace',
           category: normalizePackText(market.category, '通用', 48),
+          order: Number.isInteger(market.order) ? market.order : 1000,
           tags,
           workflow,
           introduction: normalizePackText(market.introduction, pack.description, 500),
@@ -1860,7 +1861,10 @@ window.__ModuleLoader__.load({
     }
 
     function orderMarketplacePacks(packs) {
-      const priority = (pack) => pack.id === 'spoken-video' ? 0 : 1;
+      // The manifest decides the pin, not the host: a new pack can ask for a
+      // position without an edit here, and moving one does not leave a special
+      // case behind.
+      const priority = (pack) => Number.isFinite(pack.order) ? pack.order : 1000;
       return [...packs].sort((left, right) => priority(left) - priority(right));
     }
 
@@ -3250,11 +3254,17 @@ window.__ModuleLoader__.load({
       return { ref: panel, tabIndex: -1, onKeyDown }
     }
 
-    /** Browser-to-pack calls, so a pack does not restate the envelope check. */
-    function packApi(namespace) {
+    /**
+     * Browser-to-pack calls, so a pack does not restate the envelope check.
+     *
+     * `fallback` is the pack's own sentence for a refusal that carried no
+     * message; pass it once at the call site instead of wrapping the helper.
+     */
+    function packApi(namespace, fallback = '服务请求失败。') {
       return async (method, request) => {
+        if (!services?.connection?.rpc?.call) throw new Error('工作台连接不可用。')
         const response = await services.connection.rpc.call('/api', `${namespace}/${method}`, { args: request === undefined ? {} : { request } })
-        if (!response?.ok) throw new Error(response?.error?.message || '服务请求失败。')
+        if (!response?.ok) throw new Error(response?.error?.message || fallback)
         return response.value
       }
     }

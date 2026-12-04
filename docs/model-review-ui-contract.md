@@ -16,19 +16,19 @@
 ### 三层色
 
 ```text
-归属色（我在哪一页）    题库 violet · 开始测评 orange · 历史 cyan
+归属色（我在哪一页）    题库 violet · 开始测评 orange · 历史 blue（页面内用同族青蓝）
 交互色（可以操作）      --mr-brand #4f46e5 / --mr-brand-soft #eef2ff
 状态色（当前状态）      success 绿 #16865f · running 蓝 #2869d8 · waiting 琥珀 #a56c19
                         danger 红 #a33 · neutral 灰 --lwb-muted
 ```
 
-归属色沿用导航已生效的值，保证「导航里是紫的，进去也是紫的」：
+题库与开始测评沿用导航已生效的值，保证「导航里是紫的，进去也是紫的」；历史页导航是 `blue`，页面内用同族青蓝色阶，不新增导航不认识的 tone：
 
 | 令牌 | 亮色 | 暗色 | 来源 |
 |---|---|---|---|
 | `--mr-violet` / `-soft` | `#8b5cc4` / `#f2ebfb` | `#c4a7ff` / `#31263f` | 导航 `data-tone="violet"` |
 | `--mr-orange` / `-soft` | `#cf762b` / `#fff0e4` | `#f6bd7c` / `#3e3024` | 导航 `data-tone="orange"` |
-| `--mr-cyan` / `-soft` | `#2579b9` / `#e7f4fb` | `#7cc4ee` / `#1d4058` | 对话模块色（蓝与交互色同族会混，故取青蓝） |
+| `--mr-cyan` / `-soft` | `#2579b9` / `#e7f4fb` | `#7cc4ee` / `#1d4058` | 历史页本地色阶（导航为 blue，同族青蓝） |
 | `--mr-shadow-sm` | `0 1px 2px rgba(15,20,25,.04)` | 同 | 对齐口播包 |
 | `--mr-shadow-md` | `0 4px 12px rgba(15,20,25,.06)` | 同 | 对齐口播包 |
 

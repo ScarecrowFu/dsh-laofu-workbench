@@ -207,13 +207,13 @@ test('loaded capability menus stay nested inside independently collapsible pack 
   assert.doesNotMatch(sidebar, /if \(activePackId && current\.has\(activePackId\)\) next\.add\(activePackId\);/u)
 })
 
-test('marketplace pins the production spoken-video pack to the first card', async () => {
+test('marketplace ordering comes from the manifest, not a pack id', async () => {
   const source = await readFile(clientPath, 'utf8')
   const start = source.indexOf('function orderMarketplacePacks(packs)')
   const end = source.indexOf('\n    function PacksPage()', start)
   assert.ok(start >= 0 && end > start, 'client must define marketplace ordering')
   const orderMarketplacePacks = runInNewContext(`${source.slice(start, end)}; orderMarketplacePacks`)
-  const input = [{ id: 'demo-a' }, { id: 'spoken-video' }, { id: 'demo-b' }]
+  const input = [{ id: 'demo-a', order: 1000 }, { id: 'spoken-video', order: 0 }, { id: 'demo-b', order: 1000 }]
 
   assert.deepEqual(Array.from(orderMarketplacePacks(input), (pack) => pack.id), ['spoken-video', 'demo-a', 'demo-b'])
   assert.deepEqual(input.map((pack) => pack.id), ['demo-a', 'spoken-video', 'demo-b'], 'ordering must not mutate the catalog snapshot')

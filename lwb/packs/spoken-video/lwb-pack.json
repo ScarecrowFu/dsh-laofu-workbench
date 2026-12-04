@@ -10,13 +10,9 @@
     "subtitle",
     "cover-image"
   ],
-  "providers": [
-    "official",
-    "ats",
-    "custom"
-  ],
   "market": {
     "category": "内容创作",
+    "order": 0,
     "tags": [
       "口播创作",
       "热点选题",

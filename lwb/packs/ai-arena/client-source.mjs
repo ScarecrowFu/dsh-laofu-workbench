@@ -36,7 +36,7 @@ function Confirmation({ dialog }) {
     request.players && h('div', { className: 'ar-confirm-players' }, request.players.map((name, index) => h('div', { key: index }, h('small', null, request.playerLabels?.[index] || (index ? '白方 · 后手' : '黑方 · 先手')), h('strong', null, name)))),
     h('div', { className: 'ar-confirm-actions' }, h('button', { type: 'button', className: 'ar-button', onClick: () => resolve(false) }, '取消'), h('button', { type: 'button', className: 'ar-button ar-primary', onClick: () => resolve(true) }, request.confirmLabel)))
 }
-let connection, rememberedId = null, rememberedGameId = 'gomoku', rememberedSeats = 6, arenaEntryMode = 'resume'
+let rememberedId = null, rememberedGameId = 'gomoku', rememberedSeats = 6, arenaEntryMode = 'resume'
 const statusLabel = { running: '比赛中', pausing: '回合结算后暂停', paused: '已暂停', finished: '已结束', cancelled: '已取消' }
 const gameLabel = id => id === 'xiangqi' ? '中国象棋' : id === 'werewolf' ? '狼人杀' : '五子棋'
 /* 人数档位：棋类固定 2 人，狼人杀 6 / 8 / 9；没有 seatOptions 的游戏退化为单一档位。 */
@@ -47,11 +47,7 @@ const SEAT_BUFFER = 9
 const SECONDS_PER_MOVE = 3
 /* 狼人杀没有先后手：座位只是席位编号。 */
 const sideLabel = (gameId, index) => gameId === 'werewolf' ? `${playerSide({ id: gameId }, index)}位` : `${playerSide({ id: gameId }, index)} · ${index ? '后手' : '先手'}`
-const api = async (method, request) => {
-  const result = await connection.rpc.call('/api', `aiArena/${method}`, { args: request === undefined ? {} : { request } })
-  if (!result?.ok) throw new Error(result?.error?.message || '竞技台服务请求失败。')
-  return result.value
-}
+const api = ui.api('aiArena', '竞技台服务请求失败。')
 function IconButton({ icon, title, onClick, disabled, ...rest }) { return h('button', { type: 'button', className: 'ar-icon', title, 'aria-label': title, onClick, disabled, ...rest }, h(icon)) }
 function Button({ icon, children, primary, className, ...rest }) { return h('button', { type: 'button', className: ['ar-button', primary && 'ar-primary', className].filter(Boolean).join(' '), ...rest }, icon && h(icon), children) }
 /* 状态徽标：停滞的比赛不能和「正常进行」共用一句话 —— 一局象棋可能几小时没有实质进展，
@@ -554,11 +550,10 @@ function Games({ openPackMenu }) {
     h('div', { className: 'ar-game-grid' }, (games.value || []).map(game => h(GameCard, { key: game.id, game, matches: matches.value || [], onStart: enterArena }))), dialog.request ? h(Confirmation, { dialog }) : null)
 }
 export function apply(ctx) {
-  connection = ctx.connection
   ctx.effect(() => {
     const style = document.createElement('style'); style.dataset.plugin = '@scitiger-ai/lwb-ai-arena'; style.textContent = CSS; document.head.append(style)
     return () => style.remove()
   }, 'ai-arena: styles')
   ctx.effect(() => ctx.lwbPackClient.register({ packId: 'ai-arena', pages: { games: Games, arena: Arena, history: History } }), 'ai-arena: pages')
 }
-export const inject = ['lwbPackClient', 'connection']
+export const inject = ['lwbPackClient']
