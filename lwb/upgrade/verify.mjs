@@ -187,7 +187,7 @@ for (const name of ['createUserMessage', 'expandAssistantStream']) {
 }
 const typert = await builtModule('@deepseek-ai/dsh-typert-protocol')
 for (const name of ['Remote', 'TypertRemoteService']) {
-  if (typeof typert[name] !== 'function') throw new Error(`@deepseek-ai/dsh-typert-protocol no longer exports ${name}; every pack gateway must be re-derived`)
+  if (typeof typert[name] !== 'function') throw new Error(`@deepseek-ai/dsh-typert-protocol no longer exports ${name}; fix lwb/pack-sdk/gateway.mjs, which owns this seam for every pack`)
 }
 
 // The `subagents` service is version-sensitive and belongs to the SDK adapter.

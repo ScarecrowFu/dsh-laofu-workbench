@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { LwbPackGateway, declareRemote } from '@scitiger-ai/lwb-pack-sdk/gateway'
 import { chibiActionDataUrl, chibiDataUrl, chibiSpriteDataUrl, portraitDataUrl, spriteDataUrl, voiceDataUrl, voiceManifest } from './assets.mjs'
 import { getFishExtension, readCardFromPng, setFishExtension, writeCardToPng } from './card.mjs'
 import { prepareCustomVoice } from './custom-voice.mjs'
@@ -16,7 +16,7 @@ import {
 import { PERSONAS, PERSONA_VOICE_IDS, VOICES, defaultVoiceId, voiceOf } from './voices.mjs'
 import { TRIGGERS, activeRun, hostZone } from './tasks.mjs'
 
-const initializers = []
+const remotes = []
 function expose(prototype, method, name = method) {
   const operation = prototype[method]
   // Typert derives named wire arguments from this function's source. A rest
@@ -26,7 +26,7 @@ function expose(prototype, method, name = method) {
       ? this.ctx.yuchiScope.request(() => operation.call(this, request))
       : operation.call(this, request)
   }
-  Remote(name)(prototype[method], { kind: 'method', name, static: false, private: false, addInitializer(initializer) { initializers.push(initializer) } })
+  remotes.push(...declareRemote(prototype, method, name))
 }
 
 function text(value, label, max = 400) {
@@ -61,11 +61,10 @@ const OUTBOUND_CHOICES = new Set(['off', 'reply', 'proactive'])
  * Per-fish methods take `request.fishId`; without one they act on the selected
  * fish, which is also what a page written for the one-fish pond would expect.
  */
-export class YuchiGateway extends TypertRemoteService {
+export class YuchiGateway extends LwbPackGateway {
   static inject = ['yuchiPond', 'yuchiScope']
   constructor(ctx) {
-    super(ctx, 'yuchi')
-    for (const initializer of initializers) initializer.call(this)
+    super(ctx, 'yuchi', remotes)
   }
 
   get pond() { return this.ctx.yuchiPond }

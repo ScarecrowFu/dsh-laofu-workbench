@@ -69,6 +69,8 @@ ctx.effect(() => ctx.lwbPackClient.register({
 }), 'example-pack: register capability pages')
 ```
 
+包的业务接口是一个 Typert Remote 服务：继承 SDK 的 `LwbPackGateway`，用 `declareRemotes` 声明页面可调用的方法，页面用 `ui.api(<命名空间>)` 调用。协议接缝由 SDK 拥有，包不要 import `@deepseek-ai/dsh-typert-protocol`。
+
 页面获得公开 pack/menu、packId、导航回调及宿主会话能力。禁止 import 核心 `lwb/dsh-bundle/client.js` 或假定宿主理解业务路由。动态样式创建时须标记 `data-plugin` 为本包 package name，避免被其他模块认领并在卸载时误删。
 
 ## 工作区与执行作用域

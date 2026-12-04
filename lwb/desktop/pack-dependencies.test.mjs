@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { basename, join } from 'node:path'
+import { basename, join, relative, sep } from 'node:path'
 
 const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 // The release runner extracts the commercial checkout to its own directory and
@@ -42,4 +42,27 @@ test('every runtime dependency a pack declares is a product dependency', async (
     }
   }
   assert.deepEqual(missing, [], 'declare these in the root package.json dependencies')
+})
+
+test('capability packs reach the Remote protocol through the SDK, not directly', async () => {
+  // The gateway seam is one upstream API: `Remote`, its decorator context and
+  // the service constructor contract. When a pack imports it directly, an
+  // upstream change becomes one edit per business package; when it imports the
+  // SDK, it stays one edit. `LwbPackGateway` + `declareRemotes` own that seam.
+  const forbidden = '@deepseek-ai/dsh-typert-protocol'
+  const directories = [
+    ...await packDirectories(join(PROJECT_ROOT, 'lwb', 'packs')),
+    ...await packDirectories(join(COMMERCIAL_ROOT, 'packs')),
+  ]
+  const offenders = []
+  for (const directory of directories) {
+    for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !/\.(?:mjs|js)$/u.test(entry.name)) continue
+      const path = join(entry.parentPath ?? entry.path, entry.name)
+      if (path.split(sep).some(part => part === 'node_modules' || part === 'test')) continue
+      const source = await readFile(path, 'utf8')
+      if (source.includes(forbidden)) offenders.push(relative(PROJECT_ROOT, path))
+    }
+  }
+  assert.deepEqual(offenders, [], `import the SDK gateway instead of ${forbidden}`)
 })

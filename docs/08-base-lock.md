@@ -55,7 +55,7 @@ npm run test:integration
 | 包内会话 | `AgentRegistry.create/get`、`SessionController.create/selectModel/prompt` | built prototype |
 | 结构化 schema / 工具 | `dsh-tools.assertObjectJsonSchema` / `defineTool` | built export |
 | 流式投影 / 消息 | `dsh-llm.createUserMessage` / `expandAssistantStream` | built export |
-| 包网关 | `dsh-typert-protocol.Remote` / `TypertRemoteService` | built export |
+| 包网关 | `dsh-typert-protocol.Remote` / `TypertRemoteService`（由 `pack-sdk/gateway.mjs` 独占，能力包不直接 import） | built export |
 
 官方迁移说明（锁定版本内）：
 

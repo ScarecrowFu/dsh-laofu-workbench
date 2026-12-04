@@ -12,13 +12,14 @@
     "./package.json": "./package.json"
   },
   "peerDependencies": {
-    "@scitiger-ai/lwb-pack-sdk": "0.1.0",
-    "@deepseek-ai/dsh-typert-protocol": "0.2.1-rc.2"
+    "@scitiger-ai/lwb-pack-sdk": "0.1.0"
   },
   "dsh": {
     "client": {
       "platform": "web",
-      "inject": ["@scitiger-ai/lwb-dsh-bundle"]
+      "inject": [
+        "@scitiger-ai/lwb-dsh-bundle"
+      ]
     }
   }
 }

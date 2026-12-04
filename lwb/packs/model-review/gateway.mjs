@@ -1,10 +1,10 @@
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { LwbPackGateway, declareRemote } from '@scitiger-ai/lwb-pack-sdk/gateway'
 import { executionFrame } from './execution.mjs'
 import { RETRYABLE_STATS_REASONS, RUN_STATS_KEYS, normalizeRunStats } from './model-review-store.mjs'
 
-const initializers = []
+const remotes = []
 function expose(prototype, method, name = method) {
-  Remote(name)(prototype[method], { kind: 'method', name, static: false, private: false, addInitializer(initializer) { initializers.push(initializer) } })
+  remotes.push(...declareRemote(prototype, method, name))
 }
 
 async function currentSnapshot(frames) {
@@ -96,9 +96,9 @@ function turnFinish(frame) {
   return { kind: 'failed', message: detail.slice(0, 300) }
 }
 
-export class ModelReviewGateway extends TypertRemoteService {
+export class ModelReviewGateway extends LwbPackGateway {
   static inject = ['modelReviewScope', 'modelReviewStore']
-  constructor(ctx) { super(ctx, 'modelReview'); for (const initializer of initializers) initializer.call(this) }
+  constructor(ctx) { super(ctx, 'modelReview', remotes) }
   async guard() { return this.ctx.modelReviewScope.assertAccess() }
   async within(operation) {
     await this.guard()

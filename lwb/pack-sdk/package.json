@@ -11,9 +11,11 @@
     "./package.json": "./package.json",
     "./execution": "./dsh-execution.mjs",
     "./store": "./store.mjs",
-    "./media": "./media.mjs"
+    "./media": "./media.mjs",
+    "./gateway": "./gateway.mjs"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-llm": "0.2.1-rc.2"
+    "@deepseek-ai/dsh-llm": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.1-rc.2"
   }
 }

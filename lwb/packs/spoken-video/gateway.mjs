@@ -1,26 +1,19 @@
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { LwbPackGateway, declareRemote } from '@scitiger-ai/lwb-pack-sdk/gateway'
 import { executionDetail, executionList, executionAsset, executionAddress, executionFrame } from './spoken-video-execution.mjs'
 
-const remoteInitializers = []
-
-function decorateRemote(prototype, method, exportName) {
-  const decorate = Remote(exportName)
-  decorate(prototype[method], {
-    kind: 'method',
-    name: method,
-    static: false,
-    private: false,
-    addInitializer(initializer) { remoteInitializers.push(initializer) },
-  })
+// Every browser-callable method, declared at module scope and run by the
+// constructor through `LwbPackGateway`. The protocol seam stays in the SDK.
+const remotes = []
+const decorateRemote = (prototype, method, endpoint = method) => {
+  remotes.push(...declareRemote(prototype, method, endpoint))
 }
 
 /** Pack-scoped browser bridge; the host resolves all workspace ownership. */
-export class SpokenVideoGateway extends TypertRemoteService {
+export class SpokenVideoGateway extends LwbPackGateway {
   static inject = ['spokenVideoProjects', 'spokenVideoContent', 'spokenVideoMedia', 'spokenVideoPublish', 'spokenVideoSchedule', 'spokenVideoScope', 'sessionController']
 
   constructor(ctx) {
-    super(ctx, 'spokenVideo')
-    for (const initializer of remoteInitializers) initializer.call(this)
+    super(ctx, 'spokenVideo', remotes)
   }
 
   list() { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoProjects.list(context)) }
@@ -114,7 +107,7 @@ export class SpokenVideoGateway extends TypertRemoteService {
 
 decorateRemote(SpokenVideoGateway.prototype, 'list', 'list')
 for (const method of ['executionDetail', 'executionList', 'executionAsset', 'executionPage']) decorateRemote(SpokenVideoGateway.prototype, method, method)
-Remote({ mode: 'stream' })(SpokenVideoGateway.prototype.followExecution, { kind: 'method', name: 'followExecution', static: false, private: false, addInitializer(initializer) { remoteInitializers.push(initializer) } })
+decorateRemote(SpokenVideoGateway.prototype, 'followExecution', { mode: 'stream' })
 decorateRemote(SpokenVideoGateway.prototype, 'listScripts', 'listScripts')
 decorateRemote(SpokenVideoGateway.prototype, 'listApprovedScripts', 'listApprovedScripts')
 decorateRemote(SpokenVideoGateway.prototype, 'listWritableTopics', 'listWritableTopics')
