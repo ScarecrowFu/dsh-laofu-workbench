@@ -46,7 +46,9 @@ test('the conversation module declares its seat on the entry that renders it', a
   } }, () => null)
   try {
     registry.register(vm.runInNewContext(`(${sidebarOptions})`), () => null)
-    registry.register(vm.runInNewContext(`(${overlayOptions})`), () => null)
+    registry.register(vm.runInNewContext(`(${overlayOptions})`, {
+      lwbSectionScrollerFactory: () => () => ({ bindScrollerRef() {} }),
+    }), () => null)
 
     // The renderer authorizes renderSlot against the rendering entry's own
     // children table. Declaring the seat anywhere else throws

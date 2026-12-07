@@ -37,12 +37,18 @@ test('LWB shell keeps both native DSH directory pickers active across slot lifet
   await slotRuntime.await()
   const registry = ctx.slots
   ctx.provide('uiWorkspace', { pickDirectory: async () => null })
+  // 0.2.2's native picker also fills the Workspace picker factory's own hole
+  // and requires the remote-access service; the real ui-workspace declares the
+  // factory seat, so the fixture must declare it too.
+  ctx.provide('remoteAccess', { whenAccess: (_action, callback) => callback() })
   const hero = 'conversation.hero.workspace.directoryFlow'
   const flow = 'sidebar.workspaces.directoryFlow'
+  const pickerHole = 'workspace.picker.directoryFlow'
   const disposeRoot = registry.register({ name: 'root', children: {
     sidebar: { kind: 'single', scope: 'root' },
     'shell.overlay': { kind: 'list', scope: 'root' },
     'conversation.hero.workspace': { kind: 'single', scope: 'root' },
+    'workspace.picker': { kind: 'single', scope: 'root' },
   } }, () => null)
   const runtime = ctx.plugin(picker)
   await runtime.await()
@@ -50,12 +56,19 @@ test('LWB shell keeps both native DSH directory pickers active across slot lifet
     // This was the broken composition: the native picker waits for its sibling.
     assert.equal(registry.entries(hero).length, 0)
     for (let mount = 0; mount < 2; mount++) {
-      const disposeOverlay = registry.register(vm.runInNewContext(`(${overlay})`), () => null)
+      const disposeOverlay = registry.register(vm.runInNewContext(`(${overlay})`, {
+        // The seat's slot-level hook factory is defined by the client module
+        // itself; this extracted literal only needs a stand-in here.
+        lwbSectionScrollerFactory: () => () => ({ bindScrollerRef() {} }),
+      }), () => null)
       // ui-workspace declares one flow hole per registration.
       const disposeBrowser = registry.register({ name: 'sidebar.workspaces', children: { [flow]: { kind: 'single', scope: 'root' } } }, () => null)
       const disposeHero = registry.register({ name: 'conversation.hero.workspace', children: { [hero]: { kind: 'single', scope: 'root' } } }, () => null)
+      const disposePicker = registry.register({ name: 'workspace.picker', children: { [pickerHole]: { kind: 'single', scope: 'root' } } }, () => null)
       assert.equal(registry.entries(hero).length, 1, 'empty conversation must have a picker')
       assert.equal(registry.entries(flow).length, 1, 'history must share the DSH picker')
+      assert.equal(registry.entries(pickerHole).length, 1, 'the Workspace picker factory shares the same picker')
+      disposePicker()
       disposeHero()
       disposeBrowser()
       disposeOverlay()
@@ -66,6 +79,9 @@ test('LWB shell keeps both native DSH directory pickers active across slot lifet
     disposeRoot()
     await slotRuntime.dispose()
   }
+  // 0.2.2's Workspace browser calls this seat-level hook; a seat without it
+  // crashes the whole sidebar region instead of merely losing scroll handoff.
+  assert.match(source, /hookContext: \{ useSectionScroller: useLwbSectionScroller \}/u)
   assert.match(source, /h\(ConversationOverlay, \{ renderSlot, useSessions, useWorkspaces \}\)/u)
   assert.match(source, /renderSlot\('sidebar\.workspaces', Object\.assign\(/u)
   assert.doesNotMatch(source, /services\??\.uiWorkspace\??\.pickDirectory/u)

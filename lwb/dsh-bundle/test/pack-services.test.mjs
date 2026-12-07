@@ -48,9 +48,26 @@ async function setup(t, options = {}) {
   const ctx = {
     on(name, callback) { hostHooks.set(name, callback) },
     get: (name) => name === 'schedule' ? {
-      create: async (sessionId, request) => { const record = { id: `schedule-${schedules.length + 1}`, ...request }; schedules.push({ sessionId, record }); return record },
-      list: async ({ sessionId }) => schedules.filter(item => item.sessionId === sessionId).map(item => item.record),
-      delete: async ({ sessionId, id }) => ({ id, deleted: schedules.some(item => item.sessionId === sessionId && item.record.id === id) }),
+      // 0.2.2 Host-wide task manager: typed timing, explicit target, id-addressed edit.
+      create: async (request, actorSessionId) => {
+        const sessionId = request.target?.sessionId ?? actorSessionId
+        const record = { id: `schedule-${schedules.length + 1}`, title: request.title, prompt: request.prompt, timing: request.timing, scheduledAt: '2030-01-01T13:00:00.000Z', status: 'active' }
+        schedules.push({ sessionId, record })
+        return { ...record, target: { kind: 'session', sessionId } }
+      },
+      catalog: async () => schedules.map(({ sessionId, record }) => ({ ...record, target: { kind: 'session', sessionId } })),
+      view: async ({ id }) => {
+        const item = schedules.find(entry => entry.record.id === id)
+        return item ? { ...item.record, target: { kind: 'session', sessionId: item.sessionId } } : { id, code: 'schedule_not_found' }
+      },
+      edit: async (request) => {
+        const index = schedules.findIndex(entry => entry.record.id === request.id)
+        if (index < 0) return { id: request.id, code: 'schedule_not_found' }
+        if (request.action === 'delete') { schedules.splice(index, 1); return { id: request.id, deleted: true } }
+        Object.assign(schedules[index].record, request.patch)
+        return { ...schedules[index].record, target: { kind: 'session', sessionId: schedules[index].sessionId } }
+      },
+      history: async () => ({ records: [] }),
     } : undefined,
     agentDefaultModel: { currentSelection: () => selection },
     credentials: {
@@ -786,11 +803,11 @@ test('a notice is told to the Session as a notice, wakes it by default and resto
 test('schedule calls are bound to the pack\'s own Sessions', async (t) => {
   const { first, second, schedules } = await setup(t)
   const session = await first.sessions.create({ provider: 'deepseek-account', model: 'deepseek-flash' })
-  const record = await first.schedule.create(session.id, { title: '回评论', prompt: '去回评论', daily: { time: '21:00:00', time_zone: 'Asia/Shanghai' } })
+  const record = await first.schedule.create(session.id, { title: '回评论', prompt: '去回评论', timing: { kind: 'daily', daily: { time: '21:00:00', time_zone: 'Asia/Shanghai' } } })
   assert.equal(schedules.length, 1)
   assert.deepEqual(await first.schedule.list(session.id), [record])
   assert.deepEqual(await first.schedule.delete(session.id, record.id), { id: record.id, deleted: true })
-  await assert.rejects(second.schedule.create(session.id, { title: 'x', prompt: 'x', after_seconds: 60 }), /不属于此能力包/u)
+  await assert.rejects(second.schedule.create(session.id, { title: 'x', prompt: 'x', timing: { kind: 'after', after_seconds: 60 } }), /不属于此能力包/u)
   await assert.rejects(first.schedule.list(undefined), /绑定会话/u)
 })
 

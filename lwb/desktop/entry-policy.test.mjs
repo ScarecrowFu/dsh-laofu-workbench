@@ -39,6 +39,9 @@ function desktopFlow(source) {
     enteredWorkspace: true, recovery: { active: false }, backend: { state: { phase: 'ready' } },
     locale: undefined, windowsLanguage: undefined, systemLanguages: ['en'], raiseAfterUpdate: false,
     isQuitting: () => false, resolveDesktopStartupLocale: () => ({ id: 'en' }), refreshApplicationMenu() {},
+    // 0.2.2's startup flow applies the saved theme and writes a locale cache
+    // before deciding the entry; the sandbox needs those Electron-side facts.
+    nativeTheme: {}, writeDesktopLocaleCache() {}, app: { getPath: () => '/tmp' },
     readWelcomeState: async () => ({ loggedIn: false, hasApiKey: false, localePreference: null }),
     showWelcome: async () => { effects.welcome++ },
     enterWorkspace: async () => { effects.workspace++; context.enteredWorkspace = true },

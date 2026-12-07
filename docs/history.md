@@ -43,6 +43,7 @@
 | 2026-10-19 起 | 选题被模型内容审核拦截时自动降级来源 | 「内容安排 → 立即执行」在选题阶段失败：Bailian `qwen3.8-flash` 对 423 条、17 个来源的 prompt 返回 `data_inspection_failed`。这不是 API 断点，而是 provider 的输入内容审核；重试同一批信号不会改变结果。现在 `runTopicGeneration` 在首次出现该错误后按固定阶梯降级：**首次保持全部来源的全量最新信号**；之后按 AI 日报、微博/抖音/百度/头条/知乎/B站热榜顺序逐个移除来源，保留来源仍发全量信号；最多移除 8 个来源，再做一次不带渠道信号的诊断；每次尝试记录来源、信号数、子会话和错误，全部失败时提示调整账号定位/角度/历史候选或更换模型。非内容审核错误不重试。见[口播指南](spoken-video.md) |
 | 2026-10-19 起 | 桌面打包支持 macOS 双架构（Apple Silicon / Intel） | 目标架构成为显式构建输入（`--arch` / `LWB_DESKTOP_TARGET_ARCH`）：Electron、Node/Python 与 wheel、LibreOffice 引擎、Remotion compositor 及 `node-pty` / `koffi` / `sharp` 都按目标架构准备；payload 安装带 `--os` / `--cpu`，electron-builder 显式收 `--x64` / `--arm64`，构建 id 纳入目标架构，两个架构的可写 runtime 副本不再共用同一 id；交叉架构构建的能力包验收按 4 倍放宽首次启动预算（Apple Silicon 上首启 x64 bundle 实测 26–45 秒）。见[双端说明](37-desktop-parity.md) |
 
+| 2026-12-05 起 | DSH 0.2.2-rc.5 基线 | 上游 0.2.1-rc.2 → 0.2.2-rc.5，10 个发布版本、约 7 周跨度。三处实质性变化：`SubagentActivationSpec` 把 `request` 内字段上提为顶层（LWB 执行适配器改为 `...request` 展开，口播执行器单测同步）；Node 门槛升到 `>=24.9.0`（engines、lock、文档与本机构建统一到 24.22.3）；Cordis 4.1.0 / Loader 1.1.0 / Schemastery 3.19.0 / pi-ai 1.3.0 全线同步。pi-ai 1.3.0 把默认输出上限从 32,768 抬到 128,000，LWB 仍固定 32,768 并在 profile 覆盖继承值，避免 ATS 预冻结积分放大 4 倍。Schedule 从按 Session 绑定改为宿主级任务管理器（typed `timing`、显式 `target`、按 id 的 `edit`/`view`），包级门面改为映射并自行校验会话归属。13 项 UI 座位与未签名打包断言全部通过；Loader `write→commit` 未被 LWB 使用。见[基座升级](08-base-lock.md) |
 旧记录的测试数量、版本、路径和夹具只描述当时状态，不能替代当前 UI、付费服务或签名验收；淘汰实现不构成兼容承诺。
 
 ## 查阅原文

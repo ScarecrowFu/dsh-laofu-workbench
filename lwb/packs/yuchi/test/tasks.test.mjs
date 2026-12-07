@@ -45,18 +45,18 @@ test('a trigger that cannot mean anything is refused, with a sentence a person c
 })
 
 test('the host schedule is asked for exactly what the trigger says', () => {
-  assert.deepEqual(scheduleSelector({ kind: 'every', every_minutes: 90 }), { every_seconds: 5400 })
+  assert.deepEqual(scheduleSelector({ kind: 'every', every_minutes: 90 }), { kind: 'every', every_seconds: 5400 })
   assert.deepEqual(scheduleSelector({ kind: 'daily', time: '21:00:00', time_zone: 'Asia/Shanghai' }),
-    { daily: { time: '21:00:00', time_zone: 'Asia/Shanghai' } })
+    { kind: 'daily', daily: { time: '21:00:00', time_zone: 'Asia/Shanghai' } })
   assert.deepEqual(scheduleSelector({ kind: 'weekly', time: '09:00:00', weekdays: [1, 3], time_zone: 'UTC' }),
-    { weekly: { time: '09:00:00', time_zone: 'UTC', weekdays: [1, 3] } })
+    { kind: 'weekly', weekly: { time: '09:00:00', time_zone: 'UTC', weekdays: [1, 3] } })
   assert.deepEqual(scheduleSelector({ kind: 'cron', expression: '0 21 * * *', time_zone: 'UTC' }),
-    { cron: { expression: '0 21 * * *', time_zone: 'UTC' } })
+    { kind: 'cron', cron: { expression: '0 21 * * *', time_zone: 'UTC' } })
   assert.deepEqual(scheduleSelector({ kind: 'at', at: '2026-11-01 21:00', time_zone: 'Asia/Shanghai' }),
-    { at: { date: '2026-11-01', time: '21:00:00', time_zone: 'Asia/Shanghai' } })
+    { kind: 'at', at: { date: '2026-11-01', time: '21:00:00', time_zone: 'Asia/Shanghai' } })
   // No zone means the string already carries its own instant.
   assert.deepEqual(scheduleSelector({ kind: 'at', at: '2026-11-01T21:00:00+08:00' }),
-    { at: '2026-11-01T21:00:00+08:00' })
+    { kind: 'at', at: '2026-11-01T21:00:00+08:00' })
   // A run started now is not on the clock at all.
   assert.equal(scheduleSelector({ kind: 'now' }), null)
 })
@@ -346,10 +346,10 @@ test('a scheduled task lives on the host clock, and the file says where', async 
   assert.equal(task.state, 'active')
   assert.ok(task.scheduleId, 'the clock owns the timing, not a timer in here')
   assert.equal(task.runs.length, 0, 'a scheduled task does not run when it is created')
-  const record = app.fake.schedules.get(task.scheduleId).record
-  assert.equal(record.sessionId, task.sessionId, 'the clock delivers into the task own Session')
-  assert.deepEqual(record.daily, { time: '21:00:00', time_zone: 'Asia/Shanghai' })
-  assert.match(record.prompt, /开始做「回评论」/u)
+  const bound = app.fake.schedules.get(task.scheduleId)
+  assert.equal(bound.sessionId, task.sessionId, 'the clock delivers into the task own Session')
+  assert.deepEqual(bound.record.timing, { kind: 'daily', daily: { time: '21:00:00', time_zone: 'Asia/Shanghai' } })
+  assert.match(bound.record.prompt, /开始做「回评论」/u)
 
   // Pausing takes it off the clock without forgetting the task.
   await app.tasks.update(task.id, { paused: true })

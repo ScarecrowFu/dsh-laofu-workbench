@@ -94,14 +94,26 @@ export async function createFixtureHost({ root, reply = scriptedReply }) {
     on(name, listener) { hooks.set(name, listener) },
     get(name) {
       if (name !== 'schedule') return undefined
+      // DSH 0.2.2's Host-wide task manager: typed timing, explicit target, and
+      // id-addressed edit/view/history. The fixture keeps the same durable map
+      // the pack's delivery hook reads.
+      const entry = (item) => ({ ...item.record, target: { kind: 'session', sessionId: item.sessionId } })
       return {
-        async create(sessionId, request) {
-          const record = { id: `schedule-${schedules.size + 1}`, title: request.title, prompt: request.prompt, scheduledAt: '2030-01-01T13:00:00.000Z', request }
+        async create(request, actorSessionId) {
+          const sessionId = request.target?.sessionId ?? actorSessionId
+          const record = { id: `schedule-${schedules.size + 1}`, title: request.title, prompt: request.prompt, timing: request.timing, scheduledAt: '2030-01-01T13:00:00.000Z', status: 'active' }
           schedules.set(record.id, { sessionId, record })
-          return record
+          return entry(schedules.get(record.id))
         },
-        async list({ sessionId }) { return [...schedules.values()].filter(item => item.sessionId === sessionId).map(item => item.record) },
-        async delete({ sessionId, id }) { const found = schedules.get(id)?.sessionId === sessionId; schedules.delete(id); return { id, deleted: found } },
+        async catalog() { return [...schedules.values()].map(entry) },
+        async view({ id }) { const item = schedules.get(id); return item ? entry(item) : { id, code: 'schedule_not_found' } },
+        async edit(request) {
+          const item = schedules.get(request.id)
+          if (!item) return { id: request.id, code: 'schedule_not_found' }
+          if (request.action === 'delete') { schedules.delete(request.id); return { id: request.id, deleted: true } }
+          Object.assign(item.record, request.patch)
+          return entry(item)
+        },
         async history() { return { records: [] } },
       }
     },

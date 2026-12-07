@@ -281,7 +281,8 @@ test('the conversation module hosts the official Workspace browser', async () =>
 
   // LWB declares the seat because this composition disables upstream ui-sidebar,
   // and the browser owns the directory-flow hole it declares underneath.
-  assert.match(source, /'sidebar\.workspaces': \{ kind: 'single', scope: 'root' \}/u)
+  assert.match(source, /'sidebar\.workspaces': \{\s*kind: 'single', scope: 'root',[\s\S]*?sectionScroller: lwbSectionScrollerFactory/u)
+  assert.match(source, /hookContext: \{ useSectionScroller: useLwbSectionScroller \}/u)
   assert.doesNotMatch(source, /'sidebar\.workspaces\.directoryFlow': \{ kind: 'single', scope: 'root' \}/u)
 
   // The same column carries the official global panel rows: the seat is

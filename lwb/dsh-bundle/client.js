@@ -1285,6 +1285,18 @@ window.__ModuleLoader__.load({
     }
     /** Stand-in for the layout root binding when a composition lacks ui-layout. */
     function useNoActivePanel(selector) { return selector({ activePanelId: null }); }
+    /**
+     * 0.2.2's Workspace browser calls the `sidebar.workspaces` seat's
+     * `useSectionScroller` hook to bind its list to the sidebar's scroll
+     * handoff. LWB owns the sidebar chrome (upstream ui-sidebar is disabled),
+     * so it supplies a stable no-op binder: the list keeps native scrolling
+     * instead of crashing on a missing hook.
+     */
+    const LWB_SECTION_SCROLLER = Object.freeze({ bindScrollerRef: () => {} });
+    function useLwbSectionScroller() { return LWB_SECTION_SCROLLER; }
+    /** Slot-level hook factory declared by the seat owner; the Workspace browser
+     *  receives its return value as the `useSectionScroller` prop. */
+    function lwbSectionScrollerFactory(_standard, hookContext) { return hookContext.useSectionScroller; }
 
     /**
      * The conversation module's left column: the official panel rows, the
@@ -1405,7 +1417,7 @@ window.__ModuleLoader__.load({
                 { wide: true, expandSidebar: () => {} },
                 seatUseSessions ? { useSessions: seatUseSessions } : {},
                 seatUseWorkspaces ? { useWorkspaces: seatUseWorkspaces } : {},
-              ))
+              ), { hookContext: { useSectionScroller: useLwbSectionScroller } })
               : h('div', { className: 'lwb-conversation-loading', role: catalog.phase === 'error' ? 'alert' : 'status' },
                 catalog.phase === 'error' ? (catalog.error || copy.operationFailed) : copy.readingWorkspaces),
           ),
@@ -3083,7 +3095,13 @@ window.__ModuleLoader__.load({
               // entry did not declare. Declaring the seat is also what activates
               // `ui-workspace`'s Workspace browser, since upstream `ui-sidebar`
               // is disabled for this composition.
-              'sidebar.workspaces': { kind: 'single', scope: 'root' },
+              'sidebar.workspaces': {
+                kind: 'single', scope: 'root',
+                // 0.2.2's Workspace browser expects the seat's slot-level hook
+                // face; ui-sidebar normally declares it, and LWB disables that
+                // package, so this composition declares it itself.
+                inject: { hooks: { sectionScroller: lwbSectionScrollerFactory } },
+              },
               // The official global panel rows (the Plugins entry today) belong
               // to the conversation column for the same reason, and declaring
               // the seat is what activates `ui-plugin-manager`'s registration.

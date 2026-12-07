@@ -34,6 +34,20 @@ const workspaceClient = readFileSync(join(dshPackageDirectory('@deepseek-ai/dsh-
 if (!/ctx\.slots\.inject\('sidebar\.workspaces',/u.test(workspaceClient)) {
   throw new Error('ui-workspace no longer fills the sidebar.workspaces seat; the conversation module would render an empty column')
 }
+// 0.2.2's Workspace browser binds its list through the seat's slot-level
+// `useSectionScroller` hook, normally declared by ui-sidebar. LWB disables
+// that package and declares the seat itself, so both halves must stay paired:
+// the browser call site and the LWB declaration/render share.
+const workspaceBrowser = readFileSync(join(dshPackageDirectory('@deepseek-ai/dsh-client-ui-workspace'), 'src/client/rows/WorkspaceBrowser.tsx'), 'utf8')
+if (/useSectionScroller\(\)/u.test(workspaceBrowser)) {
+  const lwbClient = readFileSync(fileURLToPath(new URL('../dsh-bundle/client.js', import.meta.url)), 'utf8')
+  if (!lwbClient.includes('sectionScroller: lwbSectionScrollerFactory')) {
+    throw new Error('the Workspace browser now requires the seat\'s section-scroller hook; the LWB sidebar.workspaces declaration must supply it')
+  }
+  if (!lwbClient.includes('hookContext: { useSectionScroller: useLwbSectionScroller }')) {
+    throw new Error('the Workspace browser now requires the seat\'s hookContext; the LWB sidebar.workspaces render must pass it')
+  }
+}
 const rendererSlots = readFileSync(join(dshPackageDirectory('@deepseek-ai/dsh-client-ui-renderer'), 'src/client/scoped-slots.tsx'), 'utf8')
 if (!/\{\.\.\.slotInjected\.props\} \{\.\.\.contextual\} \{\.\.\.ownerProps\}/u.test(rendererSlots)) {
   throw new Error('owner props no longer override entry props; the conversation filter cannot reach the official Workspace browser')
@@ -180,7 +194,9 @@ for (const signature of ["'agent/created'(", "'agent/status'(", 'inject(message:
 const permissionPresets = readFileSync(join(dshPackageDirectory('@deepseek-ai/dsh-permission-presets'), 'lib', 'index.js'), 'utf8')
 if (!permissionPresets.includes('danger-full-access')) throw new Error('permission presets no longer ship danger-full-access; pack full access must be re-derived')
 const scheduleTypes = readFileSync(join(dshPackageDirectory('@deepseek-ai/dsh-schedule'), 'lib', 'types', 'index.d.ts'), 'utf8')
-for (const signature of ['create(sessionId:', 'list(request:', 'delete(request:', 'history(request:']) {
+// 0.2.2 replaced the per-Session create/delete/update with a Host-wide
+// id-addressed manager: create/list/edit/history all take a request object.
+for (const signature of ['create(request:', 'list(request', 'edit(request:', 'history(request:']) {
   if (!scheduleTypes.includes(signature)) throw new Error(`schedule service no longer declares ${signature}; pack schedules must be re-derived`)
 }
 

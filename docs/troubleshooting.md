@@ -6,7 +6,7 @@
 
 | 问题 | 检查与处理 |
 |---|---|
-| Node 版本不支持或 JSON import 报错 | 用 `node --version` 检查。使用 `^22.19.0 || >=24.0.0`，建议 Node.js 22 LTS 最新补丁；切换版本后重新安装依赖。 |
+| Node 版本不支持或 JSON import 报错 | 用 `node --version` 检查。使用 `>=24.9.0`，建议 Node.js 24 LTS 最新补丁；切换版本后重新安装依赖。 |
 | `corepack: command not found` | 安装适配当前 Node 的 Corepack，例如 `npm install -g corepack`，确认 `corepack --version` 可运行后重试 `npm run setup`。上游脚本直接调用 `corepack pnpm`，不要求手动切换根目录包管理器。 |
 | 原生依赖编译失败 | 检查本机编译器、Node 开发头文件及报错提到的构建工具。macOS 安装 Xcode Command Line Tools；其他系统按目标发行版安装 C/C++ 构建工具。 |
 | 克隆、安装依赖或浏览器下载超时 | 检查到 GitHub、npm 注册表与下载地址的网络连接、代理和终端证书设置；不要通过修改上游锁定版本解决网络问题。 |

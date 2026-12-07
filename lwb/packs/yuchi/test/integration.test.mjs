@@ -152,7 +152,7 @@ test('real host: a task runs as her in its own conversation, and she reports it 
   const daily = await app.gateway.taskCreate({ fishId, title: '回评论', prompt: '去 B 站把新评论回一下', trigger: { kind: 'daily', time: '21:00' } })
   const bound = app.host.schedules.get(daily.scheduleId)
   assert.equal(bound.sessionId, daily.sessionId)
-  assert.deepEqual(bound.record.request.daily, { time: '21:00:00', time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+  assert.deepEqual(bound.record.timing.daily, { time: '21:00:00', time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
   assert.equal(daily.nextAt, '2030-01-01T13:00:00.000Z')
   assert.deepEqual(daily.runs, [], 'nothing runs before its time')
 

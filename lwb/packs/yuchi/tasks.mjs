@@ -143,14 +143,14 @@ export function normalizeTrigger(raw = {}) {
 export function scheduleSelector(trigger) {
   switch (trigger.kind) {
     case 'at': {
-      if (!trigger.time_zone) return { at: trigger.at }
+      if (!trigger.time_zone) return { kind: 'at', at: trigger.at }
       const [date, time] = trigger.at.split(' ')
-      return { at: { date, time: `${time}:00`, time_zone: trigger.time_zone } }
+      return { kind: 'at', at: { date, time: `${time}:00`, time_zone: trigger.time_zone } }
     }
-    case 'every': return { every_seconds: trigger.every_minutes * 60 }
-    case 'daily': return { daily: { time: trigger.time, time_zone: trigger.time_zone } }
-    case 'weekly': return { weekly: { time: trigger.time, time_zone: trigger.time_zone, weekdays: trigger.weekdays } }
-    case 'cron': return { cron: { expression: trigger.expression, time_zone: trigger.time_zone } }
+    case 'every': return { kind: 'every', every_seconds: trigger.every_minutes * 60 }
+    case 'daily': return { kind: 'daily', daily: { time: trigger.time, time_zone: trigger.time_zone } }
+    case 'weekly': return { kind: 'weekly', weekly: { time: trigger.time, time_zone: trigger.time_zone, weekdays: trigger.weekdays } }
+    case 'cron': return { kind: 'cron', cron: { expression: trigger.expression, time_zone: trigger.time_zone } }
     default: return null
   }
 }
@@ -463,9 +463,9 @@ export class Tasks {
    */
   async arm(task) {
     await this.disarm(task)
-    const selector = scheduleSelector(task.trigger)
-    if (!selector || task.state !== 'active') return this.save({ ...task, scheduleId: null, nextAt: null })
-    const record = await this.scope.schedule.create(task.sessionId, { title: task.title, prompt: runPrompt(task, { brief: await this.brief(task) }), ...selector })
+    const timing = scheduleSelector(task.trigger)
+    if (!timing || task.state !== 'active') return this.save({ ...task, scheduleId: null, nextAt: null })
+    const record = await this.scope.schedule.create(task.sessionId, { title: task.title, prompt: runPrompt(task, { brief: await this.brief(task) }), timing })
     return this.save({ ...task, scheduleId: record.id, nextAt: record.scheduledAt || null })
   }
 

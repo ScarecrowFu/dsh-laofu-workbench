@@ -1,7 +1,7 @@
 import { LlmAdapter, LlmError, resolveImageAttachmentAccess, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
-import { OFFICIAL_PI_AI_DEFAULTS } from './pi-ai-defaults.mjs'
+import { LWB_REQUEST_OUTPUT_TOKENS, OFFICIAL_PI_AI_DEFAULTS } from './pi-ai-defaults.mjs'
 
 // Use published DSH/pi-ai APIs. No upstream files or user provider settings are edited.
 const ROUTE = 'lwb'
@@ -10,9 +10,10 @@ const ROUTE = 'lwb'
 // their own `max_tokens`); this only bounds what a single turn requests. That matters
 // for cost: ATS freezes points against the requested cap, so omitting it would freeze
 // against the full official ceiling — for Kimi-K3 that is ~105 million points.
-// Capping at all is the product decision; the number is upstream's own default output
-// budget, so a provider release that changes it moves this cap with it.
-const DEFAULT_OUTPUT_TOKENS = OFFICIAL_PI_AI_DEFAULTS.defaultMaxTokens
+// The cap is a product decision, not an upstream default: ATS freezes points against
+// the declared cap, and docs/40 promises a fixed 32,768 per request. 0.2.2 raised the
+// upstream pi-ai default to 128,000, so this must not be inherited from the schema.
+const DEFAULT_OUTPUT_TOKENS = LWB_REQUEST_OUTPUT_TOKENS
 // Transient provider failures are retried, the way every other DSH provider route
 // already is; the framework default is 5 attempts with 500ms→10s backoff, which is
 // too patient for a turn a person is watching, so two. `SERVER` is in the default
@@ -36,8 +37,9 @@ const requestMaxTokens = item => Math.min(modelMaxOutputTokens(item), DEFAULT_OU
  *
  * Exported so the defaults guard can compare it against the provider schema
  * without standing up a request. Everything LWB has no opinion on — the stream
- * idle deadline, the image budgets, the default output budget — is inherited
- * from {@link OFFICIAL_PI_AI_DEFAULTS}; only the retry budget is ours on purpose.
+ * idle deadline and the image budgets — is inherited from
+ * {@link OFFICIAL_PI_AI_DEFAULTS}. The output cap and the retry budget are ours
+ * on purpose; both protect the ATS point reservation.
  */
 export function lwbProfile({ baseURL, modelId, maxTokens, piProvider }) {
   return {
@@ -46,6 +48,9 @@ export function lwbProfile({ baseURL, modelId, maxTokens, piProvider }) {
     api: 'openai-completions',
     baseURL,
     retryPolicy,
+    // Override the inherited 0.2.2 default (128,000): the profile itself must not
+    // reintroduce a larger cap for a call that names none.
+    defaultMaxTokens: DEFAULT_OUTPUT_TOKENS,
     piProvider,
     modelErrors: new Map(),
     configuredMaxTokens: new Map([[modelId, maxTokens]]),

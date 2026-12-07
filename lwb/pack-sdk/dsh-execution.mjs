@@ -7,8 +7,10 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
  * knows how a DSH release spells its execution seams:
  *
  * - A structured one-shot generation uses the `subagents` service. DSH 0.2.1
- *   replaced `start(name, request)` with `startActivation(spec)`, so both shapes
- *   are normalized here instead of leaking into every capability pack.
+ *   replaced `start(name, request)` with `startActivation(spec)`; 0.2.2 then
+ *   flattened the activation, so `prompt` / `parent` / `agentOptions` /
+ *   `outputSchema` are top-level fields instead of one nested `request`. Both
+ *   versions are normalized here instead of leaking into every capability pack.
  * - A multi-turn agentic generation (the video director) runs on a dedicated
  *   LWB-owned root Agent. It needs `followup` / `whenIdle` and same-session
  *   repair turns; the 0.2.1 local Activation settles and disposes its child as
@@ -187,7 +189,10 @@ async function runStructured({ ctx, subagents, packId, label, prompt, schema, ag
       activation = await subagents.startActivation({
         provider: 'spawn',
         label,
-        request,
+        // 0.2.2 flattened the activation spec; 0.2.1 expected the same fields
+        // nested under `request`. Spreading here serves both without a version
+        // check, because the fields themselves did not change.
+        ...request,
         signal: runSignal,
         // The caller collects the result; no completion notice is injected into
         // the (possibly shared) parent conversation.

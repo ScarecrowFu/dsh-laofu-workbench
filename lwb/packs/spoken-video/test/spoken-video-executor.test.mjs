@@ -7,14 +7,14 @@ import { buildVideoCreatorContinuationPrompt } from '../spoken-video-video-agent
 /**
  * The executor now has two contracts:
  *
- * - structured generations go through the `subagents` service, with DSH 0.2.1
+ * - structured generations go through the `subagents` service, with DSH 0.2.2
  *   `startActivation` and the 0.1.x `start` both normalized;
  * - the multi-turn video director runs on a dedicated LWB root Agent, because
  *   a 0.2.1 local Activation is disposed as soon as its first turn goes idle
  *   and can no longer accept repair turns.
  *
  * These fakes mirror those two contracts, not a particular DSH release. The
- * root Agent's Session deliberately exposes DSH 0.2.1's shape — `seq` and
+ * root Agent's Session deliberately exposes DSH 0.2.1+'s shape — `seq` and
  * delivered events only — and its removed `events` history throws if read.
  */
 
@@ -102,7 +102,7 @@ function structuredSubagents({ structured = { ok: true }, stopReason = 'complete
   }
 }
 
-test('structured generation uses DSH 0.2.1 startActivation with a caller-owned result', async () => {
+test('structured generation uses DSH 0.2.2 startActivation with a caller-owned result', async () => {
   const subagents = structuredSubagents()
   const { ctx, root } = harness({ subagents })
   const started = []
@@ -118,9 +118,9 @@ test('structured generation uses DSH 0.2.1 startActivation with a caller-owned r
   assert.equal(spec.provider, 'spawn')
   assert.equal(spec.label, 'spoken-video-topic')
   assert.equal(spec.delivery, 'caller')
-  assert.equal(spec.request.parent, root)
-  assert.deepEqual(spec.request.outputSchema, { type: 'object' })
-  assert.deepEqual(spec.request.agentOptions, { provider: 'lwb', model: 'deepseek-v4.1-flash' })
+  assert.equal(spec.parent, root)
+  assert.deepEqual(spec.outputSchema, { type: 'object' })
+  assert.deepEqual(spec.agentOptions, { provider: 'lwb', model: 'deepseek-v4.1-flash' })
   assert.deepEqual(started, [{ childSessionId: 'child-session-1', parentSessionId: 'root-session-1' }])
   assert.equal(subagents.disposals.length, 1)
 })
@@ -132,8 +132,8 @@ test('structured generation accepts a live DSH Agent without creating another ro
   const executor = createDshExecutor(ctx, subagents, 'spoken-video', 'spoken-video-topic', true)
   await executor({ prompt: 'x', schema: {}, agent: parent })
   assert.equal(withAgentOptions.length, 0)
-  assert.equal(subagents.calls[0].request.parent, parent)
-  assert.deepEqual(subagents.calls[0].request.agentOptions, { provider: 'lwb', model: 'deepseek-v4.1-flash', reasoningEffort: 'low' })
+  assert.equal(subagents.calls[0].parent, parent)
+  assert.deepEqual(subagents.calls[0].agentOptions, { provider: 'lwb', model: 'deepseek-v4.1-flash', reasoningEffort: 'low' })
 })
 
 test('structured generation falls back to the DSH 0.1.x start shape', async () => {

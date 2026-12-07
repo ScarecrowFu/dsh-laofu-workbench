@@ -4,7 +4,7 @@ import { packCredentialRef } from './pack-workspaces.mjs'
 import { PackTaskScope } from './pack-task-scope.mjs'
 import { openPackSettings } from './pack-settings.mjs'
 import { dshPackageEntry } from './dsh-adapter/package-paths.mjs'
-import { OFFICIAL_PI_AI_DEFAULTS } from './dsh-adapter/pi-ai-defaults.mjs'
+import { LWB_REQUEST_OUTPUT_TOKENS } from './dsh-adapter/pi-ai-defaults.mjs'
 import { resolveBrowserExecutable } from './browser-shim.mjs'
 import { browserStatus, dedicatedCommand, openDedicated } from './pack-browser.mjs'
 
@@ -18,10 +18,11 @@ export const MODEL_ROUTE_STATES = Object.freeze({
 
 const MIN_MODEL_OUTPUT_TOKENS = 128
 const MAX_MODEL_OUTPUT_TOKENS = 393216
-// What a pack that names no output limit asks for: the provider schema's own
-// default, so the fallback follows an upstream release instead of being restated
-// here. The bounds around it are ours — they reject unusable input, not defaults.
-const DEFAULT_MODEL_OUTPUT_LIMIT = OFFICIAL_PI_AI_DEFAULTS.defaultMaxTokens
+// What a pack that names no output limit asks for. This is the same product cap
+// every LWB model request declares (docs/40), not the upstream pi-ai default:
+// 0.2.2 moved that default to 128,000, which would silently quadruple the ATS
+// point reservation. The bounds around it reject unusable input, not defaults.
+const DEFAULT_MODEL_OUTPUT_LIMIT = LWB_REQUEST_OUTPUT_TOKENS
 
 /**
  * Presets a pack may name on its own Sessions.
@@ -326,11 +327,32 @@ export class LwbPackServices {
       // DSH's durable timer, bound to this pack's own Sessions. Delivery is a
       // message into the bound Session, which the host restores when cold.
       schedule: Object.freeze({
-        create: (sessionId, request) => this.scheduleCall(id, sessionId, (service) => service.create(sessionId, request, tasks.signal)),
-        list: (sessionId) => this.scheduleCall(id, sessionId, (service) => service.list({ sessionId })),
-        update: (request) => this.scheduleCall(id, request?.sessionId, (service) => service.update(request, tasks.signal)),
-        delete: (sessionId, scheduleId) => this.scheduleCall(id, sessionId, (service) => service.delete({ sessionId, id: scheduleId }, tasks.signal)),
-        history: (sessionId, scheduleId, limit = 20) => this.scheduleCall(id, sessionId, (service) => service.history({ sessionId, id: scheduleId, limit })),
+        // DSH 0.2.2 moved scheduling to the Host-wide task manager: one typed
+        // `timing`, an explicit `target`, and id-addressed edit/delete. The pack
+        // contract stays session-bound, so this facade narrows every operation to
+        // the calling pack's own Session.
+        create: (sessionId, request) => this.scheduleCall(id, sessionId, (service) => service.create({
+          title: request.title,
+          prompt: request.prompt,
+          timing: request.timing,
+          target: { kind: 'session', sessionId },
+        }, sessionId, tasks.signal)),
+        list: (sessionId) => this.scheduleCall(id, sessionId, async (service) => {
+          const catalog = await service.catalog()
+          return catalog.filter(entry => entry.target?.kind === 'session' && entry.target.sessionId === sessionId)
+        }),
+        update: (request) => this.scheduleCall(id, request?.sessionId, async (service) => {
+          await this.assertScheduledTask(service, request?.id, request?.sessionId)
+          return service.edit({ id: request.id, action: 'update', patch: request.patch ?? {} }, request.sessionId, tasks.signal)
+        }),
+        delete: (sessionId, scheduleId) => this.scheduleCall(id, sessionId, async (service) => {
+          await this.assertScheduledTask(service, scheduleId, sessionId)
+          return service.edit({ id: scheduleId, action: 'delete' }, sessionId, tasks.signal)
+        }),
+        history: (sessionId, scheduleId, limit = 20) => this.scheduleCall(id, sessionId, async (service) => {
+          await this.assertScheduledTask(service, scheduleId, sessionId)
+          return service.history({ id: scheduleId, limit })
+        }),
       }),
       assertAgent: async (agent) => {
         const context = await this.workspaces.context(id)
@@ -973,6 +995,21 @@ export class LwbPackServices {
     if (notice.wake === false) agent.inject(message)
     else agent.followup(message)
     return { accepted: true, messageId: message.id }
+  }
+
+  /**
+   * Refuse a schedule operation on a task that is not bound to this pack's Session.
+   *
+   * The Host task manager addresses every task by id, so the facade must prove
+   * ownership itself; the per-Session `view` target is that proof.
+   */
+  async assertScheduledTask(service, scheduleId, sessionId) {
+    if (typeof scheduleId !== 'string' || !scheduleId) throw new Error('定时任务标识无效。')
+    const entry = await service.view({ id: scheduleId })
+    if (!entry || entry.code === 'schedule_not_found' || entry.target?.kind !== 'session' || entry.target.sessionId !== sessionId) {
+      throw new Error('该定时任务不属于此能力包。')
+    }
+    return entry
   }
 
   /** Run one schedule operation on a Session this pack owns. */

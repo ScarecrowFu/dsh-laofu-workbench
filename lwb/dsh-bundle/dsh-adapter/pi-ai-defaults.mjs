@@ -13,10 +13,25 @@ import { Config } from '@deepseek-ai/dsh-llm-pi-ai'
  * when the upstream one changes; resolving an empty profile through the exported
  * schema keeps that promise for us.
  *
+ * The output cap is the exception: it is a product decision, not an upstream
+ * default. ATS freezes points against the cap a request declares, and docs/40
+ * promises a fixed 32,768 per request. Upstream raised its own default to
+ * 128,000 in 0.2.2, so inheriting it would silently quadruple every freeze.
+ *
  * `Config` is the only public seam carrying these defaults:
  * `DEFAULT_STREAM_IDLE_TIMEOUT_MS` and `resolveProfiles` are not exported from
  * the package root, and importing `src/` would couple us to unbuilt sources.
  */
+
+/**
+ * The per-request output cap LWB always declares, in tokens.
+ *
+ * Kept at the 0.2.1 value deliberately: ATS reserves points against the
+ * declared cap, so this number is billing policy. Callers that need a longer
+ * turn pass an explicit `maxTokens`; the ATS catalog still advertises each
+ * model's real capability.
+ */
+export const LWB_REQUEST_OUTPUT_TOKENS = 32_768
 
 /** A schemastery Dict resolves to an accessor object whose `get()` returns the entries. */
 function providerProfiles(config) {

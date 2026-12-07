@@ -3,12 +3,12 @@ import test from 'node:test'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { LwbModelAdapter, lwbProfile } from '../dsh-adapter/lwb-model.mjs'
-import { OFFICIAL_PI_AI_DEFAULTS } from '../dsh-adapter/pi-ai-defaults.mjs'
+import { LWB_REQUEST_OUTPUT_TOKENS } from '../dsh-adapter/pi-ai-defaults.mjs'
 import { Config } from '@deepseek-ai/dsh-llm-pi-ai'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
-/** What one request asks for when the caller names no cap: upstream's default. */
-const OUTPUT_CAP = OFFICIAL_PI_AI_DEFAULTS.defaultMaxTokens
+/** What one request asks for when the caller names no cap: LWB's billing cap. */
+const OUTPUT_CAP = LWB_REQUEST_OUTPUT_TOKENS
 
 test('LWB delegates real SSE and tool calls to the official adapter with managed credentials', async t => {
   const requests = []
@@ -115,10 +115,13 @@ test('the LWB profile restates no default the provider schema already owns', () 
   // image budgets were 4.8x/10x looser than official.
   const official = Config({ providers: { lwb: {} } }).providers.get().lwb
   const profile = lwbProfile({ baseURL: 'https://example.invalid/api/lwb/v1', modelId: 'm', maxTokens: 4096, piProvider: { id: 'lwb' } })
-  for (const key of ['streamIdleTimeoutMs', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes', 'defaultMaxTokens']) {
+  for (const key of ['streamIdleTimeoutMs', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes']) {
     assert.equal(profile[key], official[key], `${key} 必须跟随已安装的 llm-pi-ai 默认值`)
   }
-  // The one scalar LWB overrides on purpose, and the only one this test permits to differ.
+  // Two scalars LWB overrides on purpose, and the only ones this test permits to differ:
+  // the billing cap (ATS freezes points against it) and the retry budget.
+  assert.equal(profile.defaultMaxTokens, LWB_REQUEST_OUTPUT_TOKENS)
+  assert.equal(profile.defaultMaxTokens, 32768)
   assert.equal(profile.retryPolicy.maxRetries, 2)
   assert.equal(profile.baseURL, 'https://example.invalid/api/lwb/v1', 'runtime handles stay ours')
   assert.ok(profile.configuredMaxTokens instanceof Map, 'Maps are merged after the schema, which rejects them')

@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
-  "tag": "dsh-v0.2.1-rc.2",
-  "commit": "687f282e8625c6b8d11ff58211a90524be2e4317",
-  "checkedAt": "2026-10-17",
-  "node": "^22.19.0 || >=24.0.0",
+  "tag": "dsh-v0.2.2-rc.5",
+  "commit": "9c2670d3bce5275e0d1610272958121af87787bb",
+  "checkedAt": "2026-12-05",
+  "node": ">=24.9.0",
   "packageManager": "pnpm@11.28.5"
 }
