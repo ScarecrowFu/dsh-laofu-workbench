@@ -1423,6 +1423,7 @@ var CSS = `
   --ar-cyan:#2579b9;--ar-cyan-soft:#e7f4fb;--ar-green:#16865f;--ar-green-soft:#eaf8f1;
   --ar-red:#a33;--ar-red-soft:#fff0f0;--ar-amber:#a56c19;--ar-amber-soft:#fff5e7;
   --ar-tone:var(--ar-orange);--ar-tone-soft:var(--ar-orange-soft);--ar-shadow:0 1px 2px rgba(15,20,25,.04);
+  --ar-role-werewolf:#D9534A;--ar-role-seer:#5B93E0;--ar-role-witch:#9A6BD6;--ar-role-hunter:#E0A32E;--ar-role-hunter-on:#3A2A08;
   display:grid;gap:16px;width:100%;min-width:0;margin:0;color:var(--lwb-ink);
   font-size:var(--lwb-text-base,14px);line-height:1.55;letter-spacing:0;
 }
@@ -1595,10 +1596,10 @@ body[data-ds-dark-theme] .ar-page{
 .ar-cast-badge{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:5px;background:var(--ar-green);color:#fff;font-size:9px;font-weight:800;font-style:normal;flex:none}
 .ar-cast-badge[data-badge="\u8D1F"]{background:rgba(255,255,255,.22);color:#EAF0F7}
 .ar-role-mark{display:inline-flex;width:15px;height:15px;flex:none;align-items:center;justify-content:center;border-radius:4px;background:rgba(255,255,255,.86);color:#1B232C;font-size:9px;font-weight:800;font-style:normal}
-.ar-role-mark[data-role="werewolf"]{background:#D9534A;color:#fff}
-.ar-role-mark[data-role="seer"]{background:#5B93E0;color:#fff}
-.ar-role-mark[data-role="witch"]{background:#9A6BD6;color:#fff}
-.ar-role-mark[data-role="hunter"]{background:#E0A32E;color:#3A2A08}
+.ar-role-mark[data-role="werewolf"]{background:var(--ar-role-werewolf);color:#fff}
+.ar-role-mark[data-role="seer"]{background:var(--ar-role-seer);color:#fff}
+.ar-role-mark[data-role="witch"]{background:var(--ar-role-witch);color:#fff}
+.ar-role-mark[data-role="hunter"]{background:var(--ar-role-hunter);color:var(--ar-role-hunter-on)}
 /* \u672C\u624B\u53F0\u8BCD\uFF1A\u5750\u5728\u5E2D\u4F4D\u6761\u5E26\u6B63\u4E0A\u65B9\uFF08\u4E0D\u518D\u662F\u5199\u6B7B\u7684 bottom:43.5%\uFF0C\u90A3\u4E2A\u6570\u503C\u53EA\u5BF9 6 \u4EBA\u5C40\u6210\u7ACB\uFF09\u3002
    \u9009\u62E9\u5668\u5FC5\u987B\u5E26 .ar-stage \u524D\u7F00\uFF1A\u9875\u9762\u57FA\u7EBF\u7684 .ar-page p{margin:0} \u662F (0,1,1)\uFF0C
    \u5355\u5199 .ar-stage-line \u53EA\u6709 (0,1,0)\uFF0C\u5DE6\u53F3\u7559\u767D\u4F1A\u88AB\u5B83\u6E05\u6210 0\u3002 */
@@ -1681,11 +1682,11 @@ body[data-ds-dark-theme] .ar-page{
 .ar-speech .ar-seat{margin-right:-2px}
 .ar-role{display:inline-flex;align-items:center;gap:5px;flex:none;margin-left:-2px;font-size:11px;font-weight:700;font-style:normal;color:var(--ar-role-ink,#4A555F)}
 .ar-role i{display:inline-flex;width:15px;height:15px;align-items:center;justify-content:center;border-radius:4px;background:var(--ar-role-fill,#6B7684);color:var(--ar-role-on,#fff);font-size:9px;font-weight:800;font-style:normal}
-.ar-role[data-role=werewolf]{--ar-role-fill:#D9534A;--ar-role-ink:#A93127}
-.ar-role[data-role=seer]{--ar-role-fill:#5B93E0;--ar-role-ink:#2C5FA8}
-.ar-role[data-role=witch]{--ar-role-fill:#9A6BD6;--ar-role-ink:#6B44A3}
+.ar-role[data-role=werewolf]{--ar-role-fill:var(--ar-role-werewolf);--ar-role-ink:#A93127}
+.ar-role[data-role=seer]{--ar-role-fill:var(--ar-role-seer);--ar-role-ink:#2C5FA8}
+.ar-role[data-role=witch]{--ar-role-fill:var(--ar-role-witch);--ar-role-ink:#6B44A3}
 /* \u7425\u73C0\u5E95\u914D\u767D\u5B57\u770B\u4E0D\u6E05\uFF1A\u730E\u4EBA\u5FBD\u8BB0\u4E0E\u821E\u53F0\u5E2D\u5361\u4E00\u6837\u7528\u6DF1\u5B57\u3002 */
-.ar-role[data-role=hunter]{--ar-role-fill:#E0A32E;--ar-role-on:#3A2A08;--ar-role-ink:#8A610F}
+.ar-role[data-role=hunter]{--ar-role-fill:var(--ar-role-hunter);--ar-role-on:var(--ar-role-hunter-on);--ar-role-ink:#8A610F}
 .ar-role[data-role=villager]{--ar-role-fill:#6B7684;--ar-role-ink:#4A555F}
 body[data-ds-dark-theme] .ar-page .ar-role[data-role=werewolf]{--ar-role-ink:#F0A29B}
 body[data-ds-dark-theme] .ar-page .ar-role[data-role=seer]{--ar-role-ink:#A8C8F2}
@@ -1759,10 +1760,10 @@ body[data-ds-dark-theme] .ar-page .ar-game[data-game=werewolf]{--ar-game-accent:
 .ar-wf-seat[data-active=true]{border-color:#E0A32E;box-shadow:0 0 0 2px rgba(224,163,46,.55),0 10px 22px rgba(3,6,12,.6)}
 .ar-wf-no{position:absolute;left:50%;top:-7px;z-index:4;display:grid;place-items:center;width:16px;height:16px;transform:translateX(-50%);border-radius:50%;background:rgba(10,14,22,.88);border:1px solid rgba(255,255,255,.34);color:#F2F6FB;font-size:9px;font-weight:800}
 .ar-wf-mark{position:absolute;left:50%;bottom:4px;z-index:4;display:grid;place-items:center;width:17px;height:17px;transform:translateX(-50%);border-radius:5px;font-size:10px;font-weight:800;font-style:normal}
-.ar-wf-mark[data-role=werewolf]{background:#D9534A;color:#fff}
-.ar-wf-mark[data-role=seer]{background:#5B93E0;color:#fff}
-.ar-wf-mark[data-role=witch]{background:#9A6BD6;color:#fff}
-.ar-wf-mark[data-role=hunter]{background:#E0A32E;color:#3A2A08}
+.ar-wf-mark[data-role=werewolf]{background:var(--ar-role-werewolf);color:#fff}
+.ar-wf-mark[data-role=seer]{background:var(--ar-role-seer);color:#fff}
+.ar-wf-mark[data-role=witch]{background:var(--ar-role-witch);color:#fff}
+.ar-wf-mark[data-role=hunter]{background:var(--ar-role-hunter);color:var(--ar-role-hunter-on)}
 .ar-wf-mark[data-role=villager]{background:rgba(255,255,255,.88);color:#1B232C}
 .ar-game-body{display:flex;flex:1;flex-direction:column;gap:12px;padding:16px 18px 18px}
 .ar-game-title{display:flex;align-items:center;justify-content:space-between;gap:12px}

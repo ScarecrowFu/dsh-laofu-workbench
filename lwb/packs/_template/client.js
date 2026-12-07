@@ -11,6 +11,11 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
 
     const css = `
+      /* Colours come from the host tokens only. A pack that hardcodes a hex has to
+         ship its own dark override and will drift when the host retunes; a pack that
+         reads the tokens follows the host for free. Reach for a local variable (set on
+         your own root class) only when the colour is not a UI semantic — an
+         illustration, a chart series, a third-party brand mark. */
       .tm-page { display:grid; gap:16px; max-width:960px; margin:0 auto; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
       .tm-bar { display:flex; gap:8px; align-items:center; }
       .tm-input { height:34px; flex:1; padding:0 10px; border:1px solid var(--lwb-line); border-radius:6px; color:var(--lwb-ink); background:var(--lwb-surface); font:inherit; }
@@ -18,13 +23,12 @@ window.__ModuleLoader__.load({
       .tm-item { display:flex; justify-content:space-between; gap:12px; width:100%; padding:12px 14px; border:1px solid var(--lwb-line); border-radius:9px; color:var(--lwb-ink); background:var(--lwb-surface); font:inherit; text-align:left; cursor:pointer; }
       .tm-item:hover { border-color:var(--lwb-blue); }
       .tm-empty { padding:30px; border:1px dashed var(--lwb-line); border-radius:9px; color:var(--lwb-muted); text-align:center; }
-      .tm-error { margin:0; padding:10px 12px; border:1px solid #e6b5b5; border-radius:7px; color:#994646; background:#fff7f7; }
+      .tm-error { margin:0; padding:10px 12px; border:1px solid var(--lwb-red-line); border-radius:7px; color:var(--lwb-red); background:var(--lwb-red-soft); }
       .tm-detail { display:grid; gap:10px; padding:18px; }
       .tm-detail h2 { margin:0; font-size:var(--lwb-text-section,18px); }
       .tm-detail dt { color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); }
       .tm-detail dd { margin:2px 0 0; }
       .tm-close { justify-self:start; }
-      body[data-ds-dark-theme] .tm-error { border-color:#7a4444; color:#e8b9b9; background:#3a2323; }
     `;
 
     /**
