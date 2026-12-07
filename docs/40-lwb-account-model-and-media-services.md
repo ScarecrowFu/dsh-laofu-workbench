@@ -46,6 +46,8 @@
 
 LWB 账号与全部能力调用只走 `/api/v2/**`；桌面更新仍走 ATS 保留的 `/api/desktop/*` 生命周期通道。`/api/lwb/*` 旧引导通道保留为过渡别名，工作台不再依赖它。
 
+**模型白名单口径（2026-12-07 确认）**：旧 `/api/lwb/v1/chat/completions` 曾在服务端把模型锁死到目录里的 6 个；v2 公开对话 `POST /api/v2/chat/completions` 不再有这层限制，同一把托管 Key 可以调用全部 11 个文本 offering。产品决定接受这个差异：Key 属于登录用户本人、花的是用户自己的积分，客户端仍只展示并路由目录返回的 6 个模型，服务端不再额外加 Key 级白名单。
+
 **旧档位迁移**：`lwb-fast` / `lwb-balanced` / `lwb-ultimate` 已废弃。启动时 `prepareLwbProfile` 会把 profile 补丁层的 `agent-default-model` 与 `settings/task-model.json` 里的旧档位改写为新模型（分别映射到 `qwen3.8-flash` 与 `deepseek-v4.1-flash`），幂等且只改写 provider 为 `lwb` 的条目。历史会话日志也记录了旧档位，但它们是拼接的 zstd 多帧、Node 的 zlib 只解第一帧，因此不改写；打开这类历史会话需要重新选择一次模型。
 
 ## 运行时边界
