@@ -215,7 +215,7 @@ macOS 上替换成功这件事本身就证明旧进程已经退出（正在运�
 Windows 产物是一个绿色包，解压后只有三样东西：
 
 ```
-Reelboard.exe                        启动器（约 2.4 MB，Go 写的，不随版本变化）
+LaoFuWorkbench.exe                        启动器（约 2.4 MB，Go 写的，不随版本变化）
 payload/win32-x64/manifest.json     压缩包里是什么，以及它的 sha256
 payload/win32-x64/app.zip           整个 Electron 应用
 ```
@@ -282,7 +282,7 @@ npm run package:desktop:portable                 # 公开源码开发包
 npm run package:desktop:official -- --portable    # 官方发行版，同上
 ```
 
-Windows 产物是启动器 + 应用压缩包组成的绿色 `.zip`（解压后双击 `Reelboard.exe`），macOS 产物是包含 `.app` 的 `.zip`，不生成 NSIS 安装器或 DMG。程序数据写入用户数据目录，不要求把压缩包目录作为可写目录。未签名模式不读取签名环境文件，不调用 Apple 公证或 Windows 签名硬件。macOS 原生组件使用临时 ad-hoc 签名满足对应架构的加载要求，不代表 Developer ID 签名或公证；首次打开仍可能受到 Gatekeeper 或 SmartScreen 提示。
+Windows 产物是启动器 + 应用压缩包组成的绿色 `.zip`（解压后双击 `LaoFuWorkbench.exe`），macOS 产物是包含 `.app` 的 `.zip`，不生成 NSIS 安装器或 DMG。程序数据写入用户数据目录，不要求把压缩包目录作为可写目录。未签名模式不读取签名环境文件，不调用 Apple 公证或 Windows 签名硬件。macOS 原生组件使用临时 ad-hoc 签名满足对应架构的加载要求，不代表 Developer ID 签名或公证；首次打开仍可能受到 Gatekeeper 或 SmartScreen 提示。
 
 macOS payload 的原生依赖在签名之前会重写加载路径。`@remotion/compositor-darwin-*` 的 `ffmpeg` / `ffprobe` / `remotion` 与七个 `libav*` dylib 用的是裸相对名（`libavdevice.dylib`），dyld 只在未硬化的进程里才肯按工作目录解析这些名字；而产物给整个 payload（含 `lwb-product/node_modules`）做的是 hardened runtime 签名，于是这些引用会被直接拒绝——`Library not loaded: libavdevice.dylib` / `relative path not allowed in hardened program`，打包版里所有视频导出都因此 SIGABRT，而开发态用仓库里那份未硬化的副本，永远复现不出来。打包步骤把它们改成 `@loader_path/<name>`：保留 hardened runtime（上游强制、公证预期），也不再有工作目录依赖。重写后的字节计入构建 id（否则同一 id 的旧 runtime 副本会继续被沿用），`lwb/desktop/darwin-library-paths.test.mjs` 会在硬化签名下真的把二进制跑一遍；打包时若仍有裸名残留则直接失败。
 
@@ -310,8 +310,8 @@ node scripts/collect-desktop-artifacts.mjs --edition commercial --target mac-x64
 
 | 构建输入 | 产品名 | 数据根 | 协议 | 随带能力包 |
 | --- | --- | --- | --- | --- |
-| `community` | Reelboard | `LaofuWorkbench` | `lwb://` | 本仓库自有的 `spoken-video`、`ai-arena`、`model-review`、`yuchi` |
-| `commercial`（官方发行） | Reelboard | `LaofuWorkbench` | `lwb://` | 同上。当前没有商业专属能力包；将来新增的包由清单里的 `source` 指到私有 checkout |
+| `community` | LaoFuWorkbench | `LaofuWorkbench` | `lwb://` | 本仓库自有的 `spoken-video`、`ai-arena`、`model-review`、`yuchi` |
+| `commercial`（官方发行） | LaoFuWorkbench | `LaofuWorkbench` | `lwb://` | 同上。当前没有商业专属能力包；将来新增的包由清单里的 `source` 指到私有 checkout |
 
 产品名、数据根与协议来自 [brand.json](../lwb/brand.json)，两个构建输入不再各抄一份：产品名属于显示层，可以随改名修改；数据根与协议属于身份层，已安装用户靠它们找到自己的数据和更新，发布之后不应再改（`npm run brand:check` 会拦住改动）。
 

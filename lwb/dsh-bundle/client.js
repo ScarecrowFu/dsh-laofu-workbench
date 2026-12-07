@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * name is current.
      */
     const BRAND_FALLBACK = Object.freeze({
-      name: '出片', nameEn: 'Reelboard', tagline: '', logo: LOGO_PATH,
+      name: '老傅自媒体工作台', nameEn: 'LaoFuWorkbench', tagline: '', logo: LOGO_PATH,
     });
     let brandRecord = BRAND_FALLBACK;
     const brandListeners = new Set();
@@ -1813,9 +1813,9 @@ window.__ModuleLoader__.load({
         // supply one is disabled for this composition.
         h('div', { className: 'lwb-sidebar-chrome', 'data-window-drag': '', 'aria-hidden': 'true' }),
         h('div', { className: 'lwb-sidebar-head' },
-          h('button', { type: 'button', className: 'lwb-brand', title: brand.name, onClick: () => navTo('conversation') },
+          h('button', { type: 'button', className: 'lwb-brand', title: `${brand.nameEn} · ${brand.name}`, onClick: () => navTo('conversation') },
             h(LwbBrandMark, { className: 'lwb-brand-mark' }),
-            wide && h('span', { className: 'lwb-brand-copy' }, h('strong', null, brand.name), h('small', null, brand.nameEn)),
+            wide && h('span', { className: 'lwb-brand-copy' }, h('strong', null, brand.nameEn), h('small', null, brand.name)),
           ),
           wide ? button('lwb-collapse', h(IconChevronLeftOutlineRegular, { size: 18 }),
             () => mobile ? updateProduct({ mobileNavOpen: false }) : services?.layout?.toggleSidebar?.(),

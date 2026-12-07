@@ -17,7 +17,7 @@ const legacyProductHome = join(app.getPath('appData'), 'LaofuWorkbenchCommercial
 const brand = await readFile(join(payload, 'lwb', 'brand.json'), 'utf8')
   .then(text => JSON.parse(text))
   .catch(() => undefined)
-app.setName(build.productName || brand?.display?.name || '出片')
+app.setName(build.productName || brand?.display?.name || '老傅自媒体工作台')
 
 /** Keep a missing path from reading as a failure. */
 const ignoreMissing = error => { if (error.code !== 'ENOENT') throw error }

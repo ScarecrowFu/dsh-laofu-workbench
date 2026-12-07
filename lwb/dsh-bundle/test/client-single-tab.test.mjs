@@ -6,7 +6,7 @@ import { PARKED_TAB_PATH, parkedTabHtml, registerLwbParkedTab } from '../parked-
 import { normalizeBrand } from '../brand.mjs'
 
 const brand = normalizeBrand({
-  display: { name: '出片', nameEn: 'Reelboard', logo: 'reelboard-mark.png' },
+  display: { name: '老傅自媒体工作台', nameEn: 'LaoFuWorkbench', logo: 'laofu-workbench-mark.png' },
   identity: {
     product: 'laofu-workbench', artifactSlug: 'laofu-workbench', protocolScheme: 'lwb',
     productHome: 'LaofuWorkbench', appId: 'com.scitiger.laofu.workbench',
@@ -77,12 +77,12 @@ test('the parked-tab page is static, uncached and links back to the workbench', 
 })
 
 test('the parked-tab page names the product from the record, and escapes what it interpolates', () => {
-  assert.match(PARKED_TAB_HTML, /<title>出片 · 已在其他标签页打开<\/title>/u)
-  assert.match(PARKED_TAB_HTML, /alt="Reelboard"/u)
-  assert.match(PARKED_TAB_HTML, /Reelboard is open in another tab/u)
+  assert.match(PARKED_TAB_HTML, /<title>老傅自媒体工作台 · 已在其他标签页打开<\/title>/u)
+  assert.match(PARKED_TAB_HTML, /alt="LaoFuWorkbench"/u)
+  assert.match(PARKED_TAB_HTML, /LaoFuWorkbench is open in another tab/u)
   // A name is a value a person edits. Markup in it must not break the page.
   const hostile = normalizeBrand({
-    display: { name: '<script>alert(1)</script>', nameEn: 'Reel"board', logo: 'reelboard-mark.png' },
+    display: { name: '<script>alert(1)</script>', nameEn: 'Reel"board', logo: 'laofu-workbench-mark.png' },
     identity: brand.identity,
   })
   const page = parkedTabHtml(hostile)

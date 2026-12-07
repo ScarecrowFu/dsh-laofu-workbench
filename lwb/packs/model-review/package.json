@@ -3,7 +3,7 @@
   "version": "0.2.1",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "description": "Model blogger evaluation capability pack for Reelboard",
+  "description": "Model blogger evaluation capability pack for LaoFuWorkbench",
   "type": "module",
   "main": "index.mjs",
   "exports": {

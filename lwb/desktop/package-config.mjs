@@ -64,7 +64,7 @@ export async function createLwbPackageConfig(payload, identity) {
  *   from a test working, and names the mark this record currently ships.
  * @returns the same configuration.
  */
-export function applyLwbProductResources(config, payload, logoFile = 'reelboard-mark.png') {
+export function applyLwbProductResources(config, payload, logoFile = 'laofu-workbench-mark.png') {
   const resources = fileURLToPath(new URL('./resources/', import.meta.url))
   const logo = fileURLToPath(new URL(`../dsh-bundle/assets/${logoFile}`, import.meta.url))
   config.mac = { ...config.mac, icon: join(resources, 'icon-macos.icns') }

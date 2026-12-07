@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "description": "Public manifest and host registration contract for Reelboard capability packs",
+  "description": "Public manifest and host registration contract for LaoFuWorkbench capability packs",
   "type": "module",
   "main": "index.mjs",
   "exports": {

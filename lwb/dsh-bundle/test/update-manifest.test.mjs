@@ -213,11 +213,11 @@ test('an installation that cannot replace itself says so instead of failing late
     { ok: false, reason: '未找到应用包位置，无法自动更新。请重新下载安装。' },
   )
   assert.deepEqual(
-    await resolveInstallTarget({ platform: 'win32', env: {}, launcherName: 'Reelboard' }),
+    await resolveInstallTarget({ platform: 'win32', env: {}, launcherName: 'LaoFuWorkbench' }),
     // No launcher means the app was started from an unpacked directory, which
     // owns no install directory to switch. The message names the fix, because
     // "not installed by the launcher" is not something a user can act on.
-    { ok: false, reason: '当前不是从启动器打开的，无法自动更新。请用下载包里的「Reelboard.exe」打开后重试。' },
+    { ok: false, reason: '当前不是从启动器打开的，无法自动更新。请用下载包里的「LaoFuWorkbench.exe」打开后重试。' },
   )
   // A caller that knows no launcher name still gets a sentence that reads.
   assert.deepEqual(

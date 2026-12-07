@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "description": "Reelboard product bundle for the DeepSeek Harness profile",
+  "description": "LaoFuWorkbench product bundle for the DeepSeek Harness profile",
   "type": "module",
   "main": "index.mjs",
   "exports": {

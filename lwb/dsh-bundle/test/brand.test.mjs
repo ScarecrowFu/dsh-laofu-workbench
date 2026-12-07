@@ -13,7 +13,7 @@ const PROJECT_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 function record(overrides = {}) {
   return {
     schemaVersion: 1,
-    display: { name: '出片', nameEn: 'Reelboard', tagline: '自媒体创作工作台', logo: 'mark.svg', ...overrides.display },
+    display: { name: '老傅自媒体工作台', nameEn: 'LaoFuWorkbench', tagline: '自媒体创作工作台', logo: 'mark.svg', ...overrides.display },
     identity: {
       product: 'reelboard',
       artifactSlug: 'reelboard',
@@ -132,7 +132,7 @@ test('a record that is not JSON is reported as such', async (t) => {
 test('the browser view carries display fields only', () => {
   const view = brandForClient(normalizeBrand(record()), '/lwb/branding/logo.png')
   assert.deepEqual(Object.keys(view).sort(), ['logo', 'name', 'nameEn', 'tagline'])
-  assert.equal(view.name, '出片')
+  assert.equal(view.name, '老傅自媒体工作台')
   assert.equal(view.logo, '/lwb/branding/logo.png')
 })
 
@@ -148,7 +148,7 @@ test('field order in the file does not move the identity digest', () => {
   const reversed = normalizeBrand({
     schemaVersion: 1,
     identity: { appId: 'com.example.reelboard', productHome: 'Reelboard', protocolScheme: 'reelboard', artifactSlug: 'reelboard', product: 'reelboard' },
-    display: { logo: 'mark.svg', tagline: '自媒体创作工作台', nameEn: 'Reelboard', name: '出片' },
+    display: { logo: 'mark.svg', tagline: '自媒体创作工作台', nameEn: 'LaoFuWorkbench', name: '老傅自媒体工作台' },
   })
   assert.equal(identityDigest(reversed), identityDigest(forward))
 })

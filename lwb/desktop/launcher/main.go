@@ -21,7 +21,7 @@ var launcherVersion = "0.0.0-dev"
 //
 // The default is only what an unstamped `go build ./...` shows; a packaged
 // launcher is always stamped, so this is not a name a user ever sees.
-var productDisplayName = "出片"
+var productDisplayName = "老傅自媒体工作台"
 
 const (
 	productSlug = "laofu-workbench"
@@ -92,7 +92,7 @@ func displayName() string {
 	if name := strings.TrimSpace(productDisplayName); name != "" {
 		return name
 	}
-	return "出片"
+	return "老傅自媒体工作台"
 }
 
 func run(window *progressWindow) error {
