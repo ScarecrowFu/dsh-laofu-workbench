@@ -8,8 +8,66 @@ window.__ModuleLoader__.load({
     const { IconSettingsOutlineRegular, IconNewChatOutlineRegular, IconCordisPluginOutlineRegular, IconChevronLeftOutlineRegular, IconPanelLeftOutlineRegular, ShortcutKeys } = require('@deepseek-ai/dsh-client-ui-primitives');
     const h = React.createElement;
     const LOGO_PATH = '/lwb/branding/logo.png';
+    const BRAND_PATH = '/lwb/branding/brand.json';
+
+    /**
+     * What the product is called, as the Host recorded it.
+     *
+     * The name lives in `lwb/brand.json` on the Host side, so a rename needs no
+     * rebuild of this bundle. It arrives over HTTP after the first paint, which
+     * is why this is a store rather than a constant: the shell renders once
+     * with the fallback and re-renders when the record lands.
+     *
+     * The fallback is deliberately the previous name rather than empty strings.
+     * A Host that cannot answer — an older build, a proxy in the way — must
+     * still show a product with a name, because a nameless sidebar reads as a
+     * broken install rather than a stale one.
+     */
+    const BRAND_FALLBACK = Object.freeze({
+      name: '老傅工作台', nameEn: 'Laofu Workbench', tagline: '', logo: LOGO_PATH,
+    });
+    let brandRecord = BRAND_FALLBACK;
+    const brandListeners = new Set();
+    function subscribeBrand(listener) {
+      brandListeners.add(listener);
+      return () => brandListeners.delete(listener);
+    }
+    function brandSnapshot() { return brandRecord; }
+    function useBrand() { return React.useSyncExternalStore(subscribeBrand, brandSnapshot, brandSnapshot); }
+
+    /** Ask the Host for the record once; a failure keeps the fallback. */
+    async function loadBrand() {
+      try {
+        const response = await fetch(BRAND_PATH, { headers: { accept: 'application/json' } })
+        if (!response.ok) return
+        const record = await response.json()
+        const next = Object.freeze({
+          name: typeof record?.name === 'string' && record.name.trim() ? record.name.trim() : BRAND_FALLBACK.name,
+          nameEn: typeof record?.nameEn === 'string' && record.nameEn.trim() ? record.nameEn.trim() : BRAND_FALLBACK.nameEn,
+          tagline: typeof record?.tagline === 'string' ? record.tagline.trim() : '',
+          logo: typeof record?.logo === 'string' && record.logo.trim() ? record.logo.trim() : LOGO_PATH,
+        })
+        if (next.name === brandRecord.name && next.nameEn === brandRecord.nameEn
+          && next.tagline === brandRecord.tagline && next.logo === brandRecord.logo) return
+        brandRecord = next
+        for (const listener of [...brandListeners]) listener()
+      } catch (_) {
+        // The fallback already names the product; a failed read is not worth a
+        // visible error, and retrying on every render would be worse.
+      }
+    }
+
+    /**
+     * The product mark.
+     *
+     * Deliberately hook-free: it is registered as a slot fill and also rendered
+     * as a plain element in places that are not React renders, so reading the
+     * store through a hook here would break those call sites. The src is the
+     * stable logo route rather than a record field — the bytes behind that path
+     * follow a rename, the path itself does not.
+     */
     function LwbBrandMark({ size = 30, className } = {}) {
-      return h('img', { src: LOGO_PATH, alt: 'Laofu Workbench', className,
+      return h('img', { src: LOGO_PATH, alt: brandSnapshot().nameEn, className,
         width: size, height: size, style: { width: size, height: size, objectFit: 'contain', flex: 'none' } });
     }
 
@@ -1065,9 +1123,11 @@ window.__ModuleLoader__.load({
     }
     function installProductMetadata() {
       const previousTitle = document.title;
-      const productTitle = '老傅工作台';
-      const restoreTitle = () => { if (document.title !== productTitle) document.title = productTitle; };
+      // Read through the snapshot rather than captured once: the record may
+      // still be in flight, and the title has to follow it when it lands.
+      const restoreTitle = () => { if (document.title !== brandRecord.name) document.title = brandRecord.name; };
       restoreTitle();
+      const unsubscribeTitle = subscribeBrand(restoreTitle);
       const normalize = (root) => {
         if (!root || root.nodeType !== Node.TEXT_NODE || !root.nodeValue) return;
         const next = root.nodeValue.replace(/\btok\/s\b/g, 'tokens/s').replace(/\btok\b/g, 'token');
@@ -1090,7 +1150,7 @@ window.__ModuleLoader__.load({
       observer.observe(document.body, { subtree: true, childList: true, characterData: true });
       const titleObserver = new MutationObserver(restoreTitle);
       titleObserver.observe(document.head, { subtree: true, childList: true, characterData: true });
-      return () => { observer.disconnect(); titleObserver.disconnect(); document.title = previousTitle; };
+      return () => { observer.disconnect(); titleObserver.disconnect(); unsubscribeTitle(); document.title = previousTitle; };
     }
     function glyph(value) {
       const Icon = { '◌': IconNewChatOutlineRegular, '▦': IconCordisPluginOutlineRegular, '⚙': IconSettingsOutlineRegular }[value];
@@ -1580,6 +1640,7 @@ window.__ModuleLoader__.load({
     function LwbSidebar({ collapsed, width }) {
       const state = useProduct();
       const copy = useLwbCopy();
+      const brand = useBrand();
       const catalog = usePackCatalog();
       const update = useLwbUpdate();
       const [updatePanel, setUpdatePanel] = React.useState(false);
@@ -1709,9 +1770,9 @@ window.__ModuleLoader__.load({
         // supply one is disabled for this composition.
         h('div', { className: 'lwb-sidebar-chrome', 'data-window-drag': '', 'aria-hidden': 'true' }),
         h('div', { className: 'lwb-sidebar-head' },
-          h('button', { type: 'button', className: 'lwb-brand', title: '老傅工作台', onClick: () => navTo('conversation') },
+          h('button', { type: 'button', className: 'lwb-brand', title: brand.name, onClick: () => navTo('conversation') },
             h(LwbBrandMark, { className: 'lwb-brand-mark' }),
-            wide && h('span', { className: 'lwb-brand-copy' }, h('strong', null, '老傅工作台'), h('small', null, 'Laofu Workbench')),
+            wide && h('span', { className: 'lwb-brand-copy' }, h('strong', null, brand.name), h('small', null, brand.nameEn)),
           ),
           wide ? button('lwb-collapse', h(IconChevronLeftOutlineRegular, { size: 18 }),
             () => mobile ? updateProduct({ mobileNavOpen: false }) : services?.layout?.toggleSidebar?.(),
@@ -3030,6 +3091,7 @@ window.__ModuleLoader__.load({
         restoreOpenResource = () => { sidebarRight.openResource = openResource; };
       }
       const disposeProductMetadata = installProductMetadata();
+      void loadBrand();
       const disposeDshAccount = startDshAccountStream();
       void refreshPackCatalog();
       const refreshAccountWhenVisible = () => { if (document.visibilityState !== 'hidden') void refreshLwbAccount(); };

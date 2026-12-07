@@ -10,6 +10,7 @@ import { assertUpstream, DSH_ROOT, UPSTREAM } from '../upstream.mjs'
 import { LWB_RUNTIME } from '../dsh-bundle/runtime-config.mjs'
 import { desktopPnpmInvocation } from './toolchain.mjs'
 import { loadEditionManifest, resolveEdition } from './editions.mjs'
+import { readBrand } from '../dsh-bundle/brand.mjs'
 import { assembleProductPayload } from './payload.mjs'
 import { relinkDarwinLibraries } from './darwin-library-paths.mjs'
 import { artifactDirectory, payloadInstallArguments, probeDownload, resolveElectronMirror, resolveHostTarget, resolveTargetArch, unsignedPackagingEnvironment } from './package-inputs.mjs'
@@ -77,6 +78,9 @@ const edition = await resolveEdition(editionManifest, values.edition ?? editionM
   projectRoot: LWB_RUNTIME.projectRoot,
   ownedPacks,
 })
+// The mark this build ships. `resolveEdition` already read the record for the
+// identity fields; the logo asset is read here because only the packager needs it.
+const brand = await readBrand(LWB_RUNTIME.projectRoot)
 const packList = edition.packs.map(pack => `${pack.id}@${pack.version}`).join(', ')
 if (values.plan) {
   console.log(`LWB edition "${edition.name}" ships ${edition.packs.length} capability pack(s): ${packList}`)
@@ -119,7 +123,7 @@ const release = values.release === true || process.env.LWB_DESKTOP_RELEASE === '
 const env = unsigned ? unsignedPackagingEnvironment(process.env) : loadDesktopPackageEnvironment(process.platform)
 if (unsigned) {
   Object.assign(env, {
-    DSH_DESKTOP_APP_ID: 'com.scitiger.laofu.workbench',
+    DSH_DESKTOP_APP_ID: edition.appId,
     DSH_DESKTOP_UNSIGNED: '1',
     LWB_DESKTOP_PORTABLE: portable ? '1' : '0',
     LWB_DESKTOP_UNSIGNED: '1',
@@ -244,7 +248,9 @@ await writeFile(join(payload, 'build.json'), JSON.stringify({
   // decide whether this build is allowed to replace itself at all.
   version: buildVersion,
   release: isRelease,
-  product: 'laofu-workbench',
+  // The update client matches a release by this key, so it comes from the
+  // pinned identity rather than being restated here.
+  product: edition.product,
   channel: 'stable',
   platform: process.platform,
   arch,
@@ -253,6 +259,9 @@ const identity = {
   productName: edition.productName,
   artifactName: edition.artifactName.replace('.${ext}', `${portable ? '-portable' : ''}${unsigned ? '-unsigned' : ''}.${'${ext}'}`),
   protocolScheme: edition.protocolScheme,
+  // The mark is an asset the brand record names, so switching it is a record
+  // edit plus a file — not a change to this build script.
+  logoFile: brand.display.logo,
   portable,
   targetPlatform: process.platform,
   targetArch: arch,
@@ -283,14 +292,14 @@ console.log(`LWB Desktop package created for edition "${edition.name}" through t
  */
 async function packageForLauncher({ directory, arch, buildVersion, edition, unsigned }) {
   const app = join(directory, 'win-unpacked')
-  const launcher = await buildLauncher(buildVersion)
+  const launcher = await buildLauncher(buildVersion, edition.productName)
   console.log(`\nWrapping ${app} in a launch package (launcher ${launcher})`)
   await assembleLaunchPackage({
     appDirectory: app,
     directory,
     launcherBinary: launcher,
     artifactName: edition.artifactName,
-    product: 'laofu-workbench',
+    product: edition.product,
     productName: edition.productName,
     version: buildVersion,
     platform: 'win32',
@@ -350,7 +359,7 @@ async function assertLauncherToolchain() {
  * @param version - version to stamp into the binary.
  * @returns absolute path of the executable to package.
  */
-async function buildLauncher(version) {
+async function buildLauncher(version, productName) {
   const prebuilt = process.env.LWB_LAUNCHER_BINARY
   if (prebuilt) {
     const info = await stat(prebuilt).catch(() => undefined)
@@ -358,7 +367,7 @@ async function buildLauncher(version) {
     console.log(`Using the launcher at ${prebuilt} (LWB_LAUNCHER_BINARY, ${info.size} bytes) — it is not rebuilt by this run.`)
     return prebuilt
   }
-  const output = join(LWB_RUNTIME.projectRoot, '.tooling', 'launcher', 'laofu-workbench-launcher.exe')
+  const output = join(LWB_RUNTIME.projectRoot, '.tooling', 'launcher', `${edition.product}-launcher.exe`)
   await mkdir(dirname(output), { recursive: true })
   const started = Date.now()
   try {
@@ -366,8 +375,11 @@ async function buildLauncher(version) {
       'build', '-trimpath',
       // `windowsgui` keeps a console window from flashing up; `-s -w` drops the
       // debug tables the launcher has no use for. The version is stamped in
-      // because the package records which launcher it carries.
-      '-ldflags', `-H windowsgui -s -w -X main.launcherVersion=${version}`,
+      // because the package records which launcher it carries, and the product
+      // name because a user double-clicks the launcher with no environment to
+      // read it from. Quoting matters: a name with a space would otherwise be
+      // read as two linker arguments.
+      '-ldflags', `-H windowsgui -s -w -X main.launcherVersion=${version} -X 'main.productDisplayName=${productName}'`,
       '-o', output, '.',
     ], join(LWB_RUNTIME.projectRoot, 'lwb', 'desktop', 'launcher'), {
       // The target is this package's, not the host's: a Windows-on-ARM build

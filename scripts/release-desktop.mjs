@@ -31,12 +31,17 @@ import { pipeline } from 'node:stream/promises'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { readBrand } from '../lwb/dsh-bundle/brand.mjs'
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const PRODUCT = 'laofu-workbench'
+// The release feed keys on the pinned product slug, and the OSS prefix is the
+// same slug by convention. Both are read from the record so a release can never
+// describe itself under a name the update client does not ask for.
+const brand = await readBrand(PROJECT_ROOT)
+const PRODUCT = brand.identity.product
 const DEFAULT_CHANNEL = 'stable'
 const DEFAULT_ATS_URL = 'https://link.scitiger.cn'
-const DEFAULT_OSS_PREFIX = 'laofu-workbench/releases'
+const DEFAULT_OSS_PREFIX = `${brand.identity.artifactSlug}/releases`
 const MULTIPART_THRESHOLD_BYTES = 64 * 1024 * 1024
 const RELEASE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u
 

@@ -3,10 +3,6 @@
   "default": "community",
   "editions": {
     "community": {
-      "productName": "Laofu Workbench",
-      "artifactName": "laofu-workbench-${version}-${os}-${arch}.${ext}",
-      "productHome": "LaofuWorkbench",
-      "protocolScheme": "lwb",
       "packs": [
         { "id": "spoken-video" },
         { "id": "ai-arena" },
@@ -15,10 +11,6 @@
       ]
     },
     "commercial": {
-      "productName": "Laofu Workbench",
-      "artifactName": "laofu-workbench-${version}-${os}-${arch}.${ext}",
-      "productHome": "LaofuWorkbench",
-      "protocolScheme": "lwb",
       "packs": [
         { "id": "spoken-video" },
         { "id": "ai-arena" },

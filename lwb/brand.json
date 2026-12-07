@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "display": {
+    "name": "老傅工作台",
+    "nameEn": "Laofu Workbench",
+    "tagline": "",
+    "logo": "laofu-workbench-logo.png"
+  },
+  "identity": {
+    "product": "laofu-workbench",
+    "artifactSlug": "laofu-workbench",
+    "protocolScheme": "lwb",
+    "productHome": "LaofuWorkbench",
+    "appId": "com.scitiger.laofu.workbench"
+  }
+}

@@ -22,6 +22,7 @@ import { LwbUpdateManager } from './updater/manager.mjs'
 import { openTaskModel } from './task-model.mjs'
 import { registerLwbModels } from './dsh-adapter/lwb-model.mjs'
 import { registerLwbBranding } from './branding.mjs'
+import { readBrand } from './brand.mjs'
 import { registerLwbParkedTab } from './parked-tab.mjs'
 import { registerLwbWebRouter } from './web-router.mjs'
 
@@ -43,11 +44,19 @@ export async function apply(ctx, config = {}) {
   const startedAt = Date.now()
   const stage = (message) => ctx.logger?.info?.(`lwb: ${message} (${Date.now() - startedAt} ms)`)
   stage('bundle activated')
-  await registerLwbBranding(ctx)
+  // The brand record is read once and shared: the routes serve it to the
+  // browser, and the profile name below comes from the same place a rename
+  // edits. A malformed record fails here rather than leaving the shell to
+  // render a product with no name.
+  const brand = await readBrand()
+  await registerLwbBranding(ctx, brand)
   registerLwbParkedTab(ctx)
   const identity = Object.freeze({
     id: PROFILE_ID,
-    name: String(config.name || '老傅工作台'),
+    // The record wins over a configured name: `lwb/brand.json` is the one
+    // place a rename edits, so a stale composition config must not be able to
+    // keep showing the old name.
+    name: brand.display.name,
     // The build record, then `package.json`. A configured version stays only as
     // a last resort — it is the one place nobody bumps at release time, so
     // trusting it would show every installation a version that never shipped.

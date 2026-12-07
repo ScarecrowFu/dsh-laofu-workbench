@@ -12,7 +12,7 @@ import { createReadStream, existsSync, readFileSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { artifactExtensions, resolveHostTarget, unpackedApp } from './package-inputs.mjs'
-import { LAUNCHER_FILE_NAME } from './launch-package.mjs'
+import { launcherFileName } from './launch-package.mjs'
 
 /**
  * Snapshot of the artifact files in one directory, keyed by name.
@@ -141,7 +141,7 @@ export async function reportArtifacts({ directory, target, productName, before, 
   if (!target.startsWith('mac-')) {
     // The unpacked executable is for development; what users run is the launcher
     // in the package beside it, which installs once and then reuses the result.
-    const packaged = join(directory, 'launch-package', LAUNCHER_FILE_NAME)
+    const packaged = join(directory, 'launch-package', launcherFileName(productName))
     if (existsSync(packaged)) log(`Ship and launch the packaged build with: "${packaged}"`)
   }
 

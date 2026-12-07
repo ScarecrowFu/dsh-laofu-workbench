@@ -30,8 +30,24 @@ import { pipeline } from 'node:stream/promises'
 import { spawnSync } from 'node:child_process'
 import { writeZip } from './zip-writer.mjs'
 
-/** Launcher executable name inside the package, and what users double-click. */
-export const LAUNCHER_FILE_NAME = 'Laofu Workbench.exe'
+/**
+ * Launcher executable name inside the package, and what users double-click.
+ *
+ * Derived from the product name rather than fixed, so a rename reaches the file
+ * a user actually sees. The name is part of the launch package's own contract —
+ * an installed package is upgraded in place, so the launcher it already has must
+ * keep matching what a new build ships.
+ * @param productName - the product's display name.
+ * @returns the launcher file name.
+ */
+export function launcherFileName(productName) {
+  const name = String(productName ?? '').trim()
+  if (name === '') throw new Error('A launch package needs a product name for its launcher.')
+  // Windows rejects these in a file name, and a product name that needs them is
+  // a mistake worth catching at build time rather than on a user's machine.
+  if (/[<>:"/\\|?*]/u.test(name)) throw new Error(`Product name cannot be a Windows file name: ${JSON.stringify(name)}`)
+  return `${name}.exe`
+}
 /** Directory holding one platform's payload, relative to the package root. */
 export const PAYLOAD_DIRECTORY = 'payload'
 /** Archive name inside the payload directory. Fixed: the manifest carries the version. */
@@ -54,10 +70,10 @@ export function payloadDirectoryName(platform, arch) {
  * @param directory - artifact directory of the edition and target.
  * @returns absolute paths of the package root, launcher, manifest and archive.
  */
-export function launchPackageLayout(directory) {
+export function launchPackageLayout(directory, productName) {
   return {
     root: join(directory, 'launch-package'),
-    launcher: join(directory, 'launch-package', LAUNCHER_FILE_NAME),
+    launcher: join(directory, 'launch-package', launcherFileName(productName)),
   }
 }
 
@@ -165,7 +181,7 @@ export async function assembleLaunchPackage({
   await rm(join(directory, 'launch-package'), { recursive: true, force: true })
   await mkdir(payloadDirectory, { recursive: true })
 
-  const { launcher: launcherPath } = launchPackageLayout(directory)
+  const { launcher: launcherPath } = launchPackageLayout(directory, productName)
   await copyFile(launcherBinary, launcherPath)
 
   const archive = join(payloadDirectory, PAYLOAD_ARCHIVE)

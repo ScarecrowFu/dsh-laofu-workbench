@@ -33,7 +33,7 @@ export async function createLwbPackageConfig(payload, identity) {
   await cp(fileURLToPath(new URL('./entry-policy.mjs', import.meta.url)), join(entry, 'lwb-entry-policy.mjs'))
   await cp(fileURLToPath(new URL('./registry-migration.mjs', import.meta.url)), join(entry, 'registry-migration.mjs'))
   config.files.push({ from: entry, to: '.', filter: ['lwb-bootstrap.mjs', 'lwb-entry-policy.mjs', 'registry-migration.mjs'] })
-  applyLwbProductResources(config, payload)
+  applyLwbProductResources(config, payload, identity.logoFile)
   const afterPack = config.afterPack
   config.afterPack = async context => {
     await afterPack?.(context)
@@ -55,9 +55,9 @@ export async function createLwbPackageConfig(payload, identity) {
   return config
 }
 
-export function applyLwbProductResources(config, payload) {
+export function applyLwbProductResources(config, payload, logoFile = 'laofu-workbench-logo.png') {
   const resources = fileURLToPath(new URL('./resources/', import.meta.url))
-  const logo = fileURLToPath(new URL('../dsh-bundle/assets/laofu-workbench-logo.png', import.meta.url))
+  const logo = fileURLToPath(new URL(`../dsh-bundle/assets/${logoFile}`, import.meta.url))
   config.mac = { ...config.mac, icon: join(resources, 'icon-macos.icns') }
   config.win = { ...config.win, icon: join(resources, 'icon-windows.ico') }
   // Replace the upstream runtime icons as well as the executable/bundle icon.

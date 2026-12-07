@@ -11,6 +11,7 @@
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { inspectLwbPack } from '../dsh-bundle/pack-manager.mjs'
+import { readBrand } from '../dsh-bundle/brand.mjs'
 
 export const EDITION_SCHEMA_VERSION = 1
 export const EDITION_MANIFEST_PATH = ['lwb', 'desktop', 'editions.json']
@@ -72,11 +73,17 @@ export async function loadEditionManifest(projectRoot) {
     if (!EDITION_NAME.test(name)) throw new LwbEditionError(`Edition name is invalid: ${JSON.stringify(name)}`)
     const label = `Edition ${name}`
     const edition = object(editions[name], label)
-    text(edition.productName, `${label} productName`)
-    const artifactName = text(edition.artifactName, `${label} artifactName`)
-    if (!artifactName.includes('${version}')) throw new LwbEditionError(`${label} artifactName must contain \${version}`)
-    text(edition.productHome, `${label} productHome`, 64)
-    if (!PROTOCOL_SCHEME.test(text(edition.protocolScheme, `${label} protocolScheme`, 32))) {
+    // Identity fields are optional here and default to `lwb/brand.json` at
+    // resolve time. What an edition does declare is still validated, so a
+    // malformed override fails at load rather than halfway through a build.
+    if (edition.productName !== undefined) text(edition.productName, `${label} productName`)
+    if (edition.artifactName !== undefined) {
+      const artifactName = text(edition.artifactName, `${label} artifactName`)
+      if (!artifactName.includes('${version}')) throw new LwbEditionError(`${label} artifactName must contain \${version}`)
+    }
+    if (edition.productHome !== undefined) text(edition.productHome, `${label} productHome`, 64)
+    if (edition.protocolScheme !== undefined
+      && !PROTOCOL_SCHEME.test(text(edition.protocolScheme, `${label} protocolScheme`, 32))) {
       throw new LwbEditionError(`${label} protocolScheme is invalid`)
     }
     if (!Array.isArray(edition.packs) || edition.packs.length === 0) {
@@ -112,6 +119,12 @@ export async function loadEditionManifest(projectRoot) {
  *
  * Every pack is inspected with the same rules the host applies when it loads a
  * pack, so a pack that would fail at runtime cannot enter a product build.
+ *
+ * Product identity comes from `lwb/brand.json` unless the edition still
+ * declares it. Two editions restating the same identity is how the two drifted
+ * apart before, so the record is the single source and an edition that names a
+ * field is overriding it on purpose — a fixture, or a build input that
+ * genuinely ships a different product.
  */
 export async function resolveEdition(manifest, name, { projectRoot, ownedPacks, env = process.env } = {}) {
   if (typeof projectRoot !== 'string' || projectRoot === '') throw new LwbEditionError('resolveEdition needs a projectRoot')
@@ -119,6 +132,9 @@ export async function resolveEdition(manifest, name, { projectRoot, ownedPacks, 
     throw new LwbEditionError(`Unknown edition ${JSON.stringify(name)}; declared editions: ${(manifest?.names ?? []).join(', ')}`)
   }
   const edition = object(manifest.editions[name], `Edition ${name}`)
+  const brand = await readBrand(projectRoot).catch((error) => {
+    throw new LwbEditionError(`Edition ${name} cannot resolve product identity: ${error instanceof Error ? error.message : String(error)}`)
+  })
   const packs = []
   const packageNames = new Set()
   for (const entry of edition.packs) {
@@ -159,12 +175,31 @@ export async function resolveEdition(manifest, name, { projectRoot, ownedPacks, 
       source: inspected.source,
     }))
   }
+  // The artifact name is a template the builder expands, so it is derived here
+  // rather than stored: the slug and the product name both come from the record,
+  // and an edition may still override the whole template.
+  const artifactName = edition.artifactName === undefined
+    ? `${brand.identity.artifactSlug}-\${version}-\${os}-\${arch}.\${ext}`
+    : text(edition.artifactName, `Edition ${name} artifactName`)
+  if (!artifactName.includes('${version}')) {
+    throw new LwbEditionError(`Edition ${name} artifactName must contain \${version}`)
+  }
   return Object.freeze({
     name,
-    productName: text(edition.productName, `Edition ${name} productName`),
-    artifactName: text(edition.artifactName, `Edition ${name} artifactName`),
-    productHome: text(edition.productHome, `Edition ${name} productHome`, 64),
-    protocolScheme: text(edition.protocolScheme, `Edition ${name} protocolScheme`, 32),
+    productName: edition.productName === undefined
+      ? brand.display.nameEn
+      : text(edition.productName, `Edition ${name} productName`),
+    artifactName,
+    productHome: edition.productHome === undefined
+      ? brand.identity.productHome
+      : text(edition.productHome, `Edition ${name} productHome`, 64),
+    protocolScheme: edition.protocolScheme === undefined
+      ? brand.identity.protocolScheme
+      : text(edition.protocolScheme, `Edition ${name} protocolScheme`, 32),
+    // The remaining identity fields travel with the edition so a build never has
+    // to read the record a second time.
+    product: brand.identity.product,
+    appId: brand.identity.appId,
     packs: Object.freeze(packs),
   })
 }

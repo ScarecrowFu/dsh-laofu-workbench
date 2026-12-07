@@ -28,6 +28,7 @@ import {
   resolveEditionName, resolveElectronMirror, resolveHostTarget, resolveTargetArch,
 } from '../lwb/desktop/package-inputs.mjs'
 import { loadEditionManifest } from '../lwb/desktop/editions.mjs'
+import { readBrand } from '../lwb/dsh-bundle/brand.mjs'
 import { artifactSnapshot, reportArtifacts } from '../lwb/desktop/package-report.mjs'
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -261,8 +262,12 @@ async function main() {
   // Neither a plan nor a check produces artifacts, so there is nothing to
   // report: the run stopped once the inputs were proven.
   if (values.plan || values.check) return
+  // The report names the unpacked app and the launcher beside it, so it needs
+  // the same product name the build used. Identity comes from the brand record,
+  // with an edition override when one is declared.
   const editions = JSON.parse(await readFile(join(PROJECT_ROOT, 'lwb', 'desktop', 'editions.json'), 'utf8'))
-  const productName = editions.editions[inputs.edition]?.productName ?? manifest.name
+  const brand = await readBrand(PROJECT_ROOT)
+  const productName = editions.editions[inputs.edition]?.productName ?? brand.display.nameEn
   await reportArtifacts({ directory, target: inputs.target, productName, before })
   console.log('\nReproduce this build with:')
   console.log(`  ${reproduction(command.env, command.forward)}`)

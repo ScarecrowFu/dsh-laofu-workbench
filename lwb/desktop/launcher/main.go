@@ -14,6 +14,12 @@ import (
 // newer launcher refuses to install on an older one instead of failing later.
 var launcherVersion = "0.0.0-dev"
 
+// The product name the progress window shows. Stamped in at build time from
+// `lwb/brand.json`, because a user double-clicks the launcher and has no
+// environment to read it from. `LWB_PRODUCT_NAME` still wins, so a developer
+// can check a rename without rebuilding.
+var productDisplayName = "老傅工作台"
+
 const (
 	productSlug = "laofu-workbench"
 	// A first run unpacks a build of more than a gigabyte; a later start is a
@@ -78,6 +84,9 @@ func writeUpdateResult(text string) {
 
 func displayName() string {
 	if name := strings.TrimSpace(os.Getenv("LWB_PRODUCT_NAME")); name != "" {
+		return name
+	}
+	if name := strings.TrimSpace(productDisplayName); name != "" {
 		return name
 	}
 	return "老傅工作台"

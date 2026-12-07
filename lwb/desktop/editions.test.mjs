@@ -46,10 +46,27 @@ async function writePack(root, { id, packageName, version = '1.0.0', directory =
   return dir
 }
 
-/** Write a project whose lwb/desktop/editions.json holds the given manifest. */
+/**
+ * Write a project whose lwb/desktop/editions.json holds the given manifest.
+ *
+ * A brand record is written alongside it because product identity now resolves
+ * from `lwb/brand.json`: a fixture that only writes an edition manifest would
+ * fail on the identity lookup before reaching the pack rules it means to test.
+ */
 async function writeProjectManifest(root, manifest) {
   await mkdir(join(root, 'lwb', 'desktop'), { recursive: true })
   await writeFile(join(root, 'lwb', 'desktop', 'editions.json'), JSON.stringify(manifest, null, 2))
+  await writeFile(join(root, 'lwb', 'brand.json'), JSON.stringify({
+    schemaVersion: 1,
+    display: { name: 'Fixture', nameEn: 'Fixture', tagline: '', logo: 'fixture-logo.png' },
+    identity: {
+      product: 'fixture',
+      artifactSlug: 'fixture',
+      protocolScheme: 'fixture',
+      productHome: 'FixtureHome',
+      appId: 'com.example.fixture',
+    },
+  }, null, 2))
 }
 
 function editionFixture(overrides = {}) {

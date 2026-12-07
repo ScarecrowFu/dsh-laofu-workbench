@@ -34,6 +34,8 @@
     "yuchi:test": "node --test lwb/packs/yuchi/test/*.test.mjs",
     "model-review:preview": "node lwb/packs/model-review/test/preview.mjs",
     "check": "node scripts/check-syntax.mjs",
+    "brand:check": "node scripts/check-brand.mjs",
+    "brand:lock": "node scripts/check-brand.mjs --lock",
     "dsh:dump": "node lwb/dsh-launcher.mjs --dump-config",
     "profile:check": "node lwb/profile-smoke.mjs",
     "pack:profile-check": "node lwb/pack-profile-smoke.mjs",

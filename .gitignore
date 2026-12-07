@@ -17,6 +17,9 @@ lwb/local/
 
 # 构建产物
 lwb/lib/
+# `go build ./...` in the launcher directory drops a binary next to the source;
+# `go test` and the packaging script do not.
+lwb/desktop/launcher/laofu-workbench-launcher
 
 # 系统与本地
 .DS_Store
