@@ -1,4 +1,4 @@
-# 老傅工作台 · Laofu Workbench
+# 出片 · Reelboard
 
 **基于 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 的可扩展 AI 工作台，通过可动态加载的「场景能力包」持续增加业务能力。**
 

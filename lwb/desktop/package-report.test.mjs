@@ -6,6 +6,9 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { artifactSnapshot, assertArtifactMatchesBuild, changedArtifacts, readBuildRecord, reportArtifacts } from './package-report.mjs'
 
+// An input the report is given, not this product's name: the report names the
+// unpacked app and the launcher from whatever a build passes in. A name with a
+// space keeps the quoting path covered.
 const PRODUCT = 'Laofu Workbench'
 
 /** SHA-256 of a small in-memory value, matching the report's own digest. */

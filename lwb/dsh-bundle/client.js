@@ -18,13 +18,15 @@ window.__ModuleLoader__.load({
      * is why this is a store rather than a constant: the shell renders once
      * with the fallback and re-renders when the record lands.
      *
-     * The fallback is deliberately the previous name rather than empty strings.
-     * A Host that cannot answer — an older build, a proxy in the way — must
+     * The fallback is the name this build ships under, not empty strings. A
+     * Host that cannot answer — a proxy in the way, a start that failed — must
      * still show a product with a name, because a nameless sidebar reads as a
-     * broken install rather than a stale one.
+     * broken install rather than a stale one. The route is registered by the
+     * same bundle that loads this file, so the two cannot disagree about which
+     * name is current.
      */
     const BRAND_FALLBACK = Object.freeze({
-      name: '老傅工作台', nameEn: 'Laofu Workbench', tagline: '', logo: LOGO_PATH,
+      name: '出片', nameEn: 'Reelboard', tagline: '', logo: LOGO_PATH,
     });
     let brandRecord = BRAND_FALLBACK;
     const brandListeners = new Set();

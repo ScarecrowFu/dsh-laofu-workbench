@@ -11,7 +11,7 @@
  *
  * The layout is a contract with `lwb/desktop/launcher`:
  *
- *   Laofu Workbench.exe                  the launcher (stable path, small)
+ *   <product name>.exe                    the launcher (stable path, small)
  *   payload/win32-x64/manifest.json      what the archive is, and its checksum
  *   payload/win32-x64/app.zip            the unpacked Electron app
  *

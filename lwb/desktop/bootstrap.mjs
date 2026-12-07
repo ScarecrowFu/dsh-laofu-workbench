@@ -11,7 +11,13 @@ const build = JSON.parse(await readFile(join(payload, 'build.json'), 'utf8'))
 const configuredProductHome = process.env.LWB_PRODUCT_HOME
 const defaultProductHome = join(app.getPath('appData'), build.productHome || 'LaofuWorkbench')
 const legacyProductHome = join(app.getPath('appData'), 'LaofuWorkbenchCommercial')
-app.setName(build.productName || 'Laofu Workbench')
+// `build.json` carries the name this build was packaged with, so it wins: an
+// edition may ship a different one than `lwb/brand.json` declares by default.
+// The record is the fallback for a build record that predates the field.
+const brand = await readFile(join(payload, 'lwb', 'brand.json'), 'utf8')
+  .then(text => JSON.parse(text))
+  .catch(() => undefined)
+app.setName(build.productName || brand?.display?.name || '出片')
 
 /** Keep a missing path from reading as a failure. */
 const ignoreMissing = error => { if (error.code !== 'ENOENT') throw error }

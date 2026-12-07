@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { LWB_RUNTIME } from '../dsh-bundle/runtime-config.mjs'
+import { readBrand } from '../dsh-bundle/brand.mjs'
 import { busyReport, claimHostLock } from '../host-lock.mjs'
 import { assertUpstream, DSH_ROOT } from '../upstream.mjs'
 import { prepareLwbProfile } from '../profile-setup.mjs'
@@ -13,7 +14,8 @@ import { desktopDevelopmentEnvironment } from './profile.mjs'
 // covers `npm run dev` (web) and `npm run dev:desktop` racing each other.
 const claim = await claimHostLock({ home: LWB_RUNTIME.productHome, role: 'desktop' })
 if (!claim.owned) {
-  process.stderr.write(busyReport({ holder: claim.holder, file: claim.file }))
+  const brand = await readBrand(LWB_RUNTIME.projectRoot)
+  process.stderr.write(busyReport({ holder: claim.holder, file: claim.file, productName: brand.display.name }))
   process.exit(1)
 }
 claim.releaseOnExit()

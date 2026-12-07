@@ -55,7 +55,16 @@ export async function createLwbPackageConfig(payload, identity) {
   return config
 }
 
-export function applyLwbProductResources(config, payload, logoFile = 'laofu-workbench-logo.png') {
+/**
+ * Point the upstream runtime icons and the payload at this product's own files.
+ * @param config - electron-builder configuration to adjust in place.
+ * @param payload - staged product source directory.
+ * @param logoFile - asset file name from `lwb/brand.json`'s `display.logo`.
+ *   A packaged build always passes it; the default only keeps a direct call
+ *   from a test working, and names the mark this record currently ships.
+ * @returns the same configuration.
+ */
+export function applyLwbProductResources(config, payload, logoFile = 'reelboard-mark.png') {
   const resources = fileURLToPath(new URL('./resources/', import.meta.url))
   const logo = fileURLToPath(new URL(`../dsh-bundle/assets/${logoFile}`, import.meta.url))
   config.mac = { ...config.mac, icon: join(resources, 'icon-macos.icns') }

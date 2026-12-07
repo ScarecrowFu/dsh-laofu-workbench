@@ -72,6 +72,8 @@ func manifestFor(t *testing.T, archive string, size int64) payloadManifest {
 }
 
 func TestInstallPlacesBuildInReusableDirectory(t *testing.T) {
+	// The application file name is whatever a build produced, so these fixtures
+	// use a name with a space rather than this product's current one.
 	root := t.TempDir()
 	archive, _, size := makeArchive(t, map[string]string{
 		"win-unpacked/Laofu Workbench.exe": "application bytes",

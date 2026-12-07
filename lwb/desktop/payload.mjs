@@ -14,8 +14,17 @@
 import { cp, stat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 
-/** Product directories that always ship, with the pack set beside them. */
-export const PRODUCT_PATHS = ['dsh-bundle', 'pack-sdk', 'profile-setup.mjs']
+/**
+ * Product source that always ships, with the pack set beside them.
+ *
+ * Directories and single files are both listed, because the brand record is a
+ * file the host reads at start-up: `lwb/dsh-bundle/index.mjs` calls `readBrand()`
+ * before it serves anything, so a payload without `lwb/brand.json` is a build
+ * that cannot start. `brand.lock.json` deliberately stays behind — it pins the
+ * identity for `npm run brand:check` in a checkout and is meaningless once the
+ * identity has been resolved into `build.json`.
+ */
+export const PRODUCT_PATHS = ['dsh-bundle', 'pack-sdk', 'profile-setup.mjs', 'brand.json']
 const EXCLUDED = new Set(['node_modules', 'test', '.git', '.build', '.preview', '.github'])
 
 /**

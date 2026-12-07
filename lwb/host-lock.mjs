@@ -86,15 +86,21 @@ export function readHostLock(productHome) {
 
 /**
  * Describe the host that refused this one, in the product's own voice.
- * @param options - the holder record, the lock path, and the clock.
+ *
+ * The product name is passed in rather than written here, so a rename reaches
+ * this message. It is a parameter and not a default on purpose: both launchers
+ * already read the brand record, and a fallback name would be one more place a
+ * rename silently fails to land.
+ * @param options - the holder record, the lock path, the product name, and the clock.
  * @returns the lines to print, newline-terminated.
  */
-export function busyReport({ holder, file, now = Date.now() }) {
+export function busyReport({ holder, file, productName, now = Date.now() }) {
+  const name = typeof productName === 'string' && productName.trim() !== '' ? productName.trim() : '工作台'
   const started = Number.isFinite(Date.parse(holder?.startedAt ?? '')) ? Date.parse(holder.startedAt) : undefined
   const since = started === undefined ? '启动时间不明' : `${clock(started, now)}启动`
   const where = typeof holder?.url === 'string' && holder.url !== '' ? `，${holder.url}` : ''
   return [
-    `老傅工作台已经在跑了（进程 ${holder?.pid ?? '未知'}，${since}${where}）。`,
+    `${name}已经在跑了（进程 ${holder?.pid ?? '未知'}，${since}${where}）。`,
     '同一个数据目录只能有一个工作台：再开一份会和它抢同一批对话，鱼池里的鱼会提示"被另一个工作台占着"。',
     `那份确实卡死了，就删掉这个文件再启动：${file}`,
     `要强行再开一份，带上环境变量 ${ALLOW_MULTI_HOST}=1。`,

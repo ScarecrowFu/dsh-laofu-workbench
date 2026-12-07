@@ -1,9 +1,13 @@
 /** Upload validated build outputs to a draft release in the build repository. */
 import { createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { readBrand } from '../lwb/dsh-bundle/brand.mjs'
+
+const brand = await readBrand(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
 
 const { values } = parseArgs({ options: {
   edition: { type: 'string' }, target: { type: 'string' }, tag: { type: 'string' },
@@ -36,8 +40,8 @@ if (!release) {
   const targetCommitish = process.env.LWB_RELEASE_TARGET_COMMITISH
     || (repository === process.env.GITHUB_REPOSITORY ? process.env.GITHUB_SHA : undefined)
   release = await request('/releases', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-    tag_name: tag, ...(targetCommitish ? { target_commitish: targetCommitish } : {}), name: `Laofu Workbench ${report.version}`,
-    draft: true, prerelease: false, body: 'Laofu Workbench unified official portable release. The attached packages are unsigned; verify SHA256 checksums before installation.',
+    tag_name: tag, ...(targetCommitish ? { target_commitish: targetCommitish } : {}), name: `${brand.display.nameEn} ${report.version}`,
+    draft: true, prerelease: false, body: `${brand.display.nameEn} unified official portable release. The attached packages are unsigned; verify SHA256 checksums before installation.`,
   }) })
 }
 if (!release.draft) throw new Error('Build uploads may only modify draft releases')

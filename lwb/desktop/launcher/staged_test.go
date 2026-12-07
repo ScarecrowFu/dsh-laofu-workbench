@@ -10,6 +10,10 @@ import (
 
 // makeLaunchPackage writes the artifact a release publishes: a launcher, a
 // payload manifest and the archive that manifest describes, all in one zip.
+//
+// The launcher file name is an input to these tests, not this product's name:
+// the package names its launcher after whatever product name a build stamps in,
+// and a name containing a space is the case worth keeping covered.
 func makeLaunchPackage(t *testing.T, manifest payloadManifest, inner []byte) (string, string, int64) {
 	t.Helper()
 	raw, err := json.Marshal(manifest)

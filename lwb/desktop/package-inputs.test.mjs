@@ -66,6 +66,10 @@ test('artifact paths and extensions follow the resolved target', () => {
 })
 
 test('the unpacked app path follows the target layout', () => {
+  // The product name here is an argument, not this product's name: these paths
+  // are built from whatever a build passes in. A name with a space is used on
+  // purpose, because that is the case the launch command has to quote and a
+  // single-word name would never exercise.
   const mac = unpackedApp(join('/out', 'mac-arm64'), 'mac-arm64', 'Laofu Workbench')
   assert.equal(mac.app, join('/out', 'mac-arm64', 'mac-arm64', 'Laofu Workbench.app'))
   assert.equal(mac.manifest, join(mac.app, 'Contents', 'Resources', 'lwb-product', 'build.json'))

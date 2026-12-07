@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "display": {
-    "name": "老傅工作台",
-    "nameEn": "Laofu Workbench",
-    "tagline": "",
-    "logo": "laofu-workbench-logo.png"
+    "name": "出片",
+    "nameEn": "Reelboard",
+    "tagline": "自媒体创作工作台",
+    "logo": "reelboard-mark.png"
   },
   "identity": {
     "product": "laofu-workbench",

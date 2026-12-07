@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "description": "Standalone spoken-video content creation capability pack for Laofu Workbench",
+  "description": "Standalone spoken-video content creation capability pack for Reelboard",
   "type": "module",
   "main": "index.mjs",
   "exports": {

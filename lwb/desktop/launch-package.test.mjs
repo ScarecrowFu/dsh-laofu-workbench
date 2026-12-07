@@ -42,6 +42,9 @@ async function fixture({ withLauncher = true } = {}) {
   return { root, app, launcherBinary, directory }
 }
 
+// A name and a slug chosen as inputs, not read from the brand record: the
+// launcher file name is derived from the product name, and a name containing a
+// space is the case that has to keep working.
 const ARTIFACT_NAME = 'laofu-workbench-${version}-${os}-${arch}.${ext}'
 
 function inputs(fixture, overrides = {}) {

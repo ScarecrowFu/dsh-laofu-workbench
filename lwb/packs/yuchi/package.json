@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "description": "Yuchi companion capability pack for Laofu Workbench.",
+  "description": "Yuchi companion capability pack for Reelboard.",
   "type": "module",
   "main": "index.mjs",
   "scripts": {

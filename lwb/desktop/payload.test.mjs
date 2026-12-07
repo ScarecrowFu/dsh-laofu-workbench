@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assembleProductPayload } from './payload.mjs'
@@ -34,6 +34,8 @@ async function fixtureProject(t) {
   await writeFileAt(root, 'lwb/dsh-bundle/test/ignored.test.mjs')
   await writeFileAt(root, 'lwb/pack-sdk/index.mjs')
   await writeFileAt(root, 'lwb/profile-setup.mjs')
+  await writeFileAt(root, 'lwb/brand.json', '{}\n')
+  await writeFileAt(root, 'lwb/brand.lock.json', '{}\n')
   await writeFileAt(root, 'lwb/packs/pack-one/index.mjs')
   await writeFileAt(root, 'lwb/packs/pack-one/client.js')
   await writeFileAt(root, 'lwb/packs/pack-one/node_modules/dep/index.js')
@@ -60,12 +62,29 @@ test('only the listed edition packs reach the payload', async (t) => {
     payload,
   })
   assert.deepEqual(await listFiles(payload), [
+    'lwb/brand.json',
     'lwb/dsh-bundle/index.mjs',
     'lwb/pack-sdk/index.mjs',
     'lwb/packs/pack-one/client.js',
     'lwb/packs/pack-one/index.mjs',
     'lwb/profile-setup.mjs',
   ])
+})
+
+test('the brand record ships, because the host reads it before it serves anything', async (t) => {
+  const root = await fixtureProject(t)
+  const payload = join(root, 'payload')
+  await assembleProductPayload({
+    projectRoot: root,
+    edition: { packs: [{ id: 'pack-one', source: join(root, 'lwb', 'packs', 'pack-one') }] },
+    payload,
+  })
+  // `lwb/dsh-bundle/index.mjs` awaits `readBrand()` on activation, so a payload
+  // that lost the record would be a build that cannot start. The lock file is
+  // checkout-only tooling and must stay behind.
+  assert.equal(await readFile(join(payload, 'lwb', 'brand.json'), 'utf8'), '{}\n')
+  const files = await listFiles(payload)
+  assert.ok(!files.includes('lwb/brand.lock.json'), `the identity lock is checkout tooling, got ${files.join(', ')}`)
 })
 
 test('dependencies, test trees, repository metadata and build residue never ship', async (t) => {

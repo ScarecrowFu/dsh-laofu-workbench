@@ -20,6 +20,18 @@ import { apiFor, tasks } from './preview-data.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const OUT = join(HERE, '..', '..', '..', '..', '.tooling', 'model-review-preview')
 const SHELL_BUNDLE = process.env.LWB_SHELL_BUNDLE || join(HERE, '..', '..', '..', 'dsh-bundle', 'client.js')
+const BRAND_RECORD = join(HERE, '..', '..', '..', '..', 'brand.json')
+
+/**
+ * The product name the stand-in sidebar shows.
+ *
+ * Read from the same record the host serves, so a rename reaches these
+ * previews. A screenshot is meant to show what a user would see, and a
+ * hardcoded name would quietly make every preview of a renamed product wrong.
+ */
+const productName = await readFile(BRAND_RECORD, 'utf8')
+  .then(text => JSON.parse(text)?.display?.name)
+  .catch(() => undefined) ?? '工作台'
 
 /** Last-resort copy, used only when the host bundle cannot be read. */
 const FALLBACK_FRAME = `
@@ -120,7 +132,7 @@ function documentFor(view, body, nav) {
 <body>
 <nav class="preview-nav">${nav}<button type="button" onclick="document.body.toggleAttribute('data-ds-dark-theme')">亮/暗切换</button></nav>
 <div class="preview-shell">
-  <aside class="preview-sidebar"><b>老傅工作台</b><span>对话</span><span>能力包</span><span data-on="true">模型博主测评</span><span data-on="${view.page === 'question-bank' ? 'true' : 'false'}" style="padding-left:22px">题库</span><span data-on="${view.page === 'evaluation' ? 'true' : 'false'}" style="padding-left:22px">开始测评</span><span data-on="${view.page === 'history' ? 'true' : 'false'}" style="padding-left:22px">历史任务</span><span>设置</span></aside>
+  <aside class="preview-sidebar"><b>${escapeHtml(productName)}</b><span>对话</span><span>能力包</span><span data-on="true">模型博主测评</span><span data-on="${view.page === 'question-bank' ? 'true' : 'false'}" style="padding-left:22px">题库</span><span data-on="${view.page === 'evaluation' ? 'true' : 'false'}" style="padding-left:22px">开始测评</span><span data-on="${view.page === 'history' ? 'true' : 'false'}" style="padding-left:22px">历史任务</span><span>设置</span></aside>
   <div class="preview-main"><div class="lwb-page lwb-page-capability">
     <div class="lwb-page-intro"><div><div class="lwb-eyebrow">能力包</div><h1>${escapeHtml(view.title)}</h1><p>宿主自带的页头；能力页用 :has 把它收起</p></div></div>
     <div>${body}</div>

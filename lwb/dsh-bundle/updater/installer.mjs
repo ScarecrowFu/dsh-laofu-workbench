@@ -60,9 +60,12 @@ async function writable(directory) {
  * @param options - resolution inputs.
  * @param options.platform - `process.platform` of this install.
  * @param options.env - environment published by the Desktop entry point.
+ * @param options.launcherName - the file a user double-clicks on Windows. The
+ *   launch package names it after the product, so the refusal below names the
+ *   file the user actually has instead of a fixed one.
  * @returns the replaceable target, or why this build cannot be updated in place.
  */
-export async function resolveInstallTarget({ platform, env = process.env }) {
+export async function resolveInstallTarget({ platform, env = process.env, launcherName = '' }) {
   if (platform === 'darwin') {
     const bundle = env.LWB_DESKTOP_APP_BUNDLE
     if (!bundle || !bundle.endsWith('.app')) {
@@ -87,7 +90,8 @@ export async function resolveInstallTarget({ platform, env = process.env }) {
       // Reaching this means the app was started from somewhere other than the
       // launch package — typically the unpacked directory a build leaves behind,
       // which cannot update itself because it does not own an install directory.
-      return { ok: false, reason: '当前不是从启动器打开的，无法自动更新。请用下载包里的「Laofu Workbench.exe」打开后重试。' }
+      const file = String(launcherName).trim() === '' ? '启动器' : `「${String(launcherName).trim()}.exe」`
+      return { ok: false, reason: `当前不是从启动器打开的，无法自动更新。请用下载包里的${file}打开后重试。` }
     }
     const info = await stat(launcher).catch(() => undefined)
     if (!info?.isFile()) return { ok: false, reason: '未找到启动器，无法自动更新。请重新下载安装包。' }

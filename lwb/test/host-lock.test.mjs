@@ -139,8 +139,10 @@ test('the busy report names the holder, when it started, and where the file is',
   const report = busyReport({
     holder: { pid: 90797, startedAt: new Date('2026-10-30T14:02:00').toISOString(), url: 'http://127.0.0.1:56335' },
     file: '/tmp/LaofuWorkbench/runtime/host.json',
+    productName: '出片',
     now,
   })
+  assert.match(report, /^出片已经在跑了/u)
   assert.match(report, /90797/u)
   assert.match(report, /14:02:00/u)
   assert.match(report, /http:\/\/127\.0\.0\.1:56335/u)
@@ -149,9 +151,13 @@ test('the busy report names the holder, when it started, and where the file is',
 })
 
 test('the busy report survives a record that says nothing useful', () => {
-  const report = busyReport({ holder: undefined, file: '/tmp/host.json' })
+  const report = busyReport({ holder: undefined, file: '/tmp/host.json', productName: '出片' })
   assert.match(report, /未知/u)
   assert.match(report, /启动时间不明/u)
+  // A caller that has no name to pass still gets a sentence, not `undefined`.
+  const nameless = busyReport({ holder: undefined, file: '/tmp/host.json' })
+  assert.match(nameless, /^工作台已经在跑了/u)
+  assert.doesNotMatch(nameless, /undefined/u)
 })
 
 test('a pid that has exited reads as dead, and our own reads as alive', async () => {

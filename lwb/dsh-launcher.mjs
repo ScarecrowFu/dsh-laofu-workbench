@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { LWB_RUNTIME } from './dsh-bundle/runtime-config.mjs'
+import { readBrand } from './dsh-bundle/brand.mjs'
 import { busyReport, claimHostLock } from './host-lock.mjs'
 import { assertUpstream, DSH_ROOT } from './upstream.mjs'
 import { prepareLwbProfile } from './profile-setup.mjs'
@@ -17,7 +18,10 @@ const claim = await claimHostLock({
   skip: process.argv.slice(2).some(argument => ONE_SHOT.has(argument)),
 })
 if (!claim.owned) {
-  process.stderr.write(busyReport({ holder: claim.holder, file: claim.file }))
+  // The refusal is the only thing this run prints, so it is worth reading the
+  // record rather than hardcoding a name a rename would leave behind.
+  const brand = await readBrand(LWB_RUNTIME.projectRoot)
+  process.stderr.write(busyReport({ holder: claim.holder, file: claim.file, productName: brand.display.name }))
   process.exit(1)
 }
 claim.releaseOnExit()

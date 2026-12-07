@@ -71,11 +71,15 @@ export class LwbUpdateManager {
    * @param options.platform - `process.platform` of this install.
    * @param options.arch - `process.arch` of this install.
    * @param options.env - environment published by the Desktop entry point.
+   * @param options.launcherName - the launcher file's base name on Windows, from
+   *   the brand record; the refusal that says "not started from the launcher"
+   *   names the file the user actually has.
    * @param options.fetch - fetch implementation, injectable for tests.
    */
   constructor(options) {
     this.options = options
     this.product = options.build?.product || 'laofu-workbench'
+    this.launcherName = String(options.launcherName ?? '').trim()
     this.channel = normalizeChannel(options.build?.channel)
     this.platform = options.platform
     this.arch = options.arch
@@ -278,7 +282,7 @@ export class LwbUpdateManager {
 
   /** Whether this installation can replace itself, and where. */
   async installTarget() {
-    return resolveInstallTarget({ platform: this.platform, env: this.options.env ?? process.env })
+    return resolveInstallTarget({ platform: this.platform, env: this.options.env ?? process.env, launcherName: this.launcherName })
   }
 
   /** A stable, anonymous install id: ATS uses it for rollout bucketing. */

@@ -1,4 +1,10 @@
-# Laofu Workbench Identity
+# Product identity assets
+
+The product is now 出片 / Reelboard. The mark below was generated for the
+previous name and is still the shipped asset; the provenance is kept verbatim
+because it describes the bytes in `lwb/dsh-bundle/assets/`, not the product's
+current name. Replacing the mark means replacing that asset and re-running the
+icon build — see the last paragraph.
 
 The original product mark was generated with Micu MCP `gpt-image-2`.
 The jade L/W monogram represents a modular workbench; coral is its accent.

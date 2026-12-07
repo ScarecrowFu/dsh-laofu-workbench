@@ -249,7 +249,7 @@ async function adminToken(baseUrl) {
   }
   const session = await requestJson(new URL('/api/auth/login', baseUrl), {
     method: 'POST',
-    body: JSON.stringify({ account, password, clientType: 'desktop', deviceName: 'Laofu Workbench release script' }),
+    body: JSON.stringify({ account, password, clientType: 'desktop', deviceName: `${brand.display.nameEn} release script` }),
   })
   if (typeof session?.accessToken !== 'string') fail('ATS login succeeded without an access token.')
   return session.accessToken
@@ -305,7 +305,7 @@ async function verifyLatest(baseUrl, { platform, arch, channel, version, sha256 
 function releaseNotes(version) {
   const path = text(process.env.LWB_RELEASE_NOTES_FILE)
   if (path !== undefined && existsSync(resolve(path))) return readFileSync(resolve(path), 'utf8').trim()
-  return `Laofu Workbench ${version}`
+  return `${brand.display.nameEn} ${version}`
 }
 
 /** Hand the GitHub half to the existing uploader, which owns draft semantics. */

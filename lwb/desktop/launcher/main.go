@@ -18,7 +18,10 @@ var launcherVersion = "0.0.0-dev"
 // `lwb/brand.json`, because a user double-clicks the launcher and has no
 // environment to read it from. `LWB_PRODUCT_NAME` still wins, so a developer
 // can check a rename without rebuilding.
-var productDisplayName = "老傅工作台"
+//
+// The default is only what an unstamped `go build ./...` shows; a packaged
+// launcher is always stamped, so this is not a name a user ever sees.
+var productDisplayName = "出片"
 
 const (
 	productSlug = "laofu-workbench"
@@ -89,7 +92,7 @@ func displayName() string {
 	if name := strings.TrimSpace(productDisplayName); name != "" {
 		return name
 	}
-	return "老傅工作台"
+	return "出片"
 }
 
 func run(window *progressWindow) error {

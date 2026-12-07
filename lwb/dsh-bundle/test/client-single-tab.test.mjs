@@ -2,7 +2,17 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
-import { PARKED_TAB_HTML, PARKED_TAB_PATH, registerLwbParkedTab } from '../parked-tab.mjs'
+import { PARKED_TAB_PATH, parkedTabHtml, registerLwbParkedTab } from '../parked-tab.mjs'
+import { normalizeBrand } from '../brand.mjs'
+
+const brand = normalizeBrand({
+  display: { name: '出片', nameEn: 'Reelboard', logo: 'reelboard-mark.png' },
+  identity: {
+    product: 'laofu-workbench', artifactSlug: 'laofu-workbench', protocolScheme: 'lwb',
+    productHome: 'LaofuWorkbench', appId: 'com.scitiger.laofu.workbench',
+  },
+})
+const PARKED_TAB_HTML = parkedTabHtml(brand)
 
 const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
 const guardStart = source.indexOf('    const TAB_CHANNEL = ')
@@ -47,7 +57,7 @@ test('the parked-tab page is static, uncached and links back to the workbench', 
       routes.set(route.path, route)
       return () => routes.delete(route.path)
     } },
-  })
+  }, brand)
   const route = routes.get(PARKED_TAB_PATH)
   for (const method of ['GET', 'HEAD', 'POST']) {
     const response = { writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } }
@@ -64,6 +74,21 @@ test('the parked-tab page is static, uncached and links back to the workbench', 
   assert.match(PARKED_TAB_HTML, /<a href="\/">在此标签页继续使用<\/a>/u)
   dispose()
   assert.equal(routes.size, 0)
+})
+
+test('the parked-tab page names the product from the record, and escapes what it interpolates', () => {
+  assert.match(PARKED_TAB_HTML, /<title>出片 · 已在其他标签页打开<\/title>/u)
+  assert.match(PARKED_TAB_HTML, /alt="Reelboard"/u)
+  assert.match(PARKED_TAB_HTML, /Reelboard is open in another tab/u)
+  // A name is a value a person edits. Markup in it must not break the page.
+  const hostile = normalizeBrand({
+    display: { name: '<script>alert(1)</script>', nameEn: 'Reel"board', logo: 'reelboard-mark.png' },
+    identity: brand.identity,
+  })
+  const page = parkedTabHtml(hostile)
+  assert.doesNotMatch(page, /<script/iu)
+  assert.match(page, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/u)
+  assert.match(page, /alt="Reel&quot;board"/u)
 })
 
 test('the newest workbench tab takes over and older tabs park on the static page', () => {

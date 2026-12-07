@@ -50,7 +50,7 @@ export async function apply(ctx, config = {}) {
   // render a product with no name.
   const brand = await readBrand()
   await registerLwbBranding(ctx, brand)
-  registerLwbParkedTab(ctx)
+  registerLwbParkedTab(ctx, brand)
   const identity = Object.freeze({
     id: PROFILE_ID,
     // The record wins over a configured name: `lwb/brand.json` is the one
@@ -85,6 +85,10 @@ export async function apply(ctx, config = {}) {
     baseUrl: LWB_RUNTIME.atsBaseUrl || DEFAULT_BASE_URL,
     platform: process.platform,
     arch: process.arch,
+    // The launch package names its launcher after the product, and the build
+    // record carries the name that build actually used — an edition may ship a
+    // different one than the record's default.
+    launcherName: String(build?.productName || brand.display.nameEn),
   })
   ctx.provide('lwbUpdateManager', updateManager)
   // Answer the account and update RPCs even if the pack half of the bundle is

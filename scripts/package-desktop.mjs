@@ -34,9 +34,10 @@ import { artifactSnapshot, reportArtifacts } from '../lwb/desktop/package-report
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const UPSTREAM_MARKER = join(PROJECT_ROOT, 'vendor', 'deepseek-harness', 'apps', 'desktop', 'package.json')
 
+const brand = await readBrand(PROJECT_ROOT)
 const HELP = `Usage: npm run package:oneclick -- [options]
 
-Packages the Laofu Workbench Desktop build for this host and reports the
+Packages the ${brand.display.nameEn} Desktop build for this host and reports the
 artifacts with checksums.
 
 Options:
@@ -266,7 +267,6 @@ async function main() {
   // the same product name the build used. Identity comes from the brand record,
   // with an edition override when one is declared.
   const editions = JSON.parse(await readFile(join(PROJECT_ROOT, 'lwb', 'desktop', 'editions.json'), 'utf8'))
-  const brand = await readBrand(PROJECT_ROOT)
   const productName = editions.editions[inputs.edition]?.productName ?? brand.display.nameEn
   await reportArtifacts({ directory, target: inputs.target, productName, before })
   console.log('\nReproduce this build with:')
