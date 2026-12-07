@@ -44,6 +44,7 @@
 | 2026-10-19 起 | 桌面打包支持 macOS 双架构（Apple Silicon / Intel） | 目标架构成为显式构建输入（`--arch` / `LWB_DESKTOP_TARGET_ARCH`）：Electron、Node/Python 与 wheel、LibreOffice 引擎、Remotion compositor 及 `node-pty` / `koffi` / `sharp` 都按目标架构准备；payload 安装带 `--os` / `--cpu`，electron-builder 显式收 `--x64` / `--arm64`，构建 id 纳入目标架构，两个架构的可写 runtime 副本不再共用同一 id；交叉架构构建的能力包验收按 4 倍放宽首次启动预算（Apple Silicon 上首启 x64 bundle 实测 26–45 秒）。见[双端说明](37-desktop-parity.md) |
 
 | 2026-12-05 起 | DSH 0.2.2-rc.5 基线 | 上游 0.2.1-rc.2 → 0.2.2-rc.5，10 个发布版本、约 7 周跨度。三处实质性变化：`SubagentActivationSpec` 把 `request` 内字段上提为顶层（LWB 执行适配器改为 `...request` 展开，口播执行器单测同步）；Node 门槛升到 `>=24.9.0`（engines、lock、文档与本机构建统一到 24.22.3）；Cordis 4.1.0 / Loader 1.1.0 / Schemastery 3.19.0 / pi-ai 1.3.0 全线同步。pi-ai 1.3.0 把默认输出上限从 32,768 抬到 128,000，LWB 仍固定 32,768 并在 profile 覆盖继承值，避免 ATS 预冻结积分放大 4 倍。Schedule 从按 Session 绑定改为宿主级任务管理器（typed `timing`、显式 `target`、按 id 的 `edit`/`view`），包级门面改为映射并自行校验会话归属。13 项 UI 座位与未签名打包断言全部通过；Loader `write→commit` 未被 LWB 使用。见[基座升级](08-base-lock.md) |
+| 2026-12-07 起 | ATS 硬切 v2 后重新对接 | ATS 在 2026-12-03 把 v1 命名空间整体下线（`/api/v1/*`、`/api/lwb/v1/*` 全部 410），工作台的 LWB 模型、配音、字幕、封面、联网搜索全部失效。客户端改为只调用 `/api/v2/**`：路径常量收进 `lwb/pack-sdk/ats-endpoints.mjs`，主机传输层统一拆 `{ requestId, code, message, data }` 包络，能力包只面对 `{ jobId, kind, status, result, error }`；异步任务统一 `202 + GET /api/v2/jobs/{id}`。ATS 侧补 `/api/v2/lwb/{catalog,bootstrap,cover-images}` 别名、字幕失败原因、502 错误包络与跨用户 404。旧 `/api/lwb/*` 仍作为过渡别名。见[LWB 账号与媒体服务](40-lwb-account-model-and-media-services.md) |
 旧记录的测试数量、版本、路径和夹具只描述当时状态，不能替代当前 UI、付费服务或签名验收；淘汰实现不构成兼容承诺。
 
 ## 查阅原文

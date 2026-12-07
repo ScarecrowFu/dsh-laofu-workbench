@@ -427,7 +427,7 @@ test('submits the packaged Tiffy reference audio to LWB before generating voiceo
     lwbTestKey: 'sk-tiffy-reference',
     fetch: async (url, init = {}) => {
       const parsed = new URL(String(url))
-      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+      if (parsed.pathname === '/api/v2/media/audio-uploads') {
         assert.equal(init.method, 'POST')
         observed.authorization.push(new Headers(init.headers).get('authorization'))
         const file = init.body.get('file')
@@ -436,12 +436,12 @@ test('submits the packaged Tiffy reference audio to LWB before generating voiceo
         observed.upload = true
         return new Response(JSON.stringify({ success: true, data: { assetId: 'asset_tiffy_reference' } }))
       }
-      if (parsed.pathname === '/api/v1/tts/jobs') {
+      if (parsed.pathname === '/api/v2/audio/speech') {
         observed.authorization.push(new Headers(init.headers).get('authorization'))
         observed.submit = JSON.parse(init.body)
         return new Response(JSON.stringify({ success: true, data: { job_id: 'tts_tiffy_reference' } }))
       }
-      if (parsed.pathname === '/api/v1/tts/jobs/tts_tiffy_reference') {
+      if (parsed.pathname === '/api/v2/jobs/tts_tiffy_reference') {
         observed.authorization.push(new Headers(init.headers).get('authorization'))
         return new Response(JSON.stringify({ success: true, data: { status: 'completed', result: { audio_url: 'https://media.test/tiffy.wav' } } }))
       }
@@ -484,12 +484,12 @@ test('treats the 202 job envelope as a submission and polls until the stage comp
     lwbTestKey: 'sk-async-202',
     fetch: async (url) => {
       const parsed = new URL(String(url))
-      if (parsed.pathname === '/api/v1/media/audio-uploads') return new Response(JSON.stringify({ success: true, data: { assetId: 'asset_async_202' } }))
-      if (parsed.pathname === '/api/v1/tts/jobs') {
+      if (parsed.pathname === '/api/v2/media/audio-uploads') return new Response(JSON.stringify({ success: true, data: { assetId: 'asset_async_202' } }))
+      if (parsed.pathname === '/api/v2/audio/speech') {
         // 新契约：提交只答 202（code 也是 202），音频此刻还不存在。
         return new Response(JSON.stringify({ code: 202, data: { job_id: 'tts_async_202', status: 'processing', stage: 'enrolling', audio_url: null, result: {} } }), { status: 202 })
       }
-      if (parsed.pathname === '/api/v1/tts/jobs/tts_async_202') {
+      if (parsed.pathname === '/api/v2/jobs/tts_async_202') {
         polls.push(true)
         const stage = ['enrolling', 'synthesizing', 'completed'][Math.min(polls.length - 1, 2)]
         const completed = stage === 'completed'
@@ -538,17 +538,17 @@ test('uploads one reference audio once and reuses its asset id across tasks', as
     lwbTestKey: 'sk-asset-cache',
     fetch: async (url, init = {}) => {
       const parsed = new URL(String(url))
-      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+      if (parsed.pathname === '/api/v2/media/audio-uploads') {
         assert.equal(init.body.get('file').type, 'audio/wav')
         uploads += 1
         // 上传应答带 expiresAt（线上实测 24 小时），缓存要按它算有效期。
         return new Response(JSON.stringify({ success: true, data: { assetId: `asset_cache_${uploads}`, expiresAt: new Date(Date.now() + 6 * 3600_000).toISOString() } }))
       }
-      if (parsed.pathname === '/api/v1/tts/jobs') {
+      if (parsed.pathname === '/api/v2/audio/speech') {
         const payload = JSON.parse(init.body)
         return new Response(JSON.stringify({ success: true, data: { job_id: `tts_cache_${payload.text.length}` } }))
       }
-      if (parsed.pathname.startsWith('/api/v1/tts/jobs/')) {
+      if (parsed.pathname.startsWith('/api/v2/jobs/')) {
         return new Response(JSON.stringify({ success: true, data: { status: 'completed', result: { audio_url: 'https://media.test/cache.wav' } } }))
       }
       if (parsed.hostname === 'media.test') return new Response(outputAudio)
@@ -587,15 +587,15 @@ test('re-uploads a reference audio whose asset is about to expire instead of reu
     lwbTestKey: 'sk-asset-expiry',
     fetch: async (url, init = {}) => {
       const parsed = new URL(String(url))
-      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+      if (parsed.pathname === '/api/v2/media/audio-uploads') {
         uploads += 1
         // 只剩两分钟：落在余量里，必须当过期处理。
         return new Response(JSON.stringify({ success: true, data: { assetId: `asset_expiring_${uploads}`, expiresAt: new Date(Date.now() + 2 * 60_000).toISOString() } }))
       }
-      if (parsed.pathname === '/api/v1/tts/jobs') {
+      if (parsed.pathname === '/api/v2/audio/speech') {
         return new Response(JSON.stringify({ success: true, data: { job_id: `tts_expiring_${uploads}` } }))
       }
-      if (parsed.pathname.startsWith('/api/v1/tts/jobs/')) {
+      if (parsed.pathname.startsWith('/api/v2/jobs/')) {
         return new Response(JSON.stringify({ success: true, data: { status: 'completed', result: { audio_url: 'https://media.test/expiring.wav' } } }))
       }
       if (parsed.hostname === 'media.test') return new Response(outputAudio)
@@ -623,7 +623,7 @@ test('an aborted service call reaches the user as a Chinese timeout message', as
     lwbTestKey: 'sk-upload-timeout-message',
     fetch: async (url) => {
       const parsed = new URL(String(url))
-      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+      if (parsed.pathname === '/api/v2/media/audio-uploads') {
         const error = new Error('The operation was aborted due to timeout')
         error.name = 'TimeoutError'
         throw error
@@ -652,10 +652,10 @@ test('maps LWB insufficient points to an actionable user-facing error', async (t
     lwbTestKey: 'sk-no-points',
     fetch: async (url) => {
       const parsed = new URL(String(url))
-      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+      if (parsed.pathname === '/api/v2/media/audio-uploads') {
         return new Response(JSON.stringify({ success: true, data: { asset_id: 'asset_no_points' } }))
       }
-      if (parsed.pathname === '/api/v1/tts/jobs') {
+      if (parsed.pathname === '/api/v2/audio/speech') {
         return new Response(JSON.stringify({ success: false, message: 'Insufficient points' }))
       }
       throw new Error(`unexpected request: ${url}`)
@@ -688,7 +688,7 @@ test('retries a timed-out audio upload once and then succeeds', async (t) => {
     lwbTestKey: 'sk-upload-retry',
     fetch: async (url) => {
       const parsed = new URL(String(url))
-      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+      if (parsed.pathname === '/api/v2/media/audio-uploads') {
         uploads += 1
         // First attempt dies the way a slow, large upload dies in production.
         if (uploads === 1) {
@@ -698,10 +698,10 @@ test('retries a timed-out audio upload once and then succeeds', async (t) => {
         }
         return new Response(JSON.stringify({ success: true, data: { asset_id: 'asset_after_retry' } }))
       }
-      if (parsed.pathname === '/api/v1/tts/jobs') {
+      if (parsed.pathname === '/api/v2/audio/speech') {
         return new Response(JSON.stringify({ success: true, data: { job_id: 'tts_after_retry' } }))
       }
-      if (parsed.pathname === '/api/v1/tts/jobs/tts_after_retry') {
+      if (parsed.pathname === '/api/v2/jobs/tts_after_retry') {
         return new Response(JSON.stringify({ success: true, data: { status: 'completed', result: { audio_url: 'https://media.test/audio.wav' } } }))
       }
       if (String(url).startsWith('https://media.test/')) {
@@ -731,7 +731,7 @@ test('does not retry an upload rejected for insufficient points', async (t) => {
     lwbTestKey: 'sk-upload-no-retry',
     fetch: async (url) => {
       const parsed = new URL(String(url))
-      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+      if (parsed.pathname === '/api/v2/media/audio-uploads') {
         uploads += 1
         return new Response(JSON.stringify({ success: false, message: 'Insufficient points' }))
       }
@@ -766,17 +766,17 @@ test('validates an uploaded reference audio and freezes it into the audio task',
     lwbTestKey: 'sk-uploaded-reference',
     fetch: async (url, init = {}) => {
       const parsed = new URL(String(url))
-      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+      if (parsed.pathname === '/api/v2/media/audio-uploads') {
         const file = init.body.get('file')
         assert.equal(file.type, 'audio/wav')
         observed.uploadedAudio = Buffer.from(await file.arrayBuffer())
         return new Response(JSON.stringify({ success: true, data: { asset_id: 'asset_uploaded_reference' } }))
       }
-      if (parsed.pathname === '/api/v1/tts/jobs') {
+      if (parsed.pathname === '/api/v2/audio/speech') {
         observed.submit = JSON.parse(init.body)
         return new Response(JSON.stringify({ success: true, data: { job_id: 'tts_uploaded_reference' } }))
       }
-      if (parsed.pathname === '/api/v1/tts/jobs/tts_uploaded_reference') {
+      if (parsed.pathname === '/api/v2/jobs/tts_uploaded_reference') {
         return new Response(JSON.stringify({ success: true, data: { status: 'completed', result: { audio_url: 'https://media.test/uploaded-reference.wav' } } }))
       }
       if (parsed.hostname === 'media.test') return new Response(outputAudio)
@@ -861,15 +861,15 @@ test('converts completed LWB subtitle segments into SRT without downloading the 
       const parsed = new URL(String(url))
       requests.push(parsed.toString())
       assert.equal(new Headers(init.headers).get('authorization'), 'Bearer sk-subtitle-segments')
-      if (parsed.pathname === '/api/v1/media/audio-uploads') {
+      if (parsed.pathname === '/api/v2/media/audio-uploads') {
         return new Response(JSON.stringify({ success: true, data: { asset_id: 'asset_subtitle_audio' } }))
       }
-      if (parsed.pathname === '/api/v1/subtitle/jobs') {
+      if (parsed.pathname === '/api/v2/audio/transcriptions') {
         const payload = JSON.parse(init.body)
         assert.equal(payload.audio_asset_id, 'asset_subtitle_audio')
         return new Response(JSON.stringify({ success: true, data: { job_id: 'subtitle_segments_job' } }))
       }
-      if (parsed.pathname === '/api/v1/subtitle/jobs/subtitle_segments_job') {
+      if (parsed.pathname === '/api/v2/jobs/subtitle_segments_job') {
         return new Response(JSON.stringify({
           success: true,
           data: {

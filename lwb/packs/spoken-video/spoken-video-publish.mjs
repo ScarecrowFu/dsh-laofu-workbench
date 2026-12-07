@@ -104,16 +104,37 @@ export function publishImageRequest({ model, prompt, negativePrompt, size }) {
   }
 }
 
+/**
+ * The media envelope, whichever generation of the service produced it.
+ *
+ * DashScope answers the task object at the top level (`{ output: { … } }`); the
+ * ATS v2 job resource wraps the same object as `{ jobId, status, result }`. Read
+ * both layers here so neither caller has to know which one it is holding.
+ */
+function mediaBody(value) {
+  const job = value?.result && typeof value.result === 'object' ? value.result : value
+  return job && typeof job === 'object' ? job : {}
+}
+
 export function imageTaskId(value) {
-  return clipped(value?.output?.task_id || value?.output?.taskId || value?.task_id || value?.taskId, 200) || null
+  const body = mediaBody(value)
+  return clipped(body?.output?.task_id || body?.output?.taskId || body?.task_id || body?.taskId, 200) || null
 }
 
 export function imageTaskState(value) {
-  return clipped(value?.output?.task_status || value?.output?.taskStatus || value?.task_status || value?.status, 40).toUpperCase() || null
+  // DashScope says SUCCEEDED / FAILED / CANCELED; the ATS v2 job says
+  // succeeded / failed / canceled. Upper-casing makes both read the same, so the
+  // caller's terminal-state list does not care which generation answered.
+  const raw = clipped(value?.output?.task_status || value?.output?.taskStatus || value?.task_status || value?.status, 40)
+  return String(raw || '').toUpperCase() || null
 }
 
 export function extractPublishImageUrl(value) {
-  const choices = Array.isArray(value?.output?.choices) ? value.output.choices : []
+  const body = mediaBody(value)
+  // The ATS v2 job's `result` already IS the DashScope `output` object, while a
+  // raw DashScope answer nests it. Read one level or two.
+  const output = body?.output && typeof body.output === 'object' ? body.output : body
+  const choices = Array.isArray(output?.choices) ? output.choices : []
   for (const choice of choices) {
     const content = Array.isArray(choice?.message?.content) ? choice.message.content : []
     for (const item of content) {
@@ -122,7 +143,7 @@ export function extractPublishImageUrl(value) {
     }
   }
   for (const key of ['results', 'images']) {
-    const items = Array.isArray(value?.output?.[key]) ? value.output[key] : []
+    const items = Array.isArray(output?.[key]) ? output[key] : []
     for (const item of items) {
       const candidate = typeof item === 'string' ? item : typeof item?.url === 'string' ? item.url : typeof item?.image === 'string' ? item.image : null
       if (candidate?.trim()) return candidate.trim()

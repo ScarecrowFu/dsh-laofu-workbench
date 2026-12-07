@@ -66,9 +66,9 @@ function fakeScope({ status = {}, points = 100000, response, fail = null, audio 
         request: async (path, init) => {
           calls.push({ path, init })
           if (fail) throw fail
-          if (path === '/api/v1/media/audio-uploads') {
+          if (path === '/api/v2/media/audio-uploads') {
             if (uploadFail) throw uploadFail
-            return { data: upload }
+            return upload
           }
           return typeof response === 'function' ? response(path, init) : response
         },
@@ -82,8 +82,8 @@ function fakeScope({ status = {}, points = 100000, response, fail = null, audio 
   return scope
 }
 
-const uploads = (scope) => scope.calls.filter((call) => call.path === '/api/v1/media/audio-uploads')
-const jobs = (scope) => scope.calls.filter((call) => call.path === '/api/v1/tts/jobs')
+const uploads = (scope) => scope.calls.filter((call) => call.path === '/api/v2/media/audio-uploads')
+const jobs = (scope) => scope.calls.filter((call) => call.path === '/api/v2/audio/speech')
 
 /** 目录里真正的音频文件（资产缓存那份 json 不算）。 */
 async function audioFiles(dir) {
@@ -91,14 +91,15 @@ async function audioFiles(dir) {
   return files.filter((name) => !name.endsWith('.json'))
 }
 
+// ATS v2 job resource, already unwrapped by the host transport — exactly what a
+// pack receives from `service.request`.
 const COMPLETED = {
-  code: 200,
-  data: {
-    job_id: 'tts_abc',
-    status: 'completed',
-    audio_url: 'https://example.test/a.mp3',
-    result: { audio_url: 'https://example.test/a.mp3', characters: 17 },
-  },
+  jobId: 'tts_abc',
+  kind: 'tts',
+  status: 'succeeded',
+  stage: 'completed',
+  result: { audio_url: 'https://example.test/a.mp3', characters: 17 },
+  error: null,
 }
 
 /* ------------------------------------------------------------------ 句子 */
@@ -278,13 +279,13 @@ test('参考音频传不上去时给一句话，也不留下半条缓存', async
 test('异步任务也会等到音频地址再收尾', async () => {
   const root = await mkdtemp(join(tmpdir(), 'yuchi-speech-'))
   try {
-    const queued = { code: 200, data: { job_id: 'tts_abc', status: 'processing' } }
+    const queued = { jobId: 'tts_abc', kind: 'tts', status: 'queued', stage: 'synthesizing' }
     const scope = fakeScope({
-      response: (path) => (path === '/api/v1/tts/jobs' ? queued : COMPLETED),
+      response: (path) => (path === '/api/v2/audio/speech' ? queued : COMPLETED),
     })
     const result = await speak({ scope, store: fakeStore(root), text: '在的。' })
     assert.equal(result.ok, true)
-    assert.ok(scope.calls.some((call) => String(call.path).startsWith('/api/v1/tts/jobs/tts_abc')))
+    assert.ok(scope.calls.some((call) => String(call.path).startsWith('/api/v2/jobs/tts_abc')))
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -300,13 +301,13 @@ test('同一句话只付一次钱，第二次从磁盘读', async () => {
     const first = await speak({ scope, store, text: '我在这儿。' })
     assert.equal(first.ok, true)
     assert.equal(first.cached, false)
-    const billed = scope.calls.filter((call) => call.path === '/api/v1/tts/jobs').length
+    const billed = scope.calls.filter((call) => call.path === '/api/v2/audio/speech').length
     assert.equal(billed, 1)
 
     const second = await speak({ scope, store, text: '我在这儿。' })
     assert.equal(second.ok, true)
     assert.equal(second.cached, true)
-    assert.equal(scope.calls.filter((call) => call.path === '/api/v1/tts/jobs').length, 1, '第二次不该再提交')
+    assert.equal(scope.calls.filter((call) => call.path === '/api/v2/audio/speech').length, 1, '第二次不该再提交')
     assert.equal(second.dataUrl, first.dataUrl)
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -413,7 +414,7 @@ test('要 opus 就要到 opus：请求体、文件后缀、返回的 MIME 一起
     const result = await speak({ scope, store: fakeStore(root), text: '在的。', format: 'opus' })
     assert.equal(result.ok, true)
     assert.equal(result.format, 'opus')
-    const post = scope.calls.find((call) => call.path === '/api/v1/tts/jobs')
+    const post = scope.calls.find((call) => call.path === '/api/v2/audio/speech')
     assert.equal(JSON.parse(post.init.body).output_format, 'opus', '飞书只吃 opus，请求就不能偷懒发 mp3')
     assert.ok(looksLikeOpus(result.bytes))
     assert.match(result.dataUrl, /^data:audio\/ogg;base64,/u)
@@ -454,7 +455,7 @@ test('同一句话的 mp3 与 opus 是两份文件，不会互相顶替', async 
     const second = await speak({ scope: opusScope, store, text: '在的。', format: 'opus' })
     assert.equal(second.ok, true)
     assert.equal(second.cached, false, '不能拿 mp3 冒充 opus')
-    assert.equal(opusScope.calls.filter((call) => call.path === '/api/v1/tts/jobs').length, 1)
+    assert.equal(opusScope.calls.filter((call) => call.path === '/api/v2/audio/speech').length, 1)
 
     const files = await audioFiles(join(root, 'speech'))
     assert.equal(files.length, 2)

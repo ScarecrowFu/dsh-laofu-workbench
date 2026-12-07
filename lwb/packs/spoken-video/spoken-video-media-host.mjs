@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
+import { ATS_V2 } from '../../pack-sdk/ats-endpoints.mjs'
 import { fileURLToPath } from 'node:url'
 import { spokenVideoDataPath } from './spoken-video-paths.mjs'
 import { executionEvent, executionTransition, mediaRunArtifact } from './spoken-video-execution.mjs'
@@ -1874,6 +1875,10 @@ export class SpokenVideoMediaHost {
 
   #lwbData(body, label) {
     if (body?.success === true && body.data && typeof body.data === 'object') return body.data
+    // ATS v2 的统一包络 `{ requestId, code: "ok", message, data }`；主机传输层已经
+    // 拆过一层，所以这里拿到的通常就是任务对象本身（无 code/success 字段）。
+    if (body?.code === 'ok' && body.data && typeof body.data === 'object') return body.data
+    if (body && typeof body === 'object' && body.code === undefined && body.success === undefined) return body
     // 提交接口答 202（后台合成）、轮询答 200，所以认整个 2xx 区间——只认 200 会把 202 判成失败。
     const code = Number(body?.code)
     if (Number.isInteger(code) && code >= 200 && code < 300 && body.data && typeof body.data === 'object') return body.data
@@ -1948,7 +1953,7 @@ export class SpokenVideoMediaHost {
       const taskIds = []
       const segments = []
       for (const [offset, line] of chunks.entries()) {
-        const submitted = this.#lwbData(await this.#lwbJson(run, '/api/v1/tts/jobs', {
+        const submitted = this.#lwbData(await this.#lwbJson(run, ATS_V2.ttsJobs, {
           method: 'POST',
           body: JSON.stringify({
             text: line,
@@ -1959,10 +1964,10 @@ export class SpokenVideoMediaHost {
             voice_settings: { rate: input.rate, volume: input.volume, pitch: input.pitch },
           }),
         }, 'LWB TTS 提交'), 'LWB TTS 提交')
-        const taskId = stringAt(submitted, ['job_id'], ['task_id'], ['id'])
+        const taskId = stringAt(submitted, ['jobId'], ['job_id'], ['task_id'], ['id'])
         if (!taskId) fail('SPOKEN_VIDEO_MEDIA_SERVICE_FAILED', 'LWB TTS 没有返回任务标识。')
         taskIds.push(taskId)
-        const completed = await this.#lwbPoll(run, `/api/v1/tts/jobs/${encodeURIComponent(taskId)}`, 'LWB TTS')
+        const completed = await this.#lwbPoll(run, ATS_V2.job(taskId), 'LWB TTS')
         const audioUrl = stringAt(completed, ['result', 'audio_url'], ['audio_url'], ['result', 'url'], ['url'])
         if (!audioUrl) fail('SPOKEN_VIDEO_MEDIA_SERVICE_FAILED', 'LWB TTS 没有返回完整音频地址。')
         const audio = await this.#download(audioUrl, 'LWB 配音')
@@ -2166,7 +2171,7 @@ export class SpokenVideoMediaHost {
         // 每次都新建 FormData：body 一旦被消费过就不再保证可重发。
         const form = new FormData()
         form.append('file', new Blob([audio], { type: mediaTypeForFormat(extension) }), `audio.${extension}`)
-        const body = await this.#lwbJson(run, '/api/v1/media/audio-uploads', { method: 'POST', body: form, json: false }, label)
+        const body = await this.#lwbJson(run, ATS_V2.audioUploads, { method: 'POST', body: form, json: false }, label)
         const data = this.#lwbData(body, label)
         const assetId = stringAt(data, ['asset_id'], ['assetId'])
         if (!assetId) fail('SPOKEN_VIDEO_MEDIA_SERVICE_FAILED', `${label}没有返回资产标识。`)
@@ -2184,7 +2189,7 @@ export class SpokenVideoMediaHost {
 
   async #lwbSubtitles(run, audio, audioPath, script, input) {
     const { assetId } = await this.#lwbUploadAudio(run, audio, audioPath)
-    const submitted = this.#lwbData(await this.#lwbJson(run, '/api/v1/subtitle/jobs', {
+    const submitted = this.#lwbData(await this.#lwbJson(run, ATS_V2.subtitleJobs, {
       method: 'POST',
       body: JSON.stringify({
         audio_asset_id: assetId,
@@ -2194,9 +2199,9 @@ export class SpokenVideoMediaHost {
         subtitle_options: { max_chars: 22, min_duration: 0.6, max_duration: 4, punctuation_policy: 'strip_trailing', ai_optimize: input.aiOptimize },
       }),
     }, 'LWB 字幕提交'), 'LWB 字幕提交')
-    const taskId = stringAt(submitted, ['job_id'], ['task_id'], ['id'])
+    const taskId = stringAt(submitted, ['jobId'], ['job_id'], ['task_id'], ['id'])
     if (!taskId) fail('SPOKEN_VIDEO_MEDIA_SERVICE_FAILED', 'LWB 字幕没有返回任务标识。')
-    const completed = await this.#lwbPoll(run, `/api/v1/subtitle/jobs/${encodeURIComponent(taskId)}`, 'LWB 字幕')
+    const completed = await this.#lwbPoll(run, ATS_V2.job(taskId), 'LWB 字幕')
     return { taskId, subtitle: subtitleResult(completed), assetId }
   }
 

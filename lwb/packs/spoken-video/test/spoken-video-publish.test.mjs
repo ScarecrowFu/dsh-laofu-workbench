@@ -401,7 +401,7 @@ test('LWB covers use synchronous multimodal generation without the DashScope asy
   const sizes = []
   const transport = async (url, init = {}) => {
       if (init.method === 'POST') {
-        assert.equal(String(url), 'https://ats.test/api/lwb/cover-images')
+        assert.equal(String(url), 'https://ats.test/api/v2/lwb/cover-images')
         assert.equal(new Headers(init.headers).get('X-DashScope-Async'), null)
         assert.equal(new Headers(init.headers).get('authorization'), 'Bearer sk-cloud-test')
         const size = JSON.parse(init.body).parameters.size

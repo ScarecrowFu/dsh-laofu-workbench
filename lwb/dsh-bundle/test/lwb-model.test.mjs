@@ -41,7 +41,7 @@ test('LWB delegates real SSE and tool calls to the official adapter with managed
   assert.ok(JSON.stringify(toolChunks).includes('lookup'), JSON.stringify(toolChunks))
   assert.ok(JSON.stringify(toolChunks).includes('call-1'), JSON.stringify(toolChunks))
   assert.equal(requests.length, 2)
-  assert.equal(requests[0].path, '/api/lwb/v1/chat/completions')
+  assert.equal(requests[0].path, '/api/v2/chat/completions')
   assert.equal(requests[0].key, 'Bearer local-test-key')
   assert.equal(requests[0].body.model, 'deepseek-v4.1-flash')
   // ATS freezes points against the requested cap, so the request must always name one.
@@ -114,7 +114,7 @@ test('the LWB profile restates no default the provider schema already owns', () 
   // stream idle deadline at 90s while upstream had already moved to 300s, and the
   // image budgets were 4.8x/10x looser than official.
   const official = Config({ providers: { lwb: {} } }).providers.get().lwb
-  const profile = lwbProfile({ baseURL: 'https://example.invalid/api/lwb/v1', modelId: 'm', maxTokens: 4096, piProvider: { id: 'lwb' } })
+  const profile = lwbProfile({ baseURL: 'https://example.invalid/api/v2', modelId: 'm', maxTokens: 4096, piProvider: { id: 'lwb' } })
   for (const key of ['streamIdleTimeoutMs', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes']) {
     assert.equal(profile[key], official[key], `${key} 必须跟随已安装的 llm-pi-ai 默认值`)
   }
@@ -123,6 +123,6 @@ test('the LWB profile restates no default the provider schema already owns', () 
   assert.equal(profile.defaultMaxTokens, LWB_REQUEST_OUTPUT_TOKENS)
   assert.equal(profile.defaultMaxTokens, 32768)
   assert.equal(profile.retryPolicy.maxRetries, 2)
-  assert.equal(profile.baseURL, 'https://example.invalid/api/lwb/v1', 'runtime handles stay ours')
+  assert.equal(profile.baseURL, 'https://example.invalid/api/v2', 'runtime handles stay ours')
   assert.ok(profile.configuredMaxTokens instanceof Map, 'Maps are merged after the schema, which rejects them')
 })

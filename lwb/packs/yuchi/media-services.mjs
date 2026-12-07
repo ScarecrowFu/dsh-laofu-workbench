@@ -23,6 +23,8 @@
  * @module yuchi/media-services
  */
 
+import { ATS_V2 } from '../../pack-sdk/ats-endpoints.mjs'
+
 /** Services this pack is allowed to open; mirrors `requiredServices` in the manifest. */
 export const MEDIA_SERVICES = Object.freeze(['tts', 'subtitle', 'cover-image'])
 
@@ -57,6 +59,9 @@ export class MediaError extends Error {
  */
 export function payloadOf(body) {
   if (!body || typeof body !== 'object') return null
+  // ATS v2: `{ requestId, code: "ok", message, data }`. The host transport already
+  // unwraps it for packs, so this mainly keeps fixtures and older call sites working.
+  if (body.code === 'ok' && body.data && typeof body.data === 'object') return body.data
   if (typeof body.code === 'number') {
     if (body.code !== 200) {
       throw new MediaError(typeof body.message === 'string' && body.message.trim() ? body.message : 'LWB 服务没有返回成功结果。', 'yuchi-media-service')
@@ -77,6 +82,13 @@ export function firstString(source, paths) {
 }
 
 /** `completed` / `running` / `failed`, lowercase, or `''` when the service said nothing. */
+/**
+ * `completed` / `running` / `failed`, lowercase, or `''` when the service said nothing.
+ *
+ * ATS v2 words the same states as `queued | running | succeeded | failed | canceled`;
+ * both vocabularies stay in the completed/failed sets below, so callers do not
+ * branch on which generation of the service answered.
+ */
 export function jobStateOf(body) {
   const data = payloadOf(body) || {}
   return String(data.status ?? body?.status ?? '').trim().toLowerCase()
@@ -91,8 +103,8 @@ export function jobStageOf(body) {
 /** A submitted job's id, whatever this service calls it. */
 export function jobIdOf(body) {
   const data = payloadOf(body) || {}
-  return firstString(data, ['job_id', 'task_id', 'id', 'jobId', 'taskId'])
-    || firstString(body || {}, ['job_id', 'task_id', 'id'])
+  return firstString(data, ['jobId', 'job_id', 'task_id', 'id', 'taskId'])
+    || firstString(body || {}, ['jobId', 'job_id', 'task_id', 'id'])
 }
 
 const COMPLETED = new Set(['completed', 'succeeded', 'success', 'done', 'finished'])
@@ -225,7 +237,7 @@ export async function downloadBytes(scope, url, { maxBytes = 24 * 1024 * 1024, l
 export async function uploadAsset(request, bytes, { filename, mime, label = '媒体上传' } = {}) {
   const form = new FormData()
   form.append('file', new Blob([bytes], { type: mime || 'application/octet-stream' }), filename || 'asset')
-  const body = await callJson(request, '/api/v1/media/audio-uploads', { method: 'POST', body: form, label })
+  const body = await callJson(request, ATS_V2.audioUploads, { method: 'POST', body: form, label })
   const data = payloadOf(body) || {}
   const assetId = firstString(data, ['assetId', 'asset_id'])
   if (!assetId) throw new MediaError(`${label}没有返回资产 id。`, 'yuchi-media-protocol')

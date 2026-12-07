@@ -16,10 +16,10 @@ const catalog = { schemaVersion: 1, models: [
   { id: 'qwen3.8-max', name: 'Qwen 3.8 Max', available: true, supportsTools: true, supportsVision: true, contextWindow: 1000000, maxInputTokens: 991808, maxOutputTokens: 131072, maxTokens: 131072 },
   { id: 'qwen3.8-flash', name: 'Qwen 3.8 Flash', available: true, supportsTools: true, supportsVision: true, contextWindow: 1000000, maxInputTokens: 991808, maxOutputTokens: 131072, maxTokens: 131072 },
   { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', available: true, supportsTools: true, supportsVision: true, contextWindow: 1000000, maxInputTokens: 1000000, maxOutputTokens: 393216, maxTokens: 393216 },
-  { id: 'glm-5.3', name: 'GLM 5.3', available: true, supportsTools: true, supportsVision: false, contextWindow: 1000000, maxInputTokens: 1048576, maxOutputTokens: 131072, maxTokens: 131072 },
-  { id: 'kimi-k3', name: 'Kimi K3', available: true, supportsTools: true, supportsVision: true, contextWindow: 1000000, maxInputTokens: 1048576, maxOutputTokens: 1048576, maxTokens: 1048576 },
-  { id: 'MiniMax/MiniMax-M3', name: 'MiniMax M3', available: false, reason: '服务暂未开放', supportsTools: true, supportsVision: true, contextWindow: 1000000, maxOutputTokens: 131072, maxTokens: 131072 },
-], services: Object.fromEntries(['tts', 'subtitle', 'cover-image'].map(id => [id, { available: true, minimumPoints: 10000 }])) }
+  { id: 'glm-5.4', name: 'GLM 5.4', available: true, supportsTools: true, supportsVision: false, contextWindow: 1000000, maxInputTokens: 1048576, maxOutputTokens: 131072, maxTokens: 131072 },
+  { id: 'kimi-k3.1-pro', name: 'Kimi K3.1 Pro', available: true, supportsTools: true, supportsVision: true, contextWindow: 1000000, maxInputTokens: 1048576, maxOutputTokens: 1048576, maxTokens: 1048576 },
+  { id: 'MiniMax/MiniMax-M4', name: 'MiniMax M4', available: false, reason: '服务暂未开放', supportsTools: true, supportsVision: true, contextWindow: 1000000, maxOutputTokens: 131072, maxTokens: 131072 },
+], services: Object.fromEntries(['tts', 'subtitle', 'cover-image', 'web'].map(id => [id, { available: true, minimumPoints: 10000 }])) }
 const mock = createServer(async (req, res) => {
   let raw = ''; for await (const chunk of req) raw += chunk
   const data = raw ? JSON.parse(raw) : {}
@@ -31,11 +31,11 @@ const mock = createServer(async (req, res) => {
     if (req.url === '/api/auth/me') return send(session.user)
     if (req.url === '/api/membership/current') return send({ planCode: 'pro', planName: '专业会员（本地验收）' })
     if (req.url === '/api/points/account') return send({ availablePoints: 880000 })
-    if (req.url === '/api/lwb/catalog') return catalogUnavailable ? send({ message: 'Cannot GET /api/lwb/catalog' }, 404) : send(catalog)
-    if (req.url === '/api/lwb/bootstrap') return send({ application: 'lwb', userId: '7', credential: { apiKey: 'local-key-only', apiKeyId: '11' } })
+    if (req.url === '/api/v2/lwb/catalog') return catalogUnavailable ? send({ message: 'Cannot GET /api/v2/lwb/catalog' }, 404) : send({ requestId: 'ats_req_catalog', code: 'ok', message: '', data: catalog })
+    if (req.url === '/api/v2/lwb/bootstrap') return send({ requestId: 'ats_req_bootstrap', code: 'ok', message: '', data: { schemaVersion: 1, application: 'lwb', userId: '7', credential: { apiKey: 'local-key-only', apiKeyId: '11' } } })
     if (['/api/recharge-packages', '/api/membership/plans'].includes(req.url)) return send([])
   }
-  if (req.url === '/api/lwb/v1/chat/completions' && req.headers.authorization === 'Bearer local-key-only' && data.model === 'deepseek-v4.1-flash') {
+  if (req.url === '/api/v2/chat/completions' && req.headers.authorization === 'Bearer local-key-only' && data.model === 'deepseek-v4.1-flash') {
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     for (const [delta, finish_reason] of [[{ role: 'assistant', content: 'LWB 本地验收对话成功。' }, null], [{}, 'stop']]) res.write(`data: ${JSON.stringify({ id: 'local-1', object: 'chat.completion.chunk', created: 1, model: data.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`)
     return res.end('data: [DONE]\n\n')
@@ -100,7 +100,7 @@ try {
       assert.match(state.reason, /更新 ATS/u)
     }
   } else {
-    assert.deepEqual((await models()).groups.find(g => g.id === 'lwb').models.map(m => m.name), ['Qwen 3.8 Max', 'Qwen 3.8 Flash', 'DeepSeek V4.1 Flash', 'GLM 5.3', 'Kimi K3'])
+    assert.deepEqual((await models()).groups.find(g => g.id === 'lwb').models.map(m => m.name), ['Qwen 3.8 Max', 'Qwen 3.8 Flash', 'DeepSeek V4.1 Flash', 'GLM 5.4', 'Kimi K3.1 Pro'])
     await rpc('lwbAccount/setTaskModel', { mode: 'specified', provider: 'lwb', model: 'deepseek-v4.1-flash' })
     assert.deepEqual((await models()).selection, { provider: 'lwb', model: 'deepseek-v4.1-flash' })
     assert.equal((await rpc('spokenVideo/mediaStatus')).connection.providers.lwb.configured, true)

@@ -10,6 +10,7 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { audioUrl, awaitLwbJob, downloadAudio, jobId, serviceData } from '../../pack-sdk/media.mjs'
+import { ATS_V2 } from '../../pack-sdk/ats-endpoints.mjs'
 import { movesOf } from './presentation.mjs'
 import { HOST_VOICE_KEY, assignVoices, voiceFile } from './voices.mjs'
 import { hostNarrationLines } from './replay/data.mjs'
@@ -189,7 +190,7 @@ async function uploadVoice(request, profile, settings) {
   if (typeof savedId === 'string' && ASSET_ID.test(savedId) && Number.isFinite(savedExpiry) && savedExpiry - Date.now() > VOICE_ASSET_MARGIN_MS) return savedId
   const form = new FormData()
   form.append('file', new Blob([bytes], { type: 'audio/mpeg' }), `${profile.key}.mp3`)
-  const data = serviceData(await request('/api/v1/media/audio-uploads', { method: 'POST', body: form }), '音色上传')
+  const data = serviceData(await request(ATS_V2.audioUploads, { method: 'POST', body: form }), '音色上传')
   const assetId = [data.asset_id, data.assetId].find(value => typeof value === 'string' && ASSET_ID.test(value))
   if (!assetId) throw new Error('音色上传没有返回资产标识。')
   // 上传应答带 expiresAt（实测 24 小时）。没给就保守按一小时算，宁可多传也别用到过期资产。
@@ -203,7 +204,7 @@ async function uploadVoice(request, profile, settings) {
 }
 
 async function synthesize(request, assetId, text, signal) {
-  const submitted = serviceData(await request('/api/v1/tts/jobs', {
+  const submitted = serviceData(await request(ATS_V2.ttsJobs, {
     method: 'POST',
     // The service answers 202 and synthesizes in the background; `consent_accepted`
     // is required whenever a reference audio is sent (voice rights are recorded).
@@ -215,7 +216,7 @@ async function synthesize(request, assetId, text, signal) {
   const id = jobId(submitted)
   if (!id) throw new Error('LWB TTS 没有返回任务标识。')
   const completed = await awaitLwbJob({
-    request, path: `/api/v1/tts/jobs/${encodeURIComponent(id)}`, signal, pollMs: 1500, timeoutMs: 180000, label: '配音',
+    request, path: ATS_V2.job(id), signal, pollMs: 1500, timeoutMs: 180000, label: '配音',
   })
   const finished = audioUrl(completed, { httpsOnly: true })
   if (!finished) throw new Error('LWB TTS 没有返回完整音频地址。')

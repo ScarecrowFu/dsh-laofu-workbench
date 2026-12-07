@@ -318,7 +318,7 @@
 
 | | LWB / ATS 通路 | 百炼 BYOK 直连 |
 |---|---|---|
-| 入口 | `POST /api/v1/tts/jobs` | `POST {base}/services/audio/tts/SpeechSynthesizer` |
+| 入口 | `POST /api/v2/audio/speech` | `POST {base}/services/audio/tts/SpeechSynthesizer` |
 | 模型选择 | ❌ 服务端决定 | ✅ 可指定（默认已是 `qwen-audio-3.1-tts-plus`） |
 | `rate`/`volume`/`pitch` | ✅ `voice_settings` | ❌ 未传 |
 | `instruction` | ❌ 未透传 | ❌ **实现了但没传这个字段** |
@@ -342,9 +342,9 @@
 链路（客户端白名单已放行，见 ATS 需求清单（私有笔记） §1）：
 
 ```
-POST /api/v1/media/audio-uploads   → asset_id（同一段音频按 sha256 缓存，只传一次）
-POST /api/v1/tts/jobs              → { text, reference_audio_asset_id, output_format }
-GET  /api/v1/tts/jobs/:id          → result.audio_url
+POST /api/v2/media/audio-uploads   → asset_id（同一段音频按 sha256 缓存，只传一次）
+POST /api/v2/audio/speech          → { text, reference_audio_asset_id, output_format }；202 返回 { jobId }
+GET  /api/v2/jobs/:jobId           → result.audio_url
 ```
 
 **注意：带 `reference_audio_asset_id` 时不要传 `voice_source`**，否则可能落到 system 分支。

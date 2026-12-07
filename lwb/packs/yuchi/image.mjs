@@ -2,7 +2,7 @@
  * Drawing a picture through the LWB account.
  *
  * The only image route a capability pack is allowed to call is the cover-image
- * endpoint (`POST /api/lwb/cover-images`), where the model is chosen by the
+ * endpoint (`POST /api/v2/lwb/cover-images`), where the model is chosen by the
  * server and the client cannot name one. It is called "cover" because that is
  * what the first pack needed it for; nothing about the request is cover-specific
  * — prompt in, one picture out — so the fish uses it for whatever she needs a
@@ -21,6 +21,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { MediaError, callJson, downloadBytes, firstString, labelOf, openService, payloadOf, pollJob, readable } from './media-services.mjs'
+import { ATS_V2 } from '../../pack-sdk/ats-endpoints.mjs'
 
 /** Where generated pictures live, below the pack workspace. */
 export const IMAGE_DIR = 'media/images'
@@ -124,7 +125,10 @@ function webpSize(bytes) {
 /** The picture URL, from either the synchronous or the polled shape. */
 export function imageUrlOf(body) {
   const data = payloadOf(body) || {}
-  const output = data.output && typeof data.output === 'object' ? data.output : data
+  // Two shapes reach here: the synchronous cover answer (the upstream output
+  // itself) and, defensively, the v2 job resource (`{ jobId, status, result }`).
+  const result = data.result && typeof data.result === 'object' ? data.result : data
+  const output = result.output && typeof result.output === 'object' ? result.output : result
   const choices = Array.isArray(output?.choices) ? output.choices : []
   for (const choice of choices) {
     const content = Array.isArray(choice?.message?.content) ? choice.message.content : []
@@ -179,7 +183,7 @@ export async function generateImage({ scope, root, prompt, aspect, negativePromp
 
   let body = null
   try {
-    body = await callJson(request, '/api/lwb/cover-images', {
+    body = await callJson(request, ATS_V2.coverImages, {
       method: 'POST',
       body: imageRequest({ prompt: text, size: IMAGE_SIZES[shape], negativePrompt: String(negativePrompt || '').trim() }),
       label: labelOf('cover-image'),
@@ -190,9 +194,9 @@ export async function generateImage({ scope, root, prompt, aspect, negativePromp
   }
 
   let url = imageUrlOf(body)
-  const taskId = firstString(payloadOf(body) || {}, ['task_id', 'taskId', 'output.task_id', 'output.taskId'])
+  const taskId = firstString(payloadOf(body) || {}, ['jobId', 'task_id', 'taskId', 'output.task_id', 'output.taskId'])
   if (!url && taskId) {
-    const completed = await pollJob(request, () => `/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+    const completed = await pollJob(request, () => ATS_V2.job(taskId), {
       label: '生图', signal,
     })
     url = imageUrlOf(completed)

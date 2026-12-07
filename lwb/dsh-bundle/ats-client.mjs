@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto'
+import { ATS_V2, pathnameOf } from '../pack-sdk/ats-endpoints.mjs'
 
 const SESSION_REF = 'lwb_ats_session'
 const SERVICE_REF = 'lwb_ats_service'
 const DEFAULT_BASE_URL = 'https://link.scitiger.cn'
 function text(value) { return typeof value === 'string' && value.trim() ? value.trim() : undefined }
+/** A server that answers 410 has retired the namespace this client no longer uses either. */
+const RETIRED_MESSAGE = 'LWB 服务端已下线旧接口，请更新客户端与服务端版本。'
+/** A 404 on a v2 capability path means the host is older than this client. */
+const SERVER_TOO_OLD_MESSAGE = 'LWB 服务端版本过旧（缺少 v2 接口），请先升级 ATS 服务。'
 function normalizeBaseUrl(value) {
   const base = text(value) || DEFAULT_BASE_URL
   const url = new URL(base)
@@ -11,22 +16,58 @@ function normalizeBaseUrl(value) {
   return url.href.replace(/\/$/u, '')
 }
 function errorWithCode(message, code, status) { const error = new Error(message); error.code = code; if (status) error.status = status; return error }
+/**
+ * ATS v2 wraps every native capability answer as `{ requestId, code, message, data }`.
+ *
+ * Unwrapped exactly once, here, so no capability pack has to know the envelope
+ * exists. The cover-image route answers the upstream payload bare, so only a
+ * real envelope (`code === "ok"` **and** a request id) is touched.
+ */
+function envelopeData(payload) {
+  return payload && typeof payload === 'object' && payload.code === 'ok' && typeof payload.requestId === 'string' && 'data' in payload ? payload.data : payload
+}
+/** A failed response, as one message a person can act on. */
+function rawFailure(status, payload) {
+  const message = text(payload?.message) || text(payload?.error?.message) || text(payload?.error) || `ATS 请求失败（${status}）。`
+  if (status === 410) return errorWithCode(RETIRED_MESSAGE, 'LWB_ATS_VERSION_RETIRED', status)
+  return errorWithCode(message, status === 401 ? 'LWB_ATS_UNAUTHORIZED' : 'LWB_ATS_REQUEST_FAILED', status)
+}
+/**
+ * A failed **capability** call. Same mapping as {@link rawFailure}, plus the two
+ * answers only the v2 surface can give: 404 means the host predates this client,
+ * and 402 means the account cannot pay for the call. `atsCode` carries ATS's own
+ * machine-readable reason for anything that wants to branch on it.
+ */
+function capabilityFailure(status, payload) {
+  // A v2 host answers every capability failure with the envelope (request id +
+  // string code). A bare 404 is Nest's own "no such route", which can only mean
+  // the host predates this client — the two must not be confused, or a missing
+  // job would be reported as an old server.
+  const enveloped = Boolean(payload && typeof payload === 'object' && typeof payload.requestId === 'string' && typeof payload.code === 'string')
+  if (status === 410) return errorWithCode(RETIRED_MESSAGE, 'LWB_ATS_VERSION_RETIRED', status)
+  if (status === 404 && !enveloped) return errorWithCode(SERVER_TOO_OLD_MESSAGE, 'LWB_ATS_SERVER_TOO_OLD', status)
+  if (status === 402) return Object.assign(errorWithCode('LWB 积分不足，请购买积分后重试。', 'LWB_ATS_SERVICE_FAILED', status), { atsCode: 'insufficient_points' })
+  const message = text(payload?.message) || text(payload?.error?.message) || text(payload?.error) || 'LWB 服务调用失败。'
+  const error = errorWithCode(message, status === 401 ? 'LWB_ATS_UNAUTHORIZED' : 'LWB_ATS_SERVICE_FAILED', status)
+  if (enveloped && payload.code !== 'ok') error.atsCode = payload.code
+  return error
+}
 
 /** 普通 JSON 请求的响应上限。 */
 const SERVICE_REQUEST_TIMEOUT_MS = 120_000
 /**
- * 媒体上传（`/api/v1/media/audio-uploads`）的响应上限。
+ * 媒体上传（`POST /api/v2/media/audio-uploads`）的响应上限。
  *
  * 这一路上传的是整段 WAV：一段 350 秒的配音就有 16–17 MB，走的是同一条
  * `request()`。用 120 秒的普通上限时，音频一长就在上传途中被中止，字幕
  * 随之失败——而这段音频本来是能传完的。上传单独放宽，且只影响上传。
  */
 const SERVICE_UPLOAD_TIMEOUT_MS = 10 * 60 * 1000
-const UPLOAD_PATH = /^\/api\/v1\/media\/audio-uploads$/u
-function serviceTimeoutFor(path) { return UPLOAD_PATH.test(path) ? SERVICE_UPLOAD_TIMEOUT_MS : SERVICE_REQUEST_TIMEOUT_MS }
+const isUploadPath = path => pathnameOf(path) === ATS_V2.audioUploads
+function serviceTimeoutFor(path) { return isUploadPath(path) ? SERVICE_UPLOAD_TIMEOUT_MS : SERVICE_REQUEST_TIMEOUT_MS }
 function timeoutMessage(path) {
   const seconds = Math.round(serviceTimeoutFor(path) / 1000)
-  return UPLOAD_PATH.test(path)
+  return isUploadPath(path)
     ? `音频上传超过 ${seconds} 秒仍未完成，请检查网络后重试。`
     : `LWB 服务超过 ${seconds} 秒未响应，请稍后重试。`
 }
@@ -111,7 +152,7 @@ export class LwbAtsClient {
   async raw(path, { method = 'GET', body, accessToken } = {}) {
     const response = await this.fetch(`${this.baseUrl}${path}`, { method, redirect: 'error', signal: AbortSignal.timeout(30000), headers: { accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
     let payload; try { payload = await response.json() } catch { payload = undefined }
-    if (!response.ok) { const message = text(payload?.message) || text(payload?.error) || `ATS 请求失败（${response.status}）。`; throw errorWithCode(message, response.status === 401 ? 'LWB_ATS_UNAUTHORIZED' : 'LWB_ATS_REQUEST_FAILED', response.status) }
+    if (!response.ok) throw rawFailure(response.status, payload)
     return payload
   }
   async refresh(session) {
@@ -128,9 +169,9 @@ export class LwbAtsClient {
   async request(path, options = {}, retry = true) {
     const generation = this.generation
     const session = await this.readSession(); this.assertGeneration(generation); if (!session) throw errorWithCode('请先登录 LWB 账号。', 'LWB_ATS_NOT_AUTHENTICATED')
-    try { const value = await this.raw(path, { ...options, accessToken: session.accessToken }); this.assertGeneration(generation); return value } catch (error) {
+    try { const value = envelopeData(await this.raw(path, { ...options, accessToken: session.accessToken })); this.assertGeneration(generation); return value } catch (error) {
       this.assertGeneration(generation)
-      if (retry && error?.code === 'LWB_ATS_UNAUTHORIZED') { const next = await this.refresh(session); this.assertGeneration(generation); const value = await this.raw(path, { ...options, accessToken: next.accessToken }); this.assertGeneration(generation); return value }
+      if (retry && error?.code === 'LWB_ATS_UNAUTHORIZED') { const next = await this.refresh(session); this.assertGeneration(generation); const value = envelopeData(await this.raw(path, { ...options, accessToken: next.accessToken })); this.assertGeneration(generation); return value }
       throw error
     }
   }
@@ -158,7 +199,7 @@ export class LwbAtsClient {
     this.assertGeneration(generation)
     if (!session) throw errorWithCode('请先登录 LWB 账号。', 'LWB_ATS_NOT_AUTHENTICATED')
     if (!force && this.catalogCache?.userId === session.user?.id && this.catalogCache.expiresAt > Date.now()) return this.catalogCache.value
-    const value = await this.request('/api/lwb/catalog')
+    const value = await this.request(ATS_V2.catalog)
     if (generation !== this.generation) throw errorWithCode('LWB 账号已变更，请重试。', 'LWB_ATS_ACCOUNT_CHANGED')
     if (value?.schemaVersion !== 1 || !Array.isArray(value.models) || !value.services) throw errorWithCode('LWB 服务目录格式不正确，请更新 ATS 服务。', 'LWB_ATS_PROTOCOL_ERROR')
     const changed = JSON.stringify(this.catalogCache?.value?.models) !== JSON.stringify(value.models)
@@ -188,7 +229,7 @@ export class LwbAtsClient {
     if (cached?.userId === session.user.id && text(cached.apiKey) && cached.baseUrl === this.baseUrl) return cached
     if (this.bootstrapping) return this.bootstrapping
     const work = (async () => {
-      const value = await this.request('/api/lwb/bootstrap', { method: 'POST', body: {} })
+      const value = await this.request(ATS_V2.bootstrap, { method: 'POST', body: {} })
       if (generation !== this.generation) throw errorWithCode('LWB 账号已变更，请重试。', 'LWB_ATS_ACCOUNT_CHANGED')
       if (value?.application !== 'lwb' || String(value.userId) !== session.user.id || !text(value.credential?.apiKey)) throw errorWithCode('LWB 服务凭据响应无效，请更新 ATS 服务。', 'LWB_ATS_PROTOCOL_ERROR')
       const credential = { userId: session.user.id, apiKey: value.credential.apiKey, baseUrl: this.baseUrl }
@@ -229,10 +270,11 @@ export class LwbAtsClient {
         if (!response.ok) {
           if (response.status === 401) await this.mutateCredentials(() => this.credentials.unset(SERVICE_REF), generation)
           this.changed('usage')
-          throw errorWithCode(response.status === 402 ? 'LWB 积分不足，请购买积分后重试。' : text(value?.message) || text(value?.error?.message) || 'LWB 服务调用失败。', 'LWB_ATS_SERVICE_FAILED', response.status)
+          throw capabilityFailure(response.status, value)
         }
         this.changed('usage')
-        return value
+        // One unwrap point: packs receive the capability payload, never the envelope.
+        return envelopeData(value)
       },
     })
   }
@@ -266,11 +308,14 @@ export class LwbAtsClient {
   }
 }
 function assertServicePath(service, path, method) {
+  const exact = value => new RegExp(`^${value}$`, 'u')
+  // The allowlist is the one place a pack's reach is decided. Every entry names an
+  // ATS_V2 constant so a namespace move cannot leave one stale entry behind.
   const rules = {
-    tts: [['POST', /^\/api\/v1\/tts\/jobs$/u], ['GET', /^\/api\/v1\/tts\/jobs\/[A-Za-z0-9_-]+$/u], ['POST', /^\/api\/v1\/media\/audio-uploads$/u]],
-    subtitle: [['POST', /^\/api\/v1\/subtitle\/jobs$/u], ['GET', /^\/api\/v1\/subtitle\/jobs\/[A-Za-z0-9_-]+$/u], ['POST', /^\/api\/v1\/media\/audio-uploads$/u]],
-    'cover-image': [['POST', /^\/api\/lwb\/cover-images$/u], ['GET', /^\/api\/v1\/tasks\/[A-Za-z0-9_-]+$/u]],
-    web: [['POST', /^\/api\/v1\/web\/search$/u], ['POST', /^\/api\/v1\/web\/fetch$/u]],
+    tts: [['POST', exact(ATS_V2.ttsJobs)], ['GET', ATS_V2.jobPattern], ['POST', exact(ATS_V2.audioUploads)]],
+    subtitle: [['POST', exact(ATS_V2.subtitleJobs)], ['GET', ATS_V2.jobPattern], ['POST', exact(ATS_V2.audioUploads)]],
+    'cover-image': [['POST', exact(ATS_V2.coverImages)], ['GET', ATS_V2.jobPattern]],
+    web: [['POST', exact(ATS_V2.webSearch)], ['POST', exact(ATS_V2.webFetch)]],
   }
   if (!rules[service]?.some(([verb, pattern]) => verb === method.toUpperCase() && pattern.test(path))) throw errorWithCode('能力包请求了不允许的 LWB 服务路径。', 'LWB_ATS_SERVICE_SCOPE')
 }

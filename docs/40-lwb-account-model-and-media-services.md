@@ -24,15 +24,27 @@
 | `qwen3.8-max` | 1,000,000 | 131,072 | 文本 + 图片 |
 | `qwen3.8-flash` | 1,000,000 | 131,072 | 文本 + 图片 |
 | `deepseek-v4.1-flash` | 1,000,000 | 393,216 | 文本 + 图片 |
-| `glm-5.3` | 1,000,000 | 131,072 | 纯文本 |
-| `kimi-k3` | 1,000,000 | 1,048,576 | 文本 + 图片 |
-| `MiniMax/MiniMax-M3` | 1,000,000 | 131,072 | 文本 + 图片 |
+| `glm-5.4` | 1,048,576 | 131,072 | 纯文本 |
+| `kimi-k3.1-pro` | 1,000,000 | 1,048,576 | 文本 + 图片 |
+| `MiniMax/MiniMax-M4` | 1,048,576 | 131,072 | 文本 + 图片 |
 
 `maxOutputTokens` 与 `contextWindow` 由 ATS 按官方能力口径下发，客户端原样展示。**每个请求都由客户端自己携带输出上限**：适配器把它固定为 32,768（模型自身上限更低时取更小值），因为 ATS 按请求声明的上限预冻结积分；省略该上限会让单次请求按官方满额冻结（Kimi K3 约 1.05 亿积分）。需要更长输出时由调用方显式传入 `maxTokens`。
 
-可用模型要求模型启用、有生效计价记录、支持流式和工具调用。封面默认模型由 `LWB_COVER_MODEL` 管理（默认 `wan2.7-image`）；客户端不能指定 LWB 封面的真实模型。
+可用模型要求模型启用、有生效计价记录、支持流式和工具调用。封面默认模型由 ATS 的 `LWB_COVER_MODEL` 管理（代码默认 `qwen-image-3.0`）；客户端不能指定 LWB 封面的真实模型。
 
 先部署 ATS 接口与迁移，再发布客户端。旧 ATS 缺少目录接口时，账号仍可登录/购买，服务面板明确提示更新 ATS。历史接口可用性核查见[历史摘要](history.md)，不替代真实生成与计费验收。
+
+## 服务端契约版本
+
+客户端只调用 ATS 的 v2 契约：路径常量集中在 `lwb/pack-sdk/ats-endpoints.mjs`，主机传输层（`lwb/dsh-bundle/ats-client.mjs`）把原生能力的 `{ requestId, code, message, data }` 统一包络拆成 `data` 后再交给能力包，能力包永远不面对线格式。三类失败有各自的产品化文案，不再把服务端的英文原文透给用户：
+
+| 服务端回答 | 客户端行为 |
+| --- | --- |
+| `404`（v2 路径不存在） | 「LWB 服务端版本过旧（缺少 v2 接口），请先升级 ATS 服务。」 |
+| `410`（旧命名空间已下线） | 「LWB 服务端已下线旧接口，请更新客户端与服务端版本。」 |
+| `402`（积分不足） | 「LWB 积分不足，请购买积分后重试。」并为调用方保留 ATS 的 `code` |
+
+LWB 账号与全部能力调用只走 `/api/v2/**`；桌面更新仍走 ATS 保留的 `/api/desktop/*` 生命周期通道。`/api/lwb/*` 旧引导通道保留为过渡别名，工作台不再依赖它。
 
 **旧档位迁移**：`lwb-fast` / `lwb-balanced` / `lwb-ultimate` 已废弃。启动时 `prepareLwbProfile` 会把 profile 补丁层的 `agent-default-model` 与 `settings/task-model.json` 里的旧档位改写为新模型（分别映射到 `qwen3.8-flash` 与 `deepseek-v4.1-flash`），幂等且只改写 provider 为 `lwb` 的条目。历史会话日志也记录了旧档位，但它们是拼接的 zstd 多帧、Node 的 zlib 只解第一帧，因此不改写；打开这类历史会话需要重新选择一次模型。
 
@@ -59,12 +71,19 @@ Host 私有凭据库保存两个独立条目：`lwb-ats-session`（登录会话�
 
 | 接口 | 认证 | 用途 |
 | --- | --- | --- |
-| `GET /api/lwb/catalog` | ATS JWT | 模型/媒体服务可用性、最低积分 |
-| `POST /api/lwb/bootstrap` | ATS JWT | 创建或复用 LWB 专用服务 Key，仅 Host 使用 |
-| `POST /api/lwb/v1/chat/completions` | API Key | 校验模型并进入现有 ProxyService 计费/流式处理 |
-| `POST /api/lwb/cover-images` | API Key | 服务端确定模型，进入现有图片任务代理 |
+| `GET /api/v2/lwb/catalog` | ATS JWT | 模型/媒体服务可用性、最低积分 |
+| `POST /api/v2/lwb/bootstrap` | ATS JWT | 创建或复用 LWB 专用服务 Key，仅 Host 使用 |
+| `POST /api/v2/chat/completions` | API Key | OpenAI 兼容对话，进入 ProxyService 计费/流式处理 |
+| `POST /api/v2/lwb/cover-images` | API Key | 服务端确定模型，同步返回图片（裸响应，不套 v2 包络） |
+| `POST /api/v2/audio/speech` | API Key | 创建配音异步任务，`202` 返回 `{ jobId }` |
+| `POST /api/v2/audio/transcriptions` | API Key | 创建字幕异步任务，`202` 返回 `{ jobId }` |
+| `POST /api/v2/media/audio-uploads` | API Key | 上传临时音频，返回 `{ assetId, expiresAt }` |
+| `GET /api/v2/jobs/{jobId}` | API Key | 统一的异步任务查询（tts / subtitle / image_edit / video_generation） |
+| `POST /api/v2/web/search` / `fetch` | API Key | 联网搜索与抓取（非 DeepSeek 账号模型的会话使用） |
 
-音频、字幕、文件上传及任务查询复用 ATS 现有 `/api/v1/tts/jobs`、`/api/v1/subtitle/jobs`、`/api/v1/media/audio-uploads`、`/api/v1/tasks/:id`。`status().entitlements` 仍为 `null`，尚无独立的逐包权益端点。能力包要启用会员校验，在 manifest 声明 `access: { account: 'lwb', membershipRequired: true }`：Host 读取 ATS 会员套餐、状态与到期时间，在加载及业务请求时拒绝不符合条件的账号。当前四个随包能力包都没有声明它。会员状态短暂缓存，账号变化或刷新会失效；客户端菜单只显示结果，不是权限事实源。会员与服务购买不授予公开源码的商业使用权。
+音频、字幕与上传都走 `/api/v2`；异步任务只有一个查询入口 `GET /api/v2/jobs/{jobId}`，状态词为 `queued` / `running` / `succeeded` / `failed` / `canceled`，配音结果显示在 `result.audio_url`，字幕分段在 `result.subtitle_segments`。
+
+`/api/lwb/catalog`、`/api/lwb/bootstrap`、`/api/lwb/cover-images` 三个旧路径在 ATS 侧仍作为过渡别名存在，工作台不再调用。`status().entitlements` 仍为 `null`，尚无独立的逐包权益端点。能力包要启用会员校验，在 manifest 声明 `access: { account: 'lwb', membershipRequired: true }`：Host 读取 ATS 会员套餐、状态与到期时间，在加载及业务请求时拒绝不符合条件的账号。当前四个随包能力包都没有声明它。会员状态短暂缓存，账号变化或刷新会失效；客户端菜单只显示结果，不是权限事实源。会员与服务购买不授予公开源码的商业使用权。
 
 ## 验证与维护
 
@@ -85,7 +104,7 @@ node lwb/upgrade/account-smoke.mjs --desktop --catalog-unavailable
 
 ## 已登录但场景服务不可用
 
-登录、积分和会员接口可用，不代表 LWB 新增的服务目录已发布。若设置页显示账号信息，同时提示更新 ATS，检查 `GET /api/lwb/catalog` 是否可用。接口缺失时需要部署 ATS 的 LWB 接口，重复登录不能解决。
+登录、积分和会员接口可用，不代表 LWB 新增的服务目录已发布。若设置页显示账号信息，同时提示更新 ATS，检查 `GET /api/v2/lwb/catalog` 是否可用。接口缺失时需要部署 ATS 的 LWB 接口，重复登录不能解决。
 
 配音页和封面页必须分别表达登录状态与服务状态：已登录时显示服务端错误或维护原因，不再统一提示重新登录或配置 API Key。账号错误及服务错误变化会触发连接状态刷新。配音服务选择仅从当前可用来源中选择，已保存的首选来源不可用时不会阻止另一个可用来源，也不会因此改写已保存偏好。
 

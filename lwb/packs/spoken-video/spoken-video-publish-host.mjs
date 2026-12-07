@@ -6,6 +6,7 @@ import { lstat, mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
+import { ATS_V2 } from '../../pack-sdk/ats-endpoints.mjs'
 import { spokenVideoDataPath } from './spoken-video-paths.mjs'
 import {
   buildPublishPrompt,
@@ -403,14 +404,14 @@ export class SpokenVideoPublishHost {
     }
     const body = publishImageRequest({ model: task.imageProvider.model, prompt, negativePrompt, size: kind === 'landscape' ? '1280*720' : '720*1280' })
     if (provider === 'lwb') delete body.model
-    let result = await call(provider === 'lwb' ? '/api/lwb/cover-images' : '/api/v1/services/aigc/image-generation/generation', { method: 'POST', body: JSON.stringify(body) })
+    let result = await call(provider === 'lwb' ? ATS_V2.coverImages : '/api/v1/services/aigc/image-generation/generation', { method: 'POST', body: JSON.stringify(body) })
     const remoteTaskId = imageTaskId(result)
     await this.#mutateTask(await publishRootFor(agent), task.id, (item) => { executionEvent(item, `${kind === 'landscape' ? '横版' : '竖版'}封面请求已提交`, { actor: '封面生图服务', detail: { taskId: remoteTaskId || null, model: task.imageProvider.model, prompt, negativePrompt } }) })
     if (!extractPublishImageUrl(result) && remoteTaskId) {
       const deadline = Date.now() + this.maxPollMs
       while (Date.now() < deadline) {
         if (this.pollIntervalMs > 0) await new Promise((resolvePromise) => setTimeout(resolvePromise, this.pollIntervalMs))
-        result = await call(`/api/v1/tasks/${encodeURIComponent(remoteTaskId)}`, { method: 'GET' })
+        result = await call(provider === 'lwb' ? ATS_V2.job(remoteTaskId) : `/api/v1/tasks/${encodeURIComponent(remoteTaskId)}`, { method: 'GET' })
         const state = imageTaskState(result)
         if (['FAILED', 'CANCELED', 'CANCELLED', 'UNKNOWN'].includes(state)) fail('SPOKEN_VIDEO_PUBLISH_SERVICE_FAILED', '封面生成任务失败。')
         if (extractPublishImageUrl(result)) break

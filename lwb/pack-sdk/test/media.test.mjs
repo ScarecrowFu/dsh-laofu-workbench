@@ -18,9 +18,13 @@ function poller(responses) {
 }
 
 test('reads the submission envelope the service actually sends', () => {
-  // 202 with `data` is the normal submission; `success: true` is the other shape.
+  // ATS v2 wraps capabilities as `{ requestId, code: "ok", message, data }`.
+  assert.deepEqual(serviceData({ requestId: 'ats_req_1', code: 'ok', message: '', data: { jobId: 'j1' } }, '提交'), { jobId: 'j1' })
+  // 202 with a numeric `data` (the retired v1 shape) and `success: true` are read too.
   assert.deepEqual(serviceData({ code: 202, data: { job_id: 'j1' } }, '提交'), { job_id: 'j1' })
   assert.deepEqual(serviceData({ success: true, data: { id: 'j2' } }, '提交'), { id: 'j2' })
+  // The host transport already unwraps the envelope, so this is the normal input.
+  assert.deepEqual(serviceData({ jobId: 'j3', status: 'queued' }, '提交'), { jobId: 'j3', status: 'queued' })
   // Anything else carries the service's own message, which is more useful than ours.
   assert.throws(() => serviceData({ code: 402, message: '积分不足' }, '提交'), /积分不足/u)
   assert.throws(() => serviceData(null, '提交'), /没有返回有效数据/u)
@@ -30,8 +34,11 @@ test('finds the job id and status under every name the service has used', () => 
   assert.equal(jobId({ job_id: 'a' }), 'a')
   assert.equal(jobId({ data: { task_id: ' b ' } }), 'b')
   assert.equal(jobId({ data: { id: 'c' } }), 'c')
+  // ATS v2 names it camelCase on the job resource the packs actually receive.
+  assert.equal(jobId({ jobId: 'tts_1', status: 'queued' }), 'tts_1')
   assert.equal(jobId({}), '')
   assert.equal(jobStatus({ data: { status: ' COMPLETED ' } }), 'completed')
+  assert.equal(jobStatus({ status: 'succeeded' }), 'succeeded')
   assert.equal(jobStatus({ any: 1 }), '')
 })
 
@@ -49,12 +56,12 @@ test('waits through the queued states and returns the response with the clip', a
     { data: { status: 'processing', stage: 'synthesizing' } },
     { data: { status: 'completed', result: { audio_url: 'https://x/a.mp3' } } },
   ])
-  const done = await awaitLwbJob({ request, path: '/api/v1/tts/jobs/j1', pollMs: 1 })
+  const done = await awaitLwbJob({ request, path: '/api/v2/jobs/j1', pollMs: 1 })
   assert.equal(audioUrl(done), 'https://x/a.mp3')
   assert.deepEqual(request.calls, [
-    ['/api/v1/tts/jobs/j1', 'GET'],
-    ['/api/v1/tts/jobs/j1', 'GET'],
-    ['/api/v1/tts/jobs/j1', 'GET'],
+    ['/api/v2/jobs/j1', 'GET'],
+    ['/api/v2/jobs/j1', 'GET'],
+    ['/api/v2/jobs/j1', 'GET'],
   ])
 })
 
@@ -72,6 +79,23 @@ test('reports the service reason when the job fails', async () => {
     awaitLwbJob({ request, path: '/jobs/j1', pollMs: 1, label: '合成' }),
     error => error.code === 'LWB_JOB_FAILED' && /音色不可用/u.test(error.message),
   )
+})
+
+test('a v2 failed job carries its reason in error.message', async () => {
+  const request = poller([{ jobId: 'tts_2', kind: 'tts', status: 'failed', result: null, error: { code: 'tts_failed', message: '参考音频不合格' } }])
+  await assert.rejects(
+    awaitLwbJob({ request, path: '/api/v2/jobs/tts_2', pollMs: 1, label: '合成' }),
+    error => error.code === 'LWB_JOB_FAILED' && /参考音频不合格/u.test(error.message),
+  )
+})
+
+test('a v2 succeeded job ends the wait on its result', async () => {
+  const request = poller([
+    { jobId: 'tts_3', kind: 'tts', status: 'running', stage: 'synthesizing', result: {} },
+    { jobId: 'tts_3', kind: 'tts', status: 'succeeded', stage: 'completed', result: { audio_url: 'https://x/b.mp3', characters: 12 } },
+  ])
+  const done = await awaitLwbJob({ request, path: '/api/v2/jobs/tts_3', pollMs: 1 })
+  assert.equal(audioUrl(done), 'https://x/b.mp3')
 })
 
 test('times out with the stage it reached, not a bare deadline', async () => {

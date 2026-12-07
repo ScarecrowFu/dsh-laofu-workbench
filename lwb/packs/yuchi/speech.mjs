@@ -49,6 +49,7 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { awaitLwbJob } from '../../pack-sdk/media.mjs'
+import { ATS_V2 } from '../../pack-sdk/ats-endpoints.mjs'
 import { voiceManifest, voiceReferenceUrl } from './assets.mjs'
 import { parseTagged, speakFrom } from './emotion.mjs'
 import { defaultVoiceId } from './voices.mjs'
@@ -342,7 +343,7 @@ export async function ensureReferenceAsset({ scope, store, voice, signal, now = 
   try {
     const form = new FormData()
     form.append('file', new Blob([bytes], { type: 'audio/wav' }), `${packVoiceId}.wav`)
-    payload = await service.request('/api/v1/media/audio-uploads', { method: 'POST', body: form })
+    payload = await service.request(ATS_V2.audioUploads, { method: 'POST', body: form })
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : '上传参考录音失败了。' }
   }
@@ -425,7 +426,7 @@ function jobStatusOf(payload) {
 
 function jobIdOf(payload) {
   const data = payload?.data && typeof payload.data === 'object' ? payload.data : payload
-  return [data?.job_id, data?.task_id, data?.id]
+  return [data?.jobId, data?.job_id, data?.task_id, data?.id]
     .map((value) => (typeof value === 'string' ? value.trim() : ''))
     .find(Boolean) || ''
 }
@@ -494,7 +495,7 @@ export async function synthesize({ scope, request, signal, pollMs = 1200, timeou
 
   let payload = null
   try {
-    payload = await service.request('/api/v1/tts/jobs', { method: 'POST', body: JSON.stringify(body) })
+    payload = await service.request(ATS_V2.ttsJobs, { method: 'POST', body: JSON.stringify(body) })
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : '语音服务拒绝了这次合成。' }
   }
@@ -510,7 +511,7 @@ export async function synthesize({ scope, request, signal, pollMs = 1200, timeou
     try {
       const completed = await awaitLwbJob({
         request: (path, init) => service.request(path, init),
-        path: `/api/v1/tts/jobs/${encodeURIComponent(id)}`,
+        path: ATS_V2.job(id),
         signal, pollMs, timeoutMs, label: '合成',
         onPoll: (polled) => { stage = jobStageOf(polled) || stage },
       })

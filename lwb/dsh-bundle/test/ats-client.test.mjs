@@ -18,7 +18,7 @@ test('missing LWB service endpoints do not invalidate a successful account login
     if (url.endsWith('/api/auth/me')) return response(200, sessionFor('7').user)
     if (url.endsWith('/api/membership/current')) return response(200, { planName: 'Business' })
     if (url.endsWith('/api/points/account')) return response(200, { availablePoints: 100000 })
-    if (url.endsWith('/api/lwb/catalog')) return response(404, { message: 'Cannot GET /api/lwb/catalog' })
+    if (url.endsWith('/api/v2/lwb/catalog')) return response(404, { message: 'Cannot GET /api/v2/lwb/catalog' })
     throw new Error(`Unexpected request: ${url}`)
   })
   await client.writeSession(sessionFor('7'))
@@ -72,16 +72,17 @@ test('service handles are scoped, abort on logout, and reject a queued task from
   const { client } = setup(async (url, init) => {
     if (url.endsWith('/catalog')) return response(200, catalog)
     if (url.endsWith('/bootstrap')) { bootstraps++; return response(200, { application: 'lwb', userId: '7', credential: { apiKey: 'managed-key' } }) }
-    if (url.endsWith('/tts/jobs')) { serviceCalls++; assert.equal(init.headers.get('authorization'), 'Bearer managed-key'); return response(200, { task_id: '1' }) }
+    if (url.endsWith('/audio/speech')) { serviceCalls++; assert.equal(init.headers.get('authorization'), 'Bearer managed-key'); return response(202, { requestId: 'ats_req_1', code: 'ok', message: '', data: { jobId: 'tts_1', kind: 'tts', status: 'queued', stage: 'synthesizing' } }) }
     return response(200, {})
   })
   await client.writeSession(sessionFor('7'))
   const handle = await client.openService('tts', { userId: '7' })
   assert.deepEqual(Object.keys(handle), ['userId', 'request'])
-  await assert.rejects(handle.request('/api/v1/subtitle/jobs', { method: 'POST' }), { code: 'LWB_ATS_SERVICE_SCOPE' })
-  await handle.request('/api/v1/tts/jobs', { method: 'POST', body: '{}' })
+  await assert.rejects(handle.request('/api/v2/audio/transcriptions', { method: 'POST' }), { code: 'LWB_ATS_SERVICE_SCOPE' })
+  const submitted = await handle.request('/api/v2/audio/speech', { method: 'POST', body: '{}' })
+  assert.deepEqual(submitted, { jobId: 'tts_1', kind: 'tts', status: 'queued', stage: 'synthesizing' })
   await client.logout(); await client.writeSession(sessionFor('8'))
-  await assert.rejects(handle.request('/api/v1/tts/jobs', { method: 'POST' }))
+  await assert.rejects(handle.request('/api/v2/audio/speech', { method: 'POST' }))
   await assert.rejects(client.openService('tts', { userId: '7' }), { code: 'LWB_ATS_ACCOUNT_CHANGED' })
   assert.equal(serviceCalls, 1); assert.equal(bootstraps, 1)
 })
@@ -95,7 +96,7 @@ test('managed-key rejection does not retry a paid POST and recreates the key nex
   })
   await client.writeSession(sessionFor('7'))
   const handle = await client.openService('tts')
-  await assert.rejects(handle.request('/api/v1/tts/jobs', { method: 'POST', body: '{}' }), { status: 401 })
+  await assert.rejects(handle.request('/api/v2/audio/speech', { method: 'POST', body: '{}' }), { status: 401 })
   assert.equal(posts, 1); assert.equal(values.has('lwb_ats_service'), false)
   await client.openService('tts')
   assert.equal(bootstraps, 2)
@@ -195,11 +196,12 @@ test('orderStatus queries the authenticated order endpoint', async () => {
 })
 
 test('audio uploads get a longer window than ordinary service requests', () => {
-  assert.equal(serviceTimeoutFor('/api/v1/media/audio-uploads'), SERVICE_UPLOAD_TIMEOUT_MS)
-  assert.equal(serviceTimeoutFor('/api/v1/subtitle/jobs'), SERVICE_REQUEST_TIMEOUT_MS)
-  assert.equal(serviceTimeoutFor('/api/v1/tts/jobs'), SERVICE_REQUEST_TIMEOUT_MS)
+  assert.equal(serviceTimeoutFor('/api/v2/media/audio-uploads'), SERVICE_UPLOAD_TIMEOUT_MS)
+  assert.equal(serviceTimeoutFor('/api/v2/audio/transcriptions'), SERVICE_REQUEST_TIMEOUT_MS)
+  assert.equal(serviceTimeoutFor('/api/v2/audio/speech'), SERVICE_REQUEST_TIMEOUT_MS)
+  assert.equal(serviceTimeoutFor('/api/v2/jobs/tts_1'), SERVICE_REQUEST_TIMEOUT_MS)
   // A trailing query string must not silently fall back to the short window.
-  assert.equal(serviceTimeoutFor('/api/v1/media/audio-uploads?x=1'), SERVICE_REQUEST_TIMEOUT_MS)
+  assert.equal(serviceTimeoutFor('/api/v2/media/audio-uploads?x=1'), SERVICE_UPLOAD_TIMEOUT_MS)
   assert.ok(SERVICE_UPLOAD_TIMEOUT_MS > SERVICE_REQUEST_TIMEOUT_MS)
 })
 
@@ -214,7 +216,7 @@ test('a timed-out upload surfaces an actionable Chinese message instead of the u
   })
   await client.writeSession(sessionFor('7'))
   const handle = await client.openService('subtitle', { userId: '7' })
-  const failure = await handle.request('/api/v1/media/audio-uploads', { method: 'POST', body: new FormData() }).then(() => null, error => error)
+  const failure = await handle.request('/api/v2/media/audio-uploads', { method: 'POST', body: new FormData() }).then(() => null, error => error)
   assert.equal(failure.code, 'LWB_ATS_SERVICE_TIMEOUT')
   assert.doesNotMatch(failure.message, /aborted due to timeout/iu)
   assert.match(failure.message, /音频上传超过 600 秒/iu)
@@ -232,8 +234,96 @@ test('an intentional abort is not reported as a timeout', async () => {
   })
   await client.writeSession(sessionFor('7'))
   const handle = await client.openService('tts', { userId: '7' })
-  const failure = await handle.request('/api/v1/tts/jobs', { method: 'POST', body: '{}' }).then(() => null, error => error)
+  const failure = await handle.request('/api/v2/audio/speech', { method: 'POST', body: '{}' }).then(() => null, error => error)
   assert.equal(failure.code, undefined)
   assert.equal(failure.name, 'AbortError')
   assert.doesNotMatch(String(failure.message), /超时/u)
+})
+
+test('a v2 capability envelope is unwrapped once, so packs never see the wire shape', async () => {
+  const calls = []
+  const { client } = setup(async (url, init) => {
+    calls.push([url, init])
+    if (url.endsWith('/api/v2/lwb/catalog')) return response(200, { requestId: 'ats_req_c', code: 'ok', message: '', data: catalog })
+    if (url.endsWith('/api/v2/lwb/bootstrap')) return response(201, { requestId: 'ats_req_b', code: 'ok', message: '', data: { application: 'lwb', userId: '7', credential: { apiKey: 'managed-key' } } })
+    if (url.endsWith('/audio/speech')) return response(202, { requestId: 'ats_req_1', code: 'ok', message: '', data: { jobId: 'tts_1', kind: 'tts', status: 'queued', stage: 'synthesizing' } })
+    throw new Error(`unexpected request: ${url}`)
+  })
+  await client.writeSession(sessionFor('7'))
+  assert.deepEqual(await client.catalog(), catalog)
+  const handle = await client.openService('tts', { userId: '7' })
+  assert.deepEqual(await handle.request('/api/v2/audio/speech', { method: 'POST', body: '{}' }), { jobId: 'tts_1', kind: 'tts', status: 'queued', stage: 'synthesizing' })
+  assert.equal(calls[0][0], 'https://ats.example.test/api/v2/lwb/catalog')
+})
+
+test('the bare cover-image answer is not mistaken for an envelope', async () => {
+  const upstream = { output: { choices: [{ message: { content: [{ image: 'https://cdn.test/a.png' }] } }] }, usage: { image_count: 1 } }
+  const coverCatalog = { schemaVersion: 1, models: [], services: { 'cover-image': { available: true } } }
+  const { client } = setup(async (url) => {
+    if (url.endsWith('/api/v2/lwb/catalog')) return response(200, coverCatalog)
+    if (url.endsWith('/api/v2/lwb/bootstrap')) return response(200, { application: 'lwb', userId: '7', credential: { apiKey: 'managed-key' } })
+    if (url.endsWith('/api/v2/lwb/cover-images')) return response(200, upstream)
+    throw new Error(`unexpected request: ${url}`)
+  })
+  await client.writeSession(sessionFor('7'))
+  const handle = await client.openService('cover-image', { userId: '7' })
+  assert.deepEqual(await handle.request('/api/v2/lwb/cover-images', { method: 'POST', body: '{}' }), upstream)
+})
+
+test('an old host answering 404 on a v2 capability path says the server must be upgraded', async () => {
+  const { client } = setup(async (url) => {
+    if (url.endsWith('/api/v2/lwb/catalog')) return response(200, catalog)
+    if (url.endsWith('/api/v2/lwb/bootstrap')) return response(200, { application: 'lwb', userId: '7', credential: { apiKey: 'managed-key' } })
+    return response(404, { message: 'Cannot POST /api/v2/audio/speech' })
+  })
+  await client.writeSession(sessionFor('7'))
+  const handle = await client.openService('tts', { userId: '7' })
+  const failure = await handle.request('/api/v2/audio/speech', { method: 'POST', body: '{}' }).then(() => null, error => error)
+  assert.equal(failure.code, 'LWB_ATS_SERVER_TOO_OLD')
+  assert.match(failure.message, /版本过旧/u)
+})
+
+test('a real not-found answer is kept as not-found, not reported as an old server', async () => {
+  const { client } = setup(async (url) => {
+    if (url.endsWith('/api/v2/lwb/catalog')) return response(200, catalog)
+    if (url.endsWith('/api/v2/lwb/bootstrap')) return response(200, { application: 'lwb', userId: '7', credential: { apiKey: 'managed-key' } })
+    return response(404, { requestId: 'ats_req_nf', code: 'not_found', message: 'job is not found', data: null })
+  })
+  await client.writeSession(sessionFor('7'))
+  const handle = await client.openService('tts', { userId: '7' })
+  const failure = await handle.request('/api/v2/jobs/tts_missing').then(() => null, error => error)
+  assert.equal(failure.status, 404)
+  assert.equal(failure.code, 'LWB_ATS_SERVICE_FAILED')
+  assert.equal(failure.atsCode, 'not_found')
+  assert.equal(failure.message, 'job is not found')
+})
+
+test('a retired namespace produces a sentence a person can act on', async () => {
+  const { client } = setup(async (url) => {
+    if (url.endsWith('/api/v2/lwb/catalog')) return response(200, catalog)
+    if (url.endsWith('/api/v2/lwb/bootstrap')) return response(200, { application: 'lwb', userId: '7', credential: { apiKey: 'managed-key' } })
+    return response(410, { requestId: 'ats_req_r', code: 'api_version_removed', message: 'The v1 API has been retired. Use /api/v2.', data: null })
+  })
+  await client.writeSession(sessionFor('7'))
+  const handle = await client.openService('tts', { userId: '7' })
+  const failure = await handle.request('/api/v2/audio/speech', { method: 'POST', body: '{}' }).then(() => null, error => error)
+  assert.equal(failure.code, 'LWB_ATS_VERSION_RETIRED')
+  assert.match(failure.message, /已下线旧接口/u)
+  assert.doesNotMatch(failure.message, /The v1 API has been retired/u)
+})
+
+test('insufficient points keeps the buying advice and ATS own machine-readable code', async () => {
+  const { client } = setup(async (url) => {
+    if (url.endsWith('/api/v2/lwb/catalog')) return response(200, catalog)
+    if (url.endsWith('/api/v2/lwb/bootstrap')) return response(200, { application: 'lwb', userId: '7', credential: { apiKey: 'managed-key' } })
+    return response(402, { requestId: 'ats_req_p', code: 'insufficient_points', message: '积分不足', data: null })
+  })
+  await client.writeSession(sessionFor('7'))
+  const handle = await client.openService('tts', { userId: '7' })
+  const failure = await handle.request('/api/v2/audio/speech', { method: 'POST', body: '{}' }).then(() => null, error => error)
+  assert.equal(failure.status, 402)
+  assert.match(failure.message, /积分不足/u)
+  assert.equal(failure.atsCode, 'insufficient_points')
+  // A paid call that was rejected must not be retried by the client.
+  assert.equal((await client.readSession()).user.id, '7')
 })

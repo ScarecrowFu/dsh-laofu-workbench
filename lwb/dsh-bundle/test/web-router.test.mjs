@@ -124,7 +124,7 @@ test('non-account route goes to the ATS and carries no DeepSeek credential at al
 
   assert.equal(calls.length, 0, '账号令牌与 API Key 都不应出现在直连请求里')
   assert.deepEqual(ats.seen[0], ['open', 'web', { signal: undefined }])
-  assert.deepEqual(ats.seen[1], ['request', '/api/v1/web/search', 'POST', { query: 'V4', count: 3, needContent: false }])
+  assert.deepEqual(ats.seen[1], ['request', '/api/v2/web/search', 'POST', { query: 'V4', count: 3, needContent: false }])
   assert.deepEqual(value.sources, [{ url: 'https://c.example/z', title: 'ATS', snippet: 'from ats' }])
 })
 
@@ -136,7 +136,7 @@ test('a third-party model route prefers the ATS even when a DeepSeek key is conf
     () => fetchProvider.fetch({ url: 'https://example.com/a' }),
   )
   assert.equal(calls.length, 0)
-  assert.deepEqual(ats.seen[1], ['request', '/api/v1/web/fetch', 'POST', { url: 'https://example.com/a' }])
+  assert.deepEqual(ats.seen[1], ['request', '/api/v2/web/fetch', 'POST', { url: 'https://example.com/a' }])
 })
 
 test('without an initiator the router prefers official credentials and never bills silently', async () => {
@@ -199,7 +199,7 @@ test('a rejected account token falls back to the ATS so the user keeps search', 
   assert.equal(calls[0].init.headers['x-dsh-auth-token'], ACCOUNT_TOKEN)
   assert.deepEqual(
     ats.seen[1],
-    ['request', '/api/v1/web/search', 'POST', { query: 'V4', count: 3, needContent: false }],
+    ['request', '/api/v2/web/search', 'POST', { query: 'V4', count: 3, needContent: false }],
   )
   assert.deepEqual(value.sources, [{ url: 'https://c.example/z', title: 'ATS', snippet: 'from ats' }])
 })

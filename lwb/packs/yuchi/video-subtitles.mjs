@@ -16,6 +16,7 @@
  */
 
 import { MediaError, callJson, firstString, labelOf, openService, payloadOf, pollJob, readable, uploadAsset } from './media-services.mjs'
+import { ATS_V2 } from '../../pack-sdk/ats-endpoints.mjs'
 
 export const DEFAULT_LANGUAGE = 'zh'
 
@@ -158,7 +159,7 @@ export async function alignSubtitles({ scope, bytes, format, referenceText, lang
 
   let submitted = null
   try {
-    submitted = await callJson(request, '/api/v1/subtitle/jobs', {
+    submitted = await callJson(request, ATS_V2.subtitleJobs, {
       method: 'POST',
       body: {
         audio_asset_id: asset.assetId,
@@ -174,9 +175,9 @@ export async function alignSubtitles({ scope, bytes, format, referenceText, lang
     throw new MediaError(`字幕没提交成功：${readable(error, '服务拒绝了这次请求')}`, 'yuchi-subtitles-request')
   }
 
-  const jobId = firstString(payloadOf(submitted) || {}, ['job_id', 'task_id', 'id'])
+  const jobId = firstString(payloadOf(submitted) || {}, ['jobId', 'job_id', 'task_id', 'id'])
   if (!jobId) throw new MediaError('字幕服务没有返回任务 id。', 'yuchi-subtitles-protocol')
-  const completed = await pollJob(request, () => `/api/v1/subtitle/jobs/${encodeURIComponent(jobId)}`, {
+  const completed = await pollJob(request, () => ATS_V2.job(jobId), {
     label: '字幕', signal,
   })
   const cues = timelineOf(completed)

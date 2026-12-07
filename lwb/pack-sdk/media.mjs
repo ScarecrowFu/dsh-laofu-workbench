@@ -49,8 +49,13 @@ export class LwbJobError extends Error {
  */
 export function serviceData(body, label) {
   if (body?.success === true && body.data && typeof body.data === 'object') return body.data
+  // ATS v2 answers `{ requestId, code: "ok", message, data }`. The host unwraps
+  // it, so normally this receives the payload already; read the envelope too and
+  // a bare payload passes straight through.
+  if (body?.code === 'ok' && body.data && typeof body.data === 'object') return body.data
   const code = Number(body?.code)
   if (Number.isInteger(code) && code >= 200 && code < 300 && body.data && typeof body.data === 'object') return body.data
+  if (body && typeof body === 'object' && body.code === undefined && body.success === undefined) return body
   const detail = body?.message || body?.error?.message || `${label}没有返回有效数据。`
   throw new LwbJobError(String(detail))
 }
@@ -63,7 +68,7 @@ export function jobData(payload) {
 /** The service has used all three names for this at some point. */
 export function jobId(payload) {
   const data = jobData(payload)
-  return [data?.job_id, data?.task_id, data?.id]
+  return [data?.jobId, data?.job_id, data?.task_id, data?.id]
     .map((value) => (typeof value === 'string' ? value.trim() : ''))
     .find(Boolean) || ''
 }
@@ -123,8 +128,11 @@ export async function awaitLwbJob({
     const status = jobStatus(payload)
     if (audioUrl(payload) && (!status || DONE.has(status))) return payload
     if (FAILED.has(status)) {
+      // v2 reports a failed job as `error: { code, message }`; the older shape put
+      // the sentence at the top level. Read both, or the user gets no reason.
       const data = jobData(payload)
-      const reason = data?.error_message || data?.error?.message || '没有给出原因'
+      const error = data?.error && typeof data.error === 'object' ? data.error : null
+      const reason = error?.message || data?.error_message || (typeof data?.error === 'string' ? data.error : null) || data?.message || '没有给出原因'
       throw new LwbJobError(`${label}失败：${reason}`)
     }
   }

@@ -2,6 +2,7 @@ import { LlmAdapter, LlmError, resolveImageAttachmentAccess, resolveRetryPolicy 
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { LWB_REQUEST_OUTPUT_TOKENS, OFFICIAL_PI_AI_DEFAULTS } from './pi-ai-defaults.mjs'
+import { ATS_V2 } from '../../pack-sdk/ats-endpoints.mjs'
 
 // Use published DSH/pi-ai APIs. No upstream files or user provider settings are edited.
 const ROUTE = 'lwb'
@@ -90,7 +91,7 @@ export class LwbModelAdapter extends LlmAdapter {
     if (options.tools?.length && !item.supportsTools) throw new LlmError('该 LWB 档位尚未开放工具调用，请先在 ATS 配置模型能力。', 'UNSUPPORTED_OPTION')
     const credential = await this.client.serviceCredential()
     assertCurrent()
-    const baseUrl = `${this.client.baseUrl}/api/lwb/v1`
+    const baseUrl = `${this.client.baseUrl}${ATS_V2.chatBase}`
     // pi-ai sizes the model with the real ceiling; the request default is what this
     // client actually asks for, so ATS reserves points against the smaller number.
     const modelMaxTokens = modelMaxOutputTokens(item)

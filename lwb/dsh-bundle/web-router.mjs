@@ -16,11 +16,13 @@
  * 凭据安全：`deepseekAccount.resolveToken(url)` 只对账号平台自己的 origin 返回 token，
  * 所以账号 token 在物理上不可能被发到 ATS（link.scitiger.cn）。
  */
+import { ATS_V2 } from '../pack-sdk/ats-endpoints.mjs'
+
 const PROVIDER_ID = 'lwb-web'
 const ACCOUNT_ROUTE = 'deepseek-account'
 const OFFICIAL_BASE_URL = 'https://api.deepseek.com/v1/tools'
-const ATS_SEARCH_PATH = '/api/v1/web/search'
-const ATS_FETCH_PATH = '/api/v1/web/fetch'
+const ATS_SEARCH_PATH = ATS_V2.webSearch
+const ATS_FETCH_PATH = ATS_V2.webFetch
 const API_KEY_REF = 'DEEPSEEK_API_KEY'
 const SEARCH_TIMEOUT_MS = 60_000
 const FETCH_TIMEOUT_MS = 60_000
