@@ -33,6 +33,14 @@ async function checkClientActivation(accountInitiallyReady, exerciseAccountContr
     constructor(...args) { super(...(args.length ? args : [Date.now() + purchase.clockOffset])) }
     static now() { return Date.now() + purchase.clockOffset }
   }
+  // The settings note is a projection of the ATS catalogue. A model that cannot
+  // call tools can never drive a scenario task, so it is not an option the user
+  // could have picked; a service-state gap still explains itself.
+  const catalog = { schemaVersion: 1, models: [
+    { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', available: true, supportsTools: true },
+    { id: 'qwen-long', name: 'Qwen Long', available: false, supportsTools: false, reason: '工具调用能力尚未开放' },
+    { id: 'MiniMax/MiniMax-M4', name: 'MiniMax M4', available: false, supportsTools: true, reason: '服务暂未开放' },
+  ] }
   const gatedPack = { id: 'model-review', packageName: '@example/model-review', name: 'Model Review', version: '1.0.0',
     status: 'available', menus: [{ id: 'home', label: 'Home' }], required: true }
   const publish = value => { accountView = value; frames.push(value); finishStream() }
@@ -111,7 +119,7 @@ async function checkClientActivation(accountInitiallyReady, exerciseAccountContr
         // The snapshot is captured when the read starts: a read that was already
         // in flight when the payment settled must not report the paid points.
         const snapshot = lwbSignedIn
-          ? { ok: true, value: { user: { id: 'member', email: 'member@example.com' }, membership: { planCode: 'business', status: 'active' }, points: { availablePoints: purchase.paid ? 4200000 : 120 } } }
+          ? { ok: true, value: { user: { id: 'member', email: 'member@example.com' }, membership: { planCode: 'business', status: 'active' }, points: { availablePoints: purchase.paid ? 4200000 : 120 }, ...(exerciseLwbLogin ? { catalog } : {}) } }
           : { ok: false, error: { code: 'LWB_ATS_NOT_AUTHENTICATED', message: 'Please log in' } }
         if (exerciseLwbPurchase && purchase.statusGate) { const gate = purchase.statusGate; purchase.statusGate = null; await gate }
         return snapshot
@@ -259,6 +267,9 @@ async function checkClientActivation(accountInitiallyReady, exerciseAccountContr
           assert.equal(action().disabled, false)
           assert.ok(marketCalls.includes(true), 'login refreshes host permissions')
           await navigate('设置')
+          const settingsText = container.textContent
+          assert.ok(settingsText.includes('LWB · MiniMax M4：服务暂未开放'), 'a service-state gap still explains itself')
+          assert.ok(!settingsText.includes('Qwen Long'), 'a model that can never call tools is not offered as a choice')
           await click([...container.querySelectorAll('button')].find(node => node.textContent === '退出登录'))
           await navigate('场景能力包')
           assert.equal(action().textContent, '需要会员')

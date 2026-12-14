@@ -2154,7 +2154,11 @@ window.__ModuleLoader__.load({
           draft.mode === 'specified' && selectedAuth?.state === 'missing-credential' && h('p', { className: 'lwb-account-muted' }, `该模型服务尚未配置凭据（${selectedAuth.ref || 'API Key'}）：场景包的选题、写稿和定时任务会在第一次请求时失败。请先点击「打开设置」在「模型」中完成配置，或改选其他模型。`),
           draft.mode === 'specified' && selectedAuth?.state === 'unverifiable' && h('p', { className: 'lwb-account-muted' }, `无法确认该模型服务的凭据状态（${selectedAuth.ref || 'API Key'}）：账号、设备或 OAuth 认证的路由请忽略此提示。`),
           draft.mode === 'follow-dsh' && h('p', { className: 'lwb-account-muted' }, '保留当前行为：新任务读取 DSH 默认选择；对话中切换模型并保存默认值后，也会影响后续场景任务。'),
-          account.user && account.catalog?.models?.map(model => !model.available && h('p', { key: model.id, className: 'lwb-account-muted' }, `LWB · ${model.name}：${model.reason || '暂不可用'}`)),
+          // A model that cannot call tools can never drive a scenario task, so the
+          // workbench never offers it; naming it here as an unavailable option is
+          // noise the user can do nothing about. Reasons that are service state
+          // (未开放 / 未配价) stay: those describe a gap that may close.
+          account.user && account.catalog?.models?.filter(model => !model.available && model.supportsTools !== false).map(model => h('p', { key: model.id, className: 'lwb-account-muted' }, `LWB · ${model.name}：${model.reason || '暂不可用'}`)),
           account.serviceError && h('p', { className: 'lwb-dialog-error' }, account.serviceError),
           error && h('p', { className: 'lwb-dialog-error', role: 'alert' }, error), notice && h('p', { role: 'status' }, notice),
           h('div', { className: 'lwb-row-actions' }, button('lwb-primary-button', busy ? '保存中…' : '保存模型设置', () => { void save(); }, { disabled: busy || !value || (draft.mode === 'specified' && !draft.key) }), button('lwb-plain-button', '刷新模型列表', () => { void load(); })),
