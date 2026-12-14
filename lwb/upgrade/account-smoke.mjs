@@ -13,6 +13,7 @@ const serve = process.argv.includes('--serve')
 const catalogUnavailable = process.argv.includes('--catalog-unavailable')
 const home = await realpath(await mkdtemp(join(tmpdir(), 'lwb-account-acceptance-')))
 const catalog = { schemaVersion: 1, models: [
+  { id: 'qwen4-max', name: 'Qwen4 Max', available: true, supportsTools: true, supportsVision: true, contextWindow: 1000000, maxInputTokens: 991808, maxOutputTokens: 131072, maxTokens: 131072 },
   { id: 'qwen3.8-max', name: 'Qwen 3.8 Max', available: true, supportsTools: true, supportsVision: true, contextWindow: 1000000, maxInputTokens: 991808, maxOutputTokens: 131072, maxTokens: 131072 },
   { id: 'qwen3.8-flash', name: 'Qwen 3.8 Flash', available: true, supportsTools: true, supportsVision: true, contextWindow: 1000000, maxInputTokens: 991808, maxOutputTokens: 131072, maxTokens: 131072 },
   { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', available: true, supportsTools: true, supportsVision: true, contextWindow: 1000000, maxInputTokens: 1000000, maxOutputTokens: 393216, maxTokens: 393216 },
@@ -100,7 +101,7 @@ try {
       assert.match(state.reason, /更新 ATS/u)
     }
   } else {
-    assert.deepEqual((await models()).groups.find(g => g.id === 'lwb').models.map(m => m.name), ['Qwen 3.8 Max', 'Qwen 3.8 Flash', 'DeepSeek V4.1 Flash', 'GLM 5.4', 'Kimi K3.1 Pro'])
+    assert.deepEqual((await models()).groups.find(g => g.id === 'lwb').models.map(m => m.name), ['Qwen4 Max', 'Qwen 3.8 Max', 'Qwen 3.8 Flash', 'DeepSeek V4.1 Flash', 'GLM 5.4', 'Kimi K3.1 Pro'])
     await rpc('lwbAccount/setTaskModel', { mode: 'specified', provider: 'lwb', model: 'deepseek-v4.1-flash' })
     assert.deepEqual((await models()).selection, { provider: 'lwb', model: 'deepseek-v4.1-flash' })
     assert.equal((await rpc('spokenVideo/mediaStatus')).connection.providers.lwb.configured, true)
