@@ -163,7 +163,8 @@ export function receiptEvidenceCsv(result) {
 
 /** Pure cross-check: inputs in, suggestions out. No file or state writes. */
 export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions = {}, now = Date.now() } = {}) {
-  const safeReceipts = (Array.isArray(receipts) ? receipts : []).slice(0, MAX_RECEIPTS)
+  const providedReceipts = Array.isArray(receipts) ? receipts : []
+  const safeReceipts = providedReceipts.slice(0, MAX_RECEIPTS)
   const rows = Array.isArray(mapping) ? mapping : []
   const counts = { receipts: safeReceipts.length, exact: 0, candidates: 0, unmatched: 0, unsupported: 0, confirmed: 0, rejected: 0 }
   const results = []
@@ -229,7 +230,7 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions 
   }
   const result = {
     schema: CROSSCHECK_SCHEMA, generatedAt: new Date(now).toISOString(), available: true,
-    mappingRows: rows.length, counts, results,
+    mappingRows: rows.length, receiptLimit: MAX_RECEIPTS, truncated: providedReceipts.length > MAX_RECEIPTS, counts, results,
     note: 'exact 只在平台作品 ID 一致时成立；candidate 是标题/时间候选项。人工确认只记录在账号复盘自己的状态文件里，仍不改写内容映射.csv、旧库或报告。',
   }
   result.evidenceCsv = receiptEvidenceCsv(result)

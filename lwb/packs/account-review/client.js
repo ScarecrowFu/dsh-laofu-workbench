@@ -339,7 +339,7 @@ window.__ModuleLoader__.load({
       if (result?.available === false) body = h('p', { className: 'ar-note', style: { marginTop: 10 } }, result.reason);
       else if (result?.available === true) {
         const counts = result.counts || {};
-        const rows = result.results.slice(0, 24).map((row) => {
+        const rows = result.results.map((row) => {
           const confirmedCandidate = row.humanConfirmed && row.confirmedContentId
             ? (row.candidates || []).find(candidate => candidate.contentId === row.confirmedContentId) || null
             : null;
@@ -380,7 +380,7 @@ window.__ModuleLoader__.load({
         });
         body = h('div', null,
           h('p', { className: 'ar-note', style: { marginTop: 10 } },
-            `回执 ${counts.receipts} 条：精确 ${counts.exact} · 候选 ${counts.candidates} · 未对上 ${counts.unmatched} · 不参与 ${counts.unsupported} · 已确认 ${counts.confirmed || 0} · 已排除 ${counts.rejected || 0}；复盘映射 ${result.mappingRows} 行。`),
+            `回执 ${counts.receipts} 条：精确 ${counts.exact} · 候选 ${counts.candidates} · 未对上 ${counts.unmatched} · 不参与 ${counts.unsupported} · 已确认 ${counts.confirmed || 0} · 已排除 ${counts.rejected || 0}；复盘映射 ${result.mappingRows} 行。${result.truncated ? ` 回执超过 ${result.receiptLimit} 条，本页只对账前 ${result.receiptLimit} 条。` : ''}`),
           result.results.length
             ? h('div', { style: { overflowX: 'auto', marginTop: 10 } },
               h('table', { className: 'ar-table' },

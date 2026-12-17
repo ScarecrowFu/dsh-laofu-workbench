@@ -217,3 +217,18 @@ test('evidence CSV mirrors the read-only result with human decisions and no file
   assert.equal(result.evidenceCsv.includes('原视频'), false)
   assert.equal(result.evidenceCsv.includes('sha256'), false)
 })
+
+test('all supplied receipts are returned up to the documented 300 limit, and truncation is explicit', () => {
+  const receipts = Array.from({ length: 305 }, (_, index) => ({
+    runId: `r-${index}`, platform: 'wechat', title: `视频号回执 ${index}`, state: 'published',
+  }))
+  const result = buildReceiptCrossCheck({ mapping: [], receipts })
+  assert.equal(result.receiptLimit, 300)
+  assert.equal(result.truncated, true)
+  assert.equal(result.counts.receipts, 300)
+  assert.equal(result.results.length, 300)
+  assert.equal(result.results[299].runId, 'r-299')
+  const small = buildReceiptCrossCheck({ mapping: [], receipts: receipts.slice(0, 30) })
+  assert.equal(small.truncated, false)
+  assert.equal(small.results.length, 30, 'the result must not silently drop rows after 24')
+})
