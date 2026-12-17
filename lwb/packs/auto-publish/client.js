@@ -885,7 +885,7 @@ window.__ModuleLoader__.load({
       const tone = receipt?.tone || runTone(run);
       const detail = receipt?.detail || run.failure?.message || runLine(run);
       const canEditReceipt = !ACTIVE.has(run.status) && Boolean(receipt);
-      const canRecheck = !ACTIVE.has(run.status) && ['bilibili', 'douyin', 'kuaishou'].includes(run.platform) && receipt?.canVerify === true &&
+      const canRecheck = !ACTIVE.has(run.status) && ['bilibili', 'douyin', 'kuaishou', 'xiaohongshu'].includes(run.platform) && receipt?.canVerify === true &&
         ['unverified', 'submitted', 'reviewing', 'scheduled'].includes(receipt?.state);
       const setField = (key, value) => setForm({ ...form, [key]: value });
       const saveReceipt = async () => {

@@ -1574,6 +1574,8 @@ async function verifyManage(page) {
       const raw = (c.innerText || "").split("\n").map((s) => s.trim()).filter(Boolean);
       const title = ((c.querySelector(".note-card__title") || {}).innerText || "").trim();
       const time = ((c.querySelector(".note-card__time") || {}).innerText || "").trim();
+      let noteId = null;
+      try { noteId = JSON.parse(c.getAttribute("data-impression") || "{}").noteTarget?.value?.noteId || null; } catch (_) {}
       // 卡片文本结构：「状态标签 / 标题 / 定时时间 / 时长 / 数据…」
       const idx = raw.findIndex((s) => s === title);
       const before = idx > 0 ? raw.slice(0, idx) : [];
@@ -1581,10 +1583,8 @@ async function verifyManage(page) {
       return {
         title,
         createdAt: time || null,
-        statusTag: before.includes("审核中") ? "审核中"
-          : before.includes("已发布") ? "已发布"
-          : before.includes("未通过") ? "未通过"
-          : before[0] || null,
+        noteId,
+        statusTag: before.find((s) => /^(审核中|已发布|未通过)$/u.test(s)) || null,
         statusText: after.find((s) => /定时发布|^\d{4}-\d{2}-\d{2}/.test(s)) || null,
         raw: raw.slice(0, 6),
       };
@@ -1609,6 +1609,115 @@ async function verifyManage(page) {
     card: info.found ? JSON.stringify(info.found) : null,
     cardInfo: info.found,
     listed: info.firstThree,
+    count: info.total,
+  };
+}
+
+/**
+ * 只读复查：先在「全部」里按作品 ID（data-impression 的 noteId）或
+ * 原标题+提交窗口找卡片，再只读切换「已发布 / 审核中 / 未通过」筛选页
+ * 确认它所在的状态页。只点筛选标签，不点编辑/发布。
+ */
+async function verifyManaged(page, options = {}) {
+  const windowFrom = options.window?.fromMs ?? null;
+  const windowTo = options.window?.toMs ?? null;
+  const wantedWorkId = options.workId ? String(options.workId) : null;
+  await page.goto(XHS.manage, { timeout: 60000 });
+  await page.waitForTimeout(ri(3000, 4000));
+  await waitFor(page, "笔记列表", () => document.querySelectorAll(".note-card").length > 0, { timeout: 40000 });
+
+  const info = await page.evaluate(({ wantTitle, windowFrom, windowTo, wantedWorkId }) => {
+    const norm = (s) => String(s || "").replace(/\s+/g, "");
+    const wanted = norm(wantTitle).slice(0, 12);
+    const parseTime = (text) => {
+      const m = String(text || "").match(/(\d{4})-(\d{1,2})-(\d{1,2})\s*(\d{1,2}):(\d{2})/);
+      if (!m) return null;
+      return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime();
+    };
+    const read = (c) => {
+      const raw = (c.innerText || "").split("\n").map((s) => s.trim()).filter(Boolean);
+      const title = ((c.querySelector(".note-card__title") || {}).innerText || "").trim();
+      const time = ((c.querySelector(".note-card__time") || {}).innerText || "").trim();
+      let noteId = null;
+      try { noteId = JSON.parse(c.getAttribute("data-impression") || "{}").noteTarget?.value?.noteId || null; } catch (_) {}
+      const idx = raw.findIndex((s) => s === title);
+      const before = idx > 0 ? raw.slice(0, idx) : [];
+      const after = idx >= 0 ? raw.slice(idx + 1) : raw;
+      return {
+        title, createdAt: time || null, noteId, epoch: parseTime(time),
+        statusTag: before.find((s) => /^(审核中|已发布|未通过)$/u.test(s)) || null,
+        statusText: after.find((s) => /定时发布|^\d{4}-\d{2}-\d{2}/.test(s)) || null,
+        raw: raw.slice(0, 8),
+      };
+    };
+    const all = [...document.querySelectorAll(".note-card")].map(read);
+    const byTitle = all.filter((c) => c.title && norm(c.title).includes(wanted));
+    const candidates = wantedWorkId ? all.filter((c) => c.noteId === wantedWorkId) : byTitle;
+    const inWindow = candidates.filter((c) => c.epoch !== null &&
+      (windowFrom === null || c.epoch >= windowFrom) &&
+      (windowTo === null || c.epoch <= windowTo));
+    let hit = null;
+    let matchedBy = null;
+    let ambiguous = false;
+    if (wantedWorkId) {
+      if (candidates.length === 1) { hit = candidates[0]; matchedBy = "workId"; }
+      else if (candidates.length > 1) { hit = candidates[0]; matchedBy = "workId-ambiguous"; ambiguous = true; }
+      else matchedBy = "workId-miss";
+    } else if (inWindow.length === 1) { hit = inWindow[0]; matchedBy = "title-window"; }
+    else if (inWindow.length > 1) { hit = inWindow[0]; matchedBy = "title-window-ambiguous"; ambiguous = true; }
+    else if (byTitle.length) matchedBy = "title-stale";
+    return {
+      found: hit, matchedBy, ambiguous, sameTitleCount: byTitle.length,
+      total: all.length, listedTitles: all.slice(0, 3).map((c) => c.title),
+    };
+  }, { wantTitle: TITLE, windowFrom, windowTo, wantedWorkId });
+
+  let candidate = info.found && !info.ambiguous ? info.found : null;
+  let tabStatus = null;
+  if (candidate) {
+    for (const label of ["已发布", "审核中", "未通过"]) {
+      const clicked = await page.evaluate((text) => {
+        const el = [...document.querySelectorAll(".tab-item")].find((x) => (x.innerText || "").trim() === text);
+        if (!el) return false;
+        el.click();
+        return true;
+      }, label);
+      if (!clicked) continue;
+      await page.waitForTimeout(2600);
+      const contains = await page.evaluate(({ noteId, wanted, when }) => {
+        const norm = (s) => String(s || "").replace(/\s+/g, "");
+        return [...document.querySelectorAll(".note-card")].some((c) => {
+          if (noteId) {
+            try { if (JSON.parse(c.getAttribute("data-impression") || "{}").noteTarget?.value?.noteId === noteId) return true; } catch (_) {}
+          }
+          const title = ((c.querySelector(".note-card__title") || {}).innerText || "").trim();
+          const time = ((c.querySelector(".note-card__time") || {}).innerText || "").trim();
+          return norm(title).includes(norm(wanted).slice(0, 12)) && (!when || time === when);
+        });
+      }, { noteId: candidate.noteId || null, wanted: TITLE, when: candidate.createdAt || null });
+      if (contains) { tabStatus = label; break; }
+    }
+  }
+  if (candidate) {
+    if (tabStatus) {
+      candidate = { ...candidate, statusTag: tabStatus, statusText: tabStatus === "已发布" ? null : candidate.statusText };
+    }
+    log("  笔记卡片", JSON.stringify({ title: candidate.title, createdAt: candidate.createdAt, tabStatus, noteId: candidate.noteId ? candidate.noteId.slice(0, 8) + "…" : null }));
+    if (!info.matchedBy.startsWith("workId") && info.matchedBy !== "title-window") log("  ⚠️  没有唯一命中本次复核窗口，不能当作本次回执");
+  } else {
+    log("  笔记卡片 (列表前三)", JSON.stringify(info.listedTitles));
+  }
+  const fresh = info.matchedBy === "workId" || info.matchedBy === "title-window";
+  const cardInfo = candidate ? { ...candidate } : null;
+  return {
+    card: cardInfo ? JSON.stringify(cardInfo) : null,
+    cardInfo,
+    cardFresh: fresh,
+    matchedBy: info.matchedBy,
+    ambiguous: info.ambiguous === true,
+    tabStatus,
+    workId: cardInfo?.noteId || null,
+    sameTitleCount: info.sameTitleCount,
     count: info.total,
   };
 }
@@ -1642,13 +1751,41 @@ async function main() {
   const epTag = [INPUT.episode || "", (VIDEO || "").split("/").pop() || ""]
     .filter(Boolean)
     .join(" ");
-  const spaceName = ("xiaohongshu publish " + epTag + " " + (TITLE || "").slice(0, 12)).trim();
+  const spaceName = INPUT.verifyOnly
+    ? ("xiaohongshu verify " + (TITLE || "").slice(0, 16)).trim()
+    : ("xiaohongshu publish " + epTag + " " + (TITLE || "").slice(0, 12)).trim();
   const task = await taskSpace(spaceName, INPUT.profileId ? { profileId: INPUT.profileId } : {});
   log("TaskSpace", task.spaceId, "ownership:", task.ownership);
 
   let page = null;
   let step = "初始化";
   try {
+    if (INPUT.verifyOnly) {
+      step = "核对";
+      try {
+        // 只读复查：先实时核对账号，再仅打开笔记管理列表和状态筛选。
+        if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
+        page = (await task.pages())[0] || await task.newPage();
+        const info = await verifyManaged(page, {
+          window: INPUT.verifyWindow || null,
+          workId: INPUT.verifyWorkId || null,
+        });
+        const payload = {
+          platform: "xiaohongshu", title: TITLE, manageUrl: XHS.manage,
+          card: info.card, cardInfo: info.cardInfo, cardFresh: info.cardFresh,
+          matchedBy: info.matchedBy, ambiguous: info.ambiguous, tabStatus: info.tabStatus,
+          workId: info.workId || null, sameTitleCount: info.sameTitleCount, totalCount: info.count,
+          unverified: !info.card || info.cardFresh !== true || info.ambiguous === true,
+          verifyOnly: true,
+          note: info.ambiguous ? "小红书笔记管理有多张同标题卡片落在复核窗口内，不能确认是哪一张。" : null,
+        };
+        console.log("VERIFY " + JSON.stringify(payload));
+      } finally {
+        await closeSpace(task);
+      }
+      return;
+    }
+
     step = "打开发布页";
     page = await openPublishPage(task);
 
@@ -1762,6 +1899,7 @@ async function main() {
       manageUrl: XHS.manage,
       card: verify.card,
       cardInfo: verify.cardInfo,
+      workId: xhsCard?.noteId || null,
       totalCount: verify.count,
       unverified: submitResult !== "skipped" && !xhsCard,
       scheduledLabel,
