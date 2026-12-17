@@ -1,6 +1,6 @@
 # 账号复盘 · 场景能力包
 
-实施方案 v1。日期：2026-12-17。状态：实施中（设计已定，代码未开始）。
+实施方案 v1。日期：2026-12-17。状态：实施中（P0 已验证，P1 进行中）。
 
 > 接入对象：`/Users/alanfu/Documents/03_自媒体/抖音账号复盘`
 > 目标：把它从「一个文件夹 + 脚本 + SKILL.md」变成工作台里可加载、可卸载、可调度、可交付的能力包 `account-review`。
@@ -667,6 +667,12 @@ v1 提供「复制为口播选题」和「下载 JSON」；v2 在口播包加「
 
 三件事都过了，再谈包骨架和 UI；任何一件不过，方案要调整（尤其是 ego 和 Windows Python）。
 
+**2026-12-17 P0 实测**
+
+- L0 采到 **215/215 条**（快照 `20261217_1024`，粉丝 22,676），经 Node 启动 `ego-browser nodejs`、把 `ROOT` 注入临时工作区完成。
+- 同一份数据生成 `平台_抖音.html` **257,864 字节**，四项自检通过。
+- 包在隔离实例里加载，导入项目后在「报告」页以 `blob:` + `sandbox="allow-scripts"` 的 iframe 打开；页面内点「生成这份报告」可重建，用时 0.2 秒。
+
 ---
 
 ## 9. 测试
@@ -757,6 +763,10 @@ lwb/packs/account-review/
   test/runs.test.mjs
   test/engine.test.mjs
 ```
+
+**当前已落地（2026-12-17）**：`lwb-pack.json`、`package.json`、`index.mjs`、`gateway.mjs`、`client.js`、`account-review-paths.mjs`、`account-review-reports.mjs`、`account-review-workspace.mjs`、`account-review-engine.mjs`、`test/{manifest,paths,reports,workspace,engine}.test.mjs`。
+
+**待落地**：`account-review-runs.mjs`（采集任务状态机）、`account-review-collect.mjs`（ego 适配）、`account-review-schedule.mjs`（周更）、`account-review-topics.mjs`（选题与 handoff）。
 
 其中：
 
