@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { AutoPublishRunStore } from '../auto-publish-runs.mjs'
-import { ReceiptRechecker, parseVerifyOutput, verifyWindowFor } from '../auto-publish-recheck.mjs'
+import { RECHECK_PLATFORMS, ReceiptRechecker, parseVerifyOutput, verifyWindowFor } from '../auto-publish-recheck.mjs'
 import { defaultAccounts } from '../auto-publish-store.mjs'
 import AutoPublishGateway from '../gateway.mjs'
 
@@ -171,6 +171,7 @@ test('a stale identity record is allowed because the verify driver runs the live
 })
 
 test('only calibrated platforms, submitted-looking runs and non-rehearsals can be rechecked', async t => {
+  assert.deepEqual([...RECHECK_PLATFORMS], ['bilibili', 'douyin'])
   const env = await setup(t)
   await assert.rejects(env.rechecker.recheck('missing'), /ENOENT|no such file|not found/i)
   assert.equal(env.calls.length, 0)
