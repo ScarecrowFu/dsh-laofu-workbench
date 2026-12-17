@@ -31,6 +31,10 @@ window.__ModuleLoader__.load({
     const css = `
       /* Full width, like every other capability pack: the host's .lwb-page-capability already
          supplies the horizontal padding, so a max-width here would only add dead margins. */
+      /* The shell prints a pack header (CAPABILITY PACK + name + description) above every
+         capability page. Each pack draws its own page intro instead, so hide the shell's —
+         same rule as spoken-video, yuchi and model-review. */
+      .lwb-page-capability:has(.ap-root) > .lwb-page-intro { display:none; }
       .ap-root { display:grid; gap:26px; width:100%; max-width:none; margin:0; padding:0 0 40px; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
       .ap-root * { box-sizing:border-box; }
 
