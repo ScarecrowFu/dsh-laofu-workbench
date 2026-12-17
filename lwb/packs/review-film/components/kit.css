@@ -1,0 +1,64 @@
+    @font-face { font-family: "Songti SC"; font-weight: 900; src: url("assets/fonts/SongtiSC-Black.woff2") format("woff2"); }
+    @font-face { font-family: "Heiti SC"; font-weight: 500; src: url("assets/fonts/HeitiSC-Medium.woff2") format("woff2"); }
+    #root { position: absolute; inset: 0; background: #0E0E0C; font-family: "Heiti SC", sans-serif; font-weight: 500; color: #F3EFE6; overflow: hidden; }
+    .abs { position: absolute; white-space: nowrap; }
+    /* ── 颜色：墨底、纸色、一支笔（新版蓝，和官方图表里的蓝是同一个）、判定红 ── */
+    .paper { color: #F3EFE6; }
+    .blue { color: #5B7CFA; }    /* 新版 DeepSeek V4.1 Flash 1214 */
+    .red { color: #F0523A; }     /* 只给判定 */
+    .tsh { text-shadow: 0 2px 4px rgba(0, 0, 0, 0.6), 0 8px 34px rgba(0, 0, 0, 0.55); }
+    /* ── 五级字号（H0 冲击字 / H1 数据 / H2 关键词 / B 正文 / L 标签） ── */
+    .h0 { font-family: "Songti SC", serif; font-weight: 900; line-height: 1; letter-spacing: -0.02em; white-space: nowrap; }
+    .h1 { font-family: "Songti SC", serif; font-weight: 900; line-height: 1; letter-spacing: -0.03em; white-space: nowrap; }
+    .h1 small { font-size: 0.36em; letter-spacing: 0; margin-left: 0.12em; }
+    .h2 { font-family: "Songti SC", serif; font-weight: 900; line-height: 1.15; letter-spacing: -0.01em; white-space: nowrap; }
+    .b { font-size: 46px; line-height: 1.3; white-space: nowrap; }
+    .l { font-size: 26px; letter-spacing: 0.16em; opacity: 0.72; white-space: nowrap; }
+    /* ── 镜头：build.py 按 shots/<ID>.json 生成。窗口（#id）只管裁切和位置，画面（#id-in）才是被推拉摇移的那一层 ── */
+    .shot { position: absolute; overflow: hidden; background: #0E0E0C; }
+    .shot-in { position: absolute; }
+    .shot video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+    /* ── 压暗：批注要压在底片上，不许把画面挪开换一张卡 ── */
+    .scrim { position: absolute; inset: 0; background: #0E0E0C; opacity: 0; }
+    /* ── 身份标签：色块，全片一致。新版 1214 是蓝，老版 1017 和往期参照（M4、Astra）用纸色 ── */
+    .tag { position: absolute; z-index: 20; height: 70px; padding: 0 24px; display: flex; align-items: center; background: #F3EFE6; color: #0E0E0C; font-size: 38px; letter-spacing: 0.04em; white-space: nowrap; }
+    .tag.big { height: 88px; padding: 0 30px; font-size: 48px; font-weight: 900; letter-spacing: 0.02em; }
+    .tag.blue { background: #5B7CFA; }
+    /* ── 钉标：圆点 + 引线 + 名词。标签只写名词，不复述字幕 ── */
+    .pin { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 20; }
+    .pin .dot { position: absolute; left: -12px; top: -12px; width: 24px; height: 24px; border-radius: 50%; background: #F3EFE6; border: 5px solid #0E0E0C; box-shadow: 0 0 0 3px #F3EFE6; }
+    .pin .ln { position: absolute; left: 0; top: -2px; width: 150px; height: 4px; transform: rotate(var(--a, -40deg)); transform-origin: 0 50%; }
+    .pin .ln b { display: block; width: 100%; height: 100%; background: #F3EFE6; box-shadow: 0 0 0 1px rgba(14, 14, 12, 0.5); transform-origin: 0 50%; }
+    .pin .lb { position: absolute; white-space: nowrap; font-size: 46px; line-height: 1; color: #F3EFE6; text-shadow: 0 0 3px #0E0E0C, 0 0 3px #0E0E0C, 0 2px 12px rgba(0, 0, 0, 0.85); }
+    /* ── 放大镜：把画面里的小东西放大给人看 ── */
+    .loupe-ring { position: absolute; inset: 0; border-radius: 50%; border: 6px solid #F3EFE6; box-shadow: 0 0 0 3px rgba(14, 14, 12, 0.6), 0 18px 50px rgba(0, 0, 0, 0.5); }
+    /* ── 比例条 ── */
+    .bar { position: absolute; height: 26px; background: rgba(243, 239, 230, 0.16); }
+    .bar i { display: block; width: 100%; height: 100%; transform-origin: 0 50%; }
+    /* ── 印章：判定落定 ── */
+    .stamp { position: absolute; padding: 16px 44px 22px; border: 12px solid #F0523A; border-radius: 16px; color: #F0523A; background: rgba(14, 14, 12, 0.82); font-family: "Songti SC", serif; font-weight: 900; font-size: 170px; line-height: 1; letter-spacing: 0.06em; white-space: nowrap; }
+    /* ── 记号笔：整块颜色从左到右划出来，上面的字翻成墨色 ── */
+    .mk { position: relative; display: inline-block; }
+    .mk i { position: absolute; left: -14px; right: -14px; top: 10%; bottom: 2%; border-radius: 6px; background: #5B7CFA; transform-origin: 0 50%; }
+    .mk b { position: relative; font-weight: inherit; }
+    /* ── 滚码：数字由 CSS 变量驱动，counter() 显示，不靠回调 ── */
+    .odo { --v: 0; }
+    .odo::after { counter-reset: n var(--v); content: counter(n); }
+    /* ── 胶片颗粒 + 暗角：墨底不是死黑 ── */
+    .vig { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0) 56%, rgba(0, 0, 0, 0.42) 100%); z-index: 8; }
+    .grain { position: absolute; inset: 0; pointer-events: none; background-image: url("assets/img/grain.png"); background-size: 1024px 1024px; z-index: 9; }
+    /* ── 对勾和叉：用边框画，不靠字体里有没有这两个符号（.ck / .xx 不要用 GSAP 动它的 transform） ── */
+    .ck { display: inline-block; width: 0.4em; height: 0.8em; margin: 0 0.34em; border: solid currentColor; border-width: 0 0.16em 0.16em 0; transform: rotate(45deg) translate(-0.04em, -0.1em); vertical-align: middle; }
+    .xx { display: inline-block; position: relative; width: 0.8em; height: 0.8em; margin: 0 0.3em; vertical-align: middle; }
+    .xx::before, .xx::after { content: ""; position: absolute; left: 50%; top: -6%; width: 0.16em; height: 112%; margin-left: -0.08em; background: currentColor; transform: rotate(45deg); }
+    .xx::after { transform: rotate(-45deg); }
+    /* ── 关键词小牌：一排摆开，每块一个词 ── */
+    .chip { position: absolute; z-index: 20; height: 64px; padding: 0 24px; display: flex; align-items: center; gap: 12px; background: #F3EFE6; color: #0E0E0C; font-size: 38px; white-space: nowrap; }
+    .chip.blue { background: #5B7CFA; }
+    .chip.red { background: #F0523A; color: #F3EFE6; }
+    .chip.ghost { background: rgba(14, 14, 12, 0.78); color: #F3EFE6; box-shadow: inset 0 0 0 2px rgba(243, 239, 230, 0.5); }
+    /* ── 印章的颜色：红是判定，纸色和蓝是肯定 ── */
+    .stamp.paper { border-color: #F3EFE6; color: #F3EFE6; }
+    .stamp.blue { border-color: #5B7CFA; color: #5B7CFA; }
+    /* ── 等宽字：工程里的标识符、文件名 ── */
+    .mono { font-family: "JetBrains Mono", monospace; }

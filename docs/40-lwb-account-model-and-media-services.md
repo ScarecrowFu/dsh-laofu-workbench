@@ -93,7 +93,7 @@ Host 私有凭据库保存两个独立条目：`lwb-ats-session`（登录会话�
 
 音频、字幕与上传都走 `/api/v2`；异步任务只有一个查询入口 `GET /api/v2/jobs/{jobId}`，状态词为 `queued` / `running` / `succeeded` / `failed` / `canceled`，配音结果显示在 `result.audio_url`，字幕分段在 `result.subtitle_segments`。
 
-`/api/lwb/catalog`、`/api/lwb/bootstrap`、`/api/lwb/cover-images` 三个旧路径在 ATS 侧仍作为过渡别名存在，工作台不再调用。`status().entitlements` 仍为 `null`，尚无独立的逐包权益端点。能力包要启用会员校验，在 manifest 声明 `access: { account: 'lwb', membershipRequired: true }`：Host 读取 ATS 会员套餐、状态与到期时间，在加载及业务请求时拒绝不符合条件的账号。当前五个随包能力包都没有声明它。会员状态短暂缓存，账号变化或刷新会失效；客户端菜单只显示结果，不是权限事实源。会员与服务购买不授予公开源码的商业使用权。
+`/api/lwb/catalog`、`/api/lwb/bootstrap`、`/api/lwb/cover-images` 三个旧路径在 ATS 侧仍作为过渡别名存在，工作台不再调用。`status().entitlements` 仍为 `null`，尚无独立的逐包权益端点。能力包要启用会员校验，在 manifest 声明 `access: { account: 'lwb', membershipRequired: true }`：Host 读取 ATS 会员套餐、状态与到期时间，在加载及业务请求时拒绝不符合条件的账号。当前七个随包能力包都没有声明它。会员状态短暂缓存，账号变化或刷新会失效；客户端菜单只显示结果，不是权限事实源。会员与服务购买不授予公开源码的商业使用权。
 
 ## 验证与维护
 

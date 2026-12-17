@@ -1,0 +1,1427 @@
+window.__ModuleLoader__.load({
+  id: '@scitiger-ai/lwb-review-film',
+  factory: (require) => {
+    // DSH evaluates this factory in the browser without global CommonJS values.
+    var module = { exports: {} };
+    var exports = module.exports;
+    const React = require('react');
+    const { ui } = require('@scitiger-ai/lwb-dsh-bundle');
+    const h = React.createElement;
+
+    // Survives a menu switch without writing host state: the user opened this
+    // episode, so the studio should come back to it. A reload falls back to the
+    // most recently updated episode.
+    let activeEpisodeId = null;
+    let lastEpisodes = [];
+
+    const STAGE_LABEL = { script: '稿件', evidence: '证据', storyboard: '分镜', voice: '声音', cut: '成片' };
+
+    const css = `
+      .rf-page { display:grid; gap:16px; width:100%; max-width:none; margin:0; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
+      .rf-page * { box-sizing:border-box; }
+      .rf-top { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px; padding-bottom:14px; border-bottom:1px solid var(--lwb-line); }
+      .rf-top h1 { margin:0; font-size:var(--lwb-text-section,18px); }
+      .rf-top p { margin:5px 0 0; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.6; }
+      .rf-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+      .rf-button { min-height:34px; padding:0 13px; border:1px solid var(--lwb-line); border-radius:7px; color:var(--lwb-ink); background:var(--lwb-surface); font:inherit; font-size:var(--lwb-text-base,14px); cursor:pointer; }
+      .rf-button:hover { border-color:var(--lwb-blue); }
+      .rf-button[data-primary="true"] { border-color:var(--lwb-blue); color:#fff; background:var(--lwb-blue); }
+      .rf-button[data-primary="true"]:hover { filter:brightness(.96); }
+      .rf-button:disabled { cursor:not-allowed; opacity:.55; }
+      .rf-input, .rf-textarea, .rf-select { width:100%; border:1px solid var(--lwb-line); border-radius:6px; color:var(--lwb-ink); background:var(--lwb-surface); font:inherit; font-size:var(--lwb-text-base,14px); }
+      .rf-input, .rf-select { height:36px; padding:0 10px; }
+      .rf-textarea { padding:10px; resize:vertical; line-height:1.65; }
+      .rf-textarea[data-code="true"] { min-height:320px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; line-height:1.55; }
+      .rf-input:focus, .rf-textarea:focus, .rf-select:focus { border-color:var(--lwb-blue); outline:0; box-shadow:0 0 0 2px var(--lwb-blue-soft); }
+      .rf-card { display:grid; gap:10px; padding:15px; border:1px solid var(--lwb-line); border-radius:10px; background:var(--lwb-surface); }
+      .rf-card h2, .rf-card h3 { margin:0; font-size:var(--lwb-text-md,15px); }
+      .rf-muted { margin:0; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.65; }
+      .rf-error { margin:0; padding:10px 12px; border:1px solid var(--lwb-red-line); border-radius:7px; color:var(--lwb-red); background:var(--lwb-red-soft); font-size:var(--lwb-text-sm,13px); line-height:1.55; }
+      .rf-notice { margin:0; padding:10px 12px; border:1px solid var(--lwb-green-line, var(--lwb-line)); border-radius:7px; color:var(--lwb-green); background:var(--lwb-green-soft); font-size:var(--lwb-text-sm,13px); }
+      .rf-empty { display:grid; gap:10px; justify-items:center; padding:40px 20px; border:1px dashed var(--lwb-line); border-radius:10px; color:var(--lwb-muted); text-align:center; }
+      .rf-grid { display:grid; gap:10px; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); }
+      .rf-episode { display:grid; gap:8px; width:100%; padding:15px; border:1px solid var(--lwb-line); border-radius:10px; color:var(--lwb-ink); background:var(--lwb-surface); text-align:left; cursor:pointer; }
+      .rf-episode:hover { border-color:var(--lwb-blue); }
+      .rf-episode[data-continue="true"] { border-color:var(--lwb-blue); box-shadow:0 0 0 1px var(--lwb-blue) inset; }
+      .rf-episode-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+      .rf-episode strong { font-size:var(--lwb-text-md,15px); line-height:1.45; }
+      .rf-episode-meta { display:flex; flex-wrap:wrap; gap:8px; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); }
+      .rf-chip { display:inline-flex; min-height:22px; align-items:center; gap:5px; padding:0 8px; border:1px solid var(--lwb-line); border-radius:99px; color:var(--lwb-muted); background:var(--lwb-surface); font-size:var(--lwb-text-xs,12px); white-space:nowrap; }
+      .rf-chip[data-tone="blue"] { border-color:var(--lwb-blue); color:var(--lwb-blue); background:var(--lwb-blue-soft); }
+      .rf-chip[data-tone="green"] { border-color:var(--lwb-green); color:var(--lwb-green); background:var(--lwb-green-soft); }
+      .rf-chip[data-tone="orange"] { border-color:var(--lwb-orange); color:var(--lwb-orange); background:var(--lwb-orange-soft, var(--lwb-surface)); }
+      .rf-chip[data-tone="red"] { border-color:var(--lwb-red); color:var(--lwb-red); background:var(--lwb-red-soft); }
+      .rf-layout { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:18px; align-items:start; }
+      .rf-rail { display:grid; gap:8px; }
+      .rf-stages { display:flex; flex-wrap:wrap; gap:6px; padding:8px; border:1px solid var(--lwb-line); border-radius:9px; background:var(--lwb-surface); }
+      .rf-stage { display:grid; gap:2px; min-width:104px; padding:7px 10px; border:1px solid transparent; border-radius:7px; color:var(--lwb-muted); background:transparent; font:inherit; font-size:var(--lwb-text-sm,13px); text-align:left; cursor:pointer; }
+      .rf-stage:hover { background:var(--lwb-blue-soft); }
+      .rf-stage[data-active="true"] { border-color:var(--lwb-blue); color:var(--lwb-blue); background:var(--lwb-blue-soft); }
+      .rf-stage b { font-size:var(--lwb-text-base,14px); }
+      .rf-stage small { font-size:var(--lwb-text-xs,12px); opacity:.9; }
+      .rf-stage[data-state="issues"] small { color:var(--lwb-red); }
+      .rf-stage[data-state="ready"] small { color:var(--lwb-green); }
+      .rf-split { display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,.85fr); gap:14px; align-items:start; }
+      .rf-row { display:grid; grid-template-columns:88px minmax(0,1fr); gap:10px; padding:8px 0; border-bottom:1px dashed var(--lwb-line); }
+      .rf-row:last-child { border-bottom:0; }
+      .rf-row code { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); }
+      .rf-row p { margin:0; line-height:1.55; }
+      .rf-row-sub { margin:3px 0 0; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); }
+      .rf-diagnostics { display:grid; gap:6px; margin:0; padding:0; list-style:none; }
+      .rf-diagnostic { display:grid; grid-template-columns:8px minmax(0,1fr); gap:8px; padding:8px 9px; border:1px solid var(--lwb-line); border-radius:7px; background:var(--lwb-surface); font-size:var(--lwb-text-sm,13px); line-height:1.5; }
+      .rf-diagnostic::before { content:''; width:8px; height:8px; margin-top:5px; border-radius:50%; background:var(--lwb-muted); }
+      .rf-diagnostic[data-level="error"]::before { background:var(--lwb-red); }
+      .rf-diagnostic[data-level="warning"]::before { background:var(--lwb-orange); }
+      .rf-diagnostic[data-level="info"]::before { background:var(--lwb-blue); }
+      .rf-table { width:100%; border-collapse:collapse; font-size:var(--lwb-text-sm,13px); }
+      .rf-table th, .rf-table td { padding:6px 8px; border-bottom:1px solid var(--lwb-line); text-align:left; vertical-align:top; }
+      .rf-table th { color:var(--lwb-muted); font-weight:600; white-space:nowrap; }
+      .rf-table code { font-size:var(--lwb-text-xs,12px); }
+      .rf-check-list { display:grid; gap:6px; margin:0; padding:0; list-style:none; }
+      .rf-check { display:grid; grid-template-columns:10px minmax(0,1fr); gap:9px; padding:8px 0; border-bottom:1px dashed var(--lwb-line); }
+      .rf-check:last-child { border-bottom:0; }
+      .rf-dot { width:9px; height:9px; margin-top:5px; border-radius:50%; background:var(--lwb-muted); }
+      .rf-check[data-status="ok"] .rf-dot { background:var(--lwb-green); }
+      .rf-check[data-status="warn"] .rf-dot { background:var(--lwb-orange); }
+      .rf-check[data-status="error"] .rf-dot { background:var(--lwb-red); }
+      .rf-check b { display:block; font-size:var(--lwb-text-sm,13px); }
+      .rf-check span { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); line-height:1.5; word-break:break-word; }
+      .rf-inline { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+      .rf-field { display:grid; gap:5px; }
+      .rf-field label { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); }
+      .rf-lib { display:grid; gap:10px; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); }
+      .rf-lib-item { display:grid; gap:6px; padding:12px; border:1px solid var(--lwb-line); border-radius:9px; background:var(--lwb-surface); }
+      @media (max-width:1100px) { .rf-layout, .rf-split { grid-template-columns:1fr; } }
+    `;
+
+    function useApi() {
+      return React.useMemo(() => ui.api('reviewFilm'), []);
+    }
+
+    function ago(value) {
+      if (!value) return '';
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return '';
+      return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    }
+
+    function stageSummary(summary) {
+      if (!summary || !summary.lines) return '还没有句子';
+      const name = STAGE_LABEL[summary.stage] || '稿件';
+      if (summary.issues > 0) return `当前：${name} · ${summary.issues} 个问题`;
+      return `当前：${name}`;
+    }
+
+    function Chip({ children, tone }) {
+      return h('span', { className: 'rf-chip', 'data-tone': tone }, children);
+    }
+
+    function Diagnostics({ items }) {
+      if (!items || items.length === 0) return h('p', { className: 'rf-muted' }, '没有发现问题。');
+      return h('ul', { className: 'rf-diagnostics' }, items.map((item, index) => h('li', {
+        key: `${item.code}-${index}`,
+        className: 'rf-diagnostic',
+        'data-level': item.level,
+      }, item.message)));
+    }
+
+    /* ------------------------------------------------------------------ 剧集 */
+
+    function EpisodesPage(props) {
+      const api = useApi();
+      const [episodes, setEpisodes] = React.useState(null);
+      const [error, setError] = React.useState('');
+      const [creating, setCreating] = React.useState(false);
+      const [title, setTitle] = React.useState('');
+      const [busy, setBusy] = React.useState(false);
+
+      const load = React.useCallback(() => {
+        api('listEpisodes')
+          .then((rows) => { lastEpisodes = rows; setEpisodes(rows); setError(''); })
+          .catch((cause) => setError(cause.message));
+      }, [api]);
+
+      React.useEffect(() => { load(); }, [load]);
+
+      const open = (id) => {
+        activeEpisodeId = id;
+        if (props.openPackMenu) props.openPackMenu('studio');
+      };
+
+      const create = async () => {
+        setBusy(true);
+        setError('');
+        try {
+          const response = await api('createEpisode', { title });
+          setTitle('');
+          setCreating(false);
+          activeEpisodeId = response.episode.id;
+          if (props.openPackMenu) props.openPackMenu('studio');
+          else load();
+        } catch (cause) {
+          setError(cause.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const continueEpisode = episodes && episodes.length ? episodes[0] : null;
+
+      return h('section', { className: 'rf-page' },
+        h('header', { className: 'rf-top' },
+          h('div', null,
+            h('h1', null, '测评制片'),
+            h('p', null, '用本期录屏和实测数字，按章做一条有证据、可验收、可归档的横版测评片。')),
+          h('div', { className: 'rf-actions' },
+            h('button', { className: 'rf-button', type: 'button', onClick: () => { setCreating((value) => !value); setError(''); } }, creating ? '取消' : '新建一期'))),
+        error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
+        creating ? h('div', { className: 'rf-card' },
+          h('h2', null, '新建一期'),
+          h('p', { className: 'rf-muted' }, '建好后先写口播稿；素材、事实和分镜可以稍后再补。'),
+          h('input', {
+            className: 'rf-input',
+            value: title,
+            maxLength: 120,
+            placeholder: '例如：DeepSeek 1214 竞速',
+            onChange: (event) => setTitle(event.target.value),
+            onKeyDown: (event) => { if (event.key === 'Enter' && !busy) void create(); },
+          }),
+          h('div', { className: 'rf-actions' },
+            h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || !title.trim(), onClick: () => void create() }, busy ? '正在创建…' : '创建并开始'))) : null,
+        episodes === null
+          ? h('p', { className: 'rf-muted' }, '正在读取剧集…')
+          : episodes.length === 0
+            ? h('div', { className: 'rf-empty' },
+              h('strong', null, '还没有剧集'),
+              h('p', { className: 'rf-muted' }, '新建一期只要一个标题。素材库导入和旧工程迁移会在后续版本提供。'),
+              h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', onClick: () => setCreating(true) }, '新建第一期'))
+            : h(React.Fragment, null,
+              continueEpisode ? h('article', { className: 'rf-card' },
+                h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+                  h('div', null,
+                    h('h2', null, `继续：${continueEpisode.number} · ${continueEpisode.title}`),
+                    h('p', { className: 'rf-muted' }, `${stageSummary(continueEpisode.summary)} · ${continueEpisode.summary?.lines ?? 0} 句 · ${continueEpisode.summary?.shots ?? 0} 个镜头`)),
+                  h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', onClick: () => open(continueEpisode.id) }, '继续制作 →')),
+                h('p', { className: 'rf-muted' }, `最近修改 ${ago(continueEpisode.updatedAt)}`)) : null,
+              h('div', { className: 'rf-grid' }, episodes.map((episode) => h('button', {
+                key: episode.id,
+                className: 'rf-episode',
+                type: 'button',
+                'data-continue': continueEpisode && episode.id === continueEpisode.id ? 'true' : 'false',
+                onClick: () => open(episode.id),
+              },
+              h('span', { className: 'rf-episode-head' },
+                h('strong', null, `${episode.number} · ${episode.title}`),
+                h(Chip, { tone: episode.summary?.issues > 0 ? 'red' : episode.summary?.ready ? 'green' : 'blue' },
+                  episode.summary?.issues > 0 ? `${episode.summary.issues} 个问题` : episode.summary?.ready ? '可出片' : STAGE_LABEL[episode.summary?.stage] ?? '制作中')),
+              h('span', { className: 'rf-episode-meta' },
+                h('span', null, `${episode.summary?.chapters ?? 0} 章`),
+                h('span', null, `${episode.summary?.lines ?? 0} 句`),
+                h('span', null, `${episode.summary?.shots ?? 0} 镜`),
+                h('span', null, ago(episode.updatedAt))),
+              h('span', { className: 'rf-muted' }, stageSummary(episode.summary)))))),
+      );
+    }
+
+    /* ---------------------------------------------------------------- 制片台 */
+
+    function StageRail({ stages, active, onSelect }) {
+      return h('nav', { className: 'rf-stages', 'aria-label': '制作阶段' },
+        (stages || []).map((stage) => h('button', {
+          key: stage.id,
+          type: 'button',
+          className: 'rf-stage',
+          'data-active': active === stage.id ? 'true' : 'false',
+          'data-state': stage.state,
+          onClick: () => onSelect(stage.id),
+        },
+        h('b', null, stage.label),
+        h('small', null, stage.detail))));
+    }
+
+    function ScriptTab({ detail, plan, busy, onSave }) {
+      const [text, setText] = React.useState(detail.script);
+      const dirty = text !== detail.script;
+      return h('div', { className: 'rf-split' },
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, '口播稿'),
+            h('div', { className: 'rf-actions' },
+              h('span', { className: 'rf-muted' }, dirty ? '有未保存改动' : '已保存'),
+              h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || !dirty, onClick: () => onSave('Script', text) }, busy ? '保存中…' : '保存并检查'))),
+          h('p', { className: 'rf-muted' }, '每章用 ### 标题，一行一句。句子前的 [id] 可写死编号；不写会按章节和文字自动生成。'),
+          h('textarea', {
+            className: 'rf-textarea',
+            'data-code': 'true',
+            style: { minHeight: 460 },
+            value: text,
+            spellCheck: false,
+            onChange: (event) => setText(event.target.value),
+          })),
+        h('div', { className: 'rf-card' },
+          h('h3', null, '句子'),
+          plan.rows.length === 0
+            ? h('p', { className: 'rf-muted' }, '保存后会在这里看到句子、稳定 ID 和数字标记。')
+            : h('div', null, plan.chapters.map((chapter) => h('div', { key: chapter.index, style: { marginBottom: 12 } },
+              h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+                h('b', null, `${String(chapter.index + 1).padStart(2, '0')} ${chapter.name}`),
+                h('span', { className: 'rf-muted' }, `${chapter.lines} 句 · ${chapter.chars} 字`)),
+              plan.rows.filter((row) => row.chapterIndex === chapter.index).map((row) => h('div', { className: 'rf-row', key: row.stableId },
+                h('code', null, row.stableId),
+                h('div', null,
+                  h('p', null, row.sub),
+                  row.text !== row.sub ? h('p', { className: 'rf-row-sub' }, `朗读：${row.text}`) : null,
+                  row.hasNumber ? h('p', { className: 'rf-row-sub' }, '含数字，需核对来源') : null))))))));
+    }
+
+    function safeJson(text, fallback) {
+      try { return JSON.parse(text); } catch { return fallback; }
+    }
+
+    function toBase64(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      const chunk = 0x8000;
+      for (let offset = 0; offset < bytes.length; offset += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + chunk));
+      }
+      return btoa(binary);
+    }
+
+    function EvidenceTab({ detail, plan, busy, media, mediaError, analyzing, uploading, onSave, onAnalyze, onUpload, onSaveNumbers }) {
+      const [text, setText] = React.useState(detail.facts);
+      const [numberSource, setNumberSource] = React.useState('');
+      const checks = plan.numberChecks || [];
+      const numbers = plan.summary.numbers || { total: 0, statistical: 0, descriptive: 0, unresolved: 0 };
+      const unresolved = checks.filter((check) => !check.resolved);
+      const dirty = text !== detail.facts;
+      let parseError = '';
+      try { JSON.parse(text); } catch (error) { parseError = error.message; }
+      const entries = Object.entries(plan.facts || {});
+      const assets = safeJson(detail.assets, {});
+      const rows = Object.entries(assets);
+      return h('div', { style: { display: 'grid', gap: 14 } },
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, `本期素材 · ${rows.length}`),
+            h('div', { className: 'rf-actions' },
+              uploading ? h('span', { className: 'rf-muted' }, `上传中 ${Math.round(uploading * 100)}%`) : null,
+              analyzing ? h('span', { className: 'rf-muted' }, '分析中…') : null,
+              h('label', { className: 'rf-button', style: { cursor: 'pointer' } },
+                '上传素材',
+                h('input', {
+                  type: 'file',
+                  accept: 'video/*,image/*',
+                  style: { display: 'none' },
+                  disabled: Boolean(uploading) || analyzing,
+                  onChange: (event) => { const file = event.target.files && event.target.files[0]; event.target.value = ''; if (file) onUpload(file); },
+                })),
+              h('button', { className: 'rf-button', type: 'button', disabled: busy || analyzing, onClick: onAnalyze }, '重新分析'))),
+          mediaError ? h('p', { className: 'rf-error' }, mediaError) : null,
+          rows.length === 0
+            ? h('p', { className: 'rf-muted' }, '还没有素材。上传本期录屏或图片后，这里会生成联系表和打点；分镜只能引用已登记的素材。')
+            : h('div', { className: 'rf-lib' }, rows.map(([alias, item]) => {
+              const info = (media && media[alias]) || {};
+              return h('article', { className: 'rf-lib-item', key: alias },
+                info.thumb ? h('img', { src: info.thumb, alt: `${alias} 联系表`, style: { width: '100%', borderRadius: 6, background: '#111' } }) : h('div', { className: 'rf-empty', style: { padding: 18 } }, info.error ? '无法读取' : '等待分析'),
+                h('strong', null, `${alias} · ${item.title || item.file}`),
+                h('span', { className: 'rf-episode-meta' },
+                  info.kind ? h('span', null, info.kind === 'video' ? `${Number(info.duration || 0).toFixed(1)}s` : '图片') : null,
+                  info.width ? h('span', null, `${info.width}×${info.height}`) : null,
+                  info.fps ? h('span', null, `${info.fps}fps`) : null),
+                info.error ? h('span', { className: 'rf-error' }, info.error) : null,
+                Object.keys(item.marks || {}).length
+                  ? h('span', { className: 'rf-muted' }, `标记：${Object.entries(item.marks).map(([name, at]) => `${name} ${at}s`).join(' · ')}`)
+                  : h('span', { className: 'rf-muted' }, '还没有打点，分镜只能按秒找。'));
+            }))),
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, `数字来源 · ${numbers.unresolved} 条待补`),
+            h(Chip, { tone: numbers.unresolved ? 'orange' : 'green' }, numbers.unresolved ? '出片前必须补齐' : '已齐')),
+          h('p', { className: 'rf-muted' }, numbers.total
+            ? `稿件里 ${numbers.total} 句含数字：${numbers.statistical} 条统计、${numbers.descriptive} 条描述。统计数字必须写来源；描述性数字（如“三只鹈鹕”）不需要。`
+            : '稿件里没有数字。'),
+          unresolved.length
+            ? h('div', { className: 'rf-actions' },
+              h('input', {
+                className: 'rf-input',
+                style: { flex: 1 },
+                placeholder: '统一来源，例如：本期测试记录 / 2026-12-17',
+                value: numberSource,
+                onChange: (event) => setNumberSource(event.target.value),
+              }),
+              h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || !numberSource.trim(), onClick: () => {
+                const entries = {};
+                for (const check of unresolved) entries[check.stableId] = { kind: 'stat', source: numberSource.trim() };
+                onSaveNumbers(entries);
+              } }, `应用到 ${unresolved.length} 条`),
+              h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: () => {
+                const entries = {};
+                for (const check of unresolved) entries[check.stableId] = { kind: 'descriptive' };
+                onSaveNumbers(entries);
+              } }, '待核的都是描述性'))
+            : null,
+          unresolved.length
+            ? h('ul', { className: 'rf-check-list' }, unresolved.slice(0, 12).map((check) => h('li', { key: check.stableId, className: 'rf-check', 'data-status': 'warn' },
+              h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+              h('div', { style: { display: 'grid', gap: 4 } },
+                h('b', null, check.text),
+                h('span', null, `${check.chapter} · 统计数字`),
+                h('button', { className: 'rf-button', type: 'button', style: { justifySelf: 'start' }, disabled: busy, onClick: () => onSaveNumbers({ [check.stableId]: { kind: 'descriptive' } }) }, '其实是描述性')))))
+            : null,
+          unresolved.length > 12 ? h('p', { className: 'rf-muted' }, `还有 ${unresolved.length - 12} 条，补齐后会继续减少。`) : null),
+        h('div', { className: 'rf-split' },
+          h('div', { className: 'rf-card' },
+            h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+              h('h3', null, '事实表'),
+              h('div', { className: 'rf-actions' },
+                h('span', { className: 'rf-muted' }, dirty ? '有未保存改动' : '已保存'),
+                h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || !dirty || Boolean(parseError), onClick: () => onSave('Facts', text) }, busy ? '保存中…' : '保存并核对'))),
+            h('p', { className: 'rf-muted' }, '每条 run 必须有 source 和 scope；Token 总数必须等于 read + input + output；expect 与实际不一致会直接报错。'),
+            parseError ? h('p', { className: 'rf-error' }, `JSON 格式错误：${parseError}`) : null,
+            h('textarea', {
+              className: 'rf-textarea',
+              'data-code': 'true',
+              value: text,
+              spellCheck: false,
+              onChange: (event) => setText(event.target.value),
+            })),
+          h('div', { className: 'rf-card' },
+            h('h3', null, '计算结果'),
+            entries.length === 0
+              ? h('p', { className: 'rf-muted' }, '保存后会在这里看到 tokens、cost、diff、pct 等派生值。')
+              : h('table', { className: 'rf-table' },
+                h('thead', null, h('tr', null, h('th', null, '事实'), h('th', null, '值'))),
+                h('tbody', null, entries.map(([key, value]) => h('tr', { key },
+                  h('td', null, h('code', null, key)),
+                  h('td', null, String(value)))))))));
+    }
+
+    function VoiceRow({ row, busy, uploading, onUpload, onDelete }) {
+      return h('div', { className: 'rf-row', style: { gridTemplateColumns: '88px minmax(0,1fr) 150px' } },
+        h('code', null, row.stableId),
+        h('div', null,
+          h('p', null, row.sub),
+          h('p', { className: 'rf-row-sub' }, row.voice ? `${row.voice.duration.toFixed(2)}s · ${Math.round(row.voice.bytes / 1024)} KB` : '还没有配音')),
+        h('div', { className: 'rf-actions', style: { justifyContent: 'flex-end' } },
+          h('label', { className: 'rf-button', style: { cursor: 'pointer' } },
+            uploading ? '上传中…' : (row.voice ? '替换' : '上传 WAV'),
+            h('input', {
+              type: 'file',
+              accept: 'audio/wav,audio/x-wav,.wav',
+              style: { display: 'none' },
+              disabled: busy || uploading,
+              onChange: (event) => { const file = event.target.files && event.target.files[0]; event.target.value = ''; if (file) onUpload(row.stableId, file); },
+            })),
+          row.voice ? h('button', { className: 'rf-button', type: 'button', disabled: busy || uploading, onClick: () => onDelete(row.stableId) }, '删除') : null));
+    }
+
+    function VoiceTab({ plan, voice, busy, uploadingId, onUpload, onDelete, onRefresh, account, onGenerate, onSmoke, run, onCancel }) {
+      const rows = (voice && voice.rows) || [];
+      const complete = voice && voice.complete;
+      const blocked = account && !account.authenticated;
+      const [smoke, setSmoke] = React.useState(null);
+      const [testing, setTesting] = React.useState(false);
+      const [smokeError, setSmokeError] = React.useState('');
+      const running = run && ['queued', 'running', 'cancelling'].includes(run.status)
+        && (run.kind === 'voice' || run.kind === 'production');
+      const latest = running ? [...(run.progress || [])].reverse().find((item) => item.done !== undefined) : null;
+      const smokeTest = async () => {
+        setTesting(true);
+        setSmokeError('');
+        try {
+          setSmoke(await onSmoke());
+        } catch (cause) {
+          setSmokeError(cause.message);
+        } finally {
+          setTesting(false);
+        }
+      };
+      return h('div', { className: 'rf-card' },
+        h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+          h('h3', null, complete ? '声音 · 已就绪' : `声音 · ${voice ? voice.voiced : 0}/${plan.rows.length} 句`),
+          h('div', { className: 'rf-actions' },
+            running
+              ? h(Chip, { tone: 'orange' }, latest ? `配音 ${latest.done}/${latest.total}` : `配音 ${run.phase}`)
+              : h('span', { className: 'rf-chip', 'data-tone': complete ? 'green' : 'orange' }, complete ? '全部有配音' : '还差配音'),
+            running
+              ? h('button', { className: 'rf-button', type: 'button', onClick: onCancel }, '取消')
+              : h('button', { className: 'rf-button', type: 'button', onClick: onRefresh }, '刷新'),
+            complete || running ? null : h('button', { className: 'rf-button', type: 'button', disabled: testing || blocked, onClick: smokeTest }, testing ? '试配中…' : '试配一句'),
+            complete || running ? null : h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || blocked, onClick: onGenerate }, busy ? '生成中…' : '用 LWB 生成配音'))),
+        account && !account.authenticated
+          ? h('p', { className: 'rf-error' }, account.reason || '请先在设置里登录 LWB 账号，再用 LWB 生成配音。')
+          : null,
+        account && account.authenticated && !account.configured
+          ? h('p', { className: 'rf-error' }, account.reason || 'LWB 配音服务暂不可用。')
+          : null,
+        smokeError ? h('p', { className: 'rf-error' }, smokeError) : null,
+        smoke
+          ? h('div', { className: 'rf-card', style: { background: 'var(--lwb-blue-soft)' } },
+            h('p', { className: 'rf-muted' }, `试配成功：第 1 句「${smoke.text}」· ${Number(smoke.duration).toFixed(2)} 秒`),
+            h('audio', { controls: true, src: `data:${smoke.mediaType};base64,${smoke.data}`, style: { width: '100%' } }))
+          : null,
+        h('p', { className: 'rf-muted' }, '逐句合成、按文字缓存，改一句只重配一句。下面的逐句上传只在你要用自己的录音时使用。'),
+        rows.length === 0
+          ? h('p', { className: 'rf-muted' }, '还没有句子，先保存口播稿。')
+          : plan.chapters.map((chapter) => h('div', { key: chapter.index, style: { marginBottom: 10 } },
+            h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+              h('b', null, `${String(chapter.index + 1).padStart(2, '0')} ${chapter.name}`),
+              h('span', { className: 'rf-muted' }, `${chapter.lines} 句`)),
+            rows.filter((row) => row.chapterIndex === chapter.index).map((row) => h(VoiceRow, {
+              key: row.stableId,
+              row,
+              busy,
+              uploading: uploadingId === row.stableId,
+              onUpload,
+              onDelete,
+            })))));
+    }
+
+
+    function CutTab({ detail, plan, voice, run, previewImage, video, chapter, setChapter, busy, onProduce, onCancel, onPreview, onLoadVideo, covers, archive, archiveCheck, onCovers, onArchive, onCheckArchive }) {
+      const errors = plan.diagnostics.filter((item) => item.level === 'error');
+      const numbers = (plan.summary && plan.summary.numbers) || { unresolved: 0 };
+      const checks = [
+        ['剧本', plan.rows.length > 0, plan.rows.length > 0 ? `${plan.rows.length} 句` : '还没有句子'],
+        ['分镜', plan.shots.length > 0, plan.shots.length > 0 ? `${plan.shots.length} 个镜头` : '还没有镜头'],
+        ['事实', !errors.some((item) => item.code === 'FACTS'), errors.some((item) => item.code === 'FACTS') ? '事实表有错误' : '通过'],
+        ['数字来源', numbers.unresolved === 0, numbers.unresolved === 0 ? '通过' : `${numbers.unresolved} 条待补`],
+        ['配音', Boolean(voice && voice.complete), voice && voice.complete ? `${voice.voiced} 句` : '配音未完成'],
+      ];
+      const canProduce = checks.every(([, ok]) => ok) && !busy;
+      // Only a produce run belongs in this card; covers/archive runs replace the
+      // same `run` state and must not look like a cut in progress.
+      const produceRun = run && run.kind === 'produce' ? run : null;
+      const running = produceRun && ['queued', 'running', 'cancelling'].includes(produceRun.status);
+      const result = produceRun && produceRun.status === 'succeeded' ? produceRun.result : null;
+      return h('div', { style: { display: 'grid', gap: 14 } },
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, '出片'),
+            h('div', { className: 'rf-actions' },
+              running ? h('button', { className: 'rf-button', type: 'button', onClick: onCancel }, '取消')
+                : h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: !canProduce, onClick: onProduce }, '开始出片'))),
+          h('ul', { className: 'rf-check-list', style: { marginTop: 8 } }, checks.map(([label, ok, detail]) => h('li', { key: label, className: 'rf-check', 'data-status': ok ? 'ok' : 'warn' },
+            h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+            h('div', null, h('b', null, `${label}：${ok ? '就绪' : '未就绪'}`), h('span', null, detail))))),
+          h('p', { className: 'rf-muted' }, '逐章渲染并复用未变章节；完成后自动混音、验收。验收不通过不会标记为可交付。'),
+          produceRun ? h('div', { style: { marginTop: 10 } },
+            h('p', { className: 'rf-muted' }, `任务 ${produceRun.status} · ${produceRun.phase}`),
+            h('ul', { className: 'rf-check-list' }, (produceRun.progress || []).slice(-6).map((item, index) => h('li', { key: index, className: 'rf-check', 'data-status': 'warn' },
+              h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+              h('div', null, h('b', null, item.label || item.phase || item.chapter || '进行中'), h('span', null, item.chapter ? `${item.chapter}${item.reused ? ' · 复用' : ' · 渲染'}` : '')))))) : null,
+          produceRun && produceRun.error ? h('p', { className: 'rf-error' }, produceRun.error) : null,
+          result ? h('div', { className: 'rf-card', style: { marginTop: 10 } },
+            h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+              h('h3', null, result.pass ? '验收通过' : '验收未通过'),
+              h('span', { className: 'rf-chip', 'data-tone': result.pass ? 'green' : 'red' }, result.pass ? '可交付' : '需处理')),
+            h('table', { className: 'rf-table' }, h('tbody', null,
+              h('tr', null, h('td', null, '时长'), h('td', null, `${Number(result.duration || 0).toFixed(2)} 秒`)),
+              h('tr', null, h('td', null, '响度'), h('td', null, `${result.lufs} LUFS / 峰值 ${result.peak} dBFS`)),
+              h('tr', null, h('td', null, '黑帧'), h('td', null, result.black && result.black.length ? result.black.join(', ') : '无')),
+              h('tr', null, h('td', null, '静止段'), h('td', null, result.still && result.still.length ? result.still.map((row) => `${row[0]}–${row[1]}s`).join('；') : '无')))),
+            video ? h('video', { controls: true, src: video, style: { width: '100%', marginTop: 8, borderRadius: 8 } }) : h('button', { className: 'rf-button', type: 'button', style: { marginTop: 8 }, onClick: onLoadVideo }, '载入审片版')) : null,
+          !result && detail.delivery && detail.delivery.pass
+            ? h('div', { className: 'rf-card', style: { marginTop: 10 } },
+              h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+                h('h3', null, '已交付'),
+                h('span', { className: 'rf-chip', 'data-tone': 'green' }, '验收通过')),
+              h('p', { className: 'rf-muted' }, `${Number(detail.delivery.duration || 0).toFixed(1)} 秒 · 上一版成片仍在，可直接播放审片版。`),
+              video
+                ? h('video', { controls: true, src: video, style: { width: '100%', marginTop: 8, borderRadius: 8 } })
+                : h('button', { className: 'rf-button', type: 'button', style: { marginTop: 8 }, onClick: onLoadVideo }, '载入审片版'))
+            : null),
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, '交付'),
+            h('div', { className: 'rf-actions' },
+              h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onCovers }, '生成封面'),
+              h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onArchive }, '生成归档'),
+              h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onCheckArchive }, '校验归档'))),
+          h('p', { className: 'rf-muted' }, '封面按 16:9、4:3、3:4 各生成一张；归档记录配置、定稿配音、素材与成片摘要，校验会重读源文件。'),
+          archiveCheck ? h('p', { className: archiveCheck.ok ? 'rf-notice' : 'rf-error' }, archiveCheck.ok ? `归档校验通过：${archiveCheck.checked} 项。` : `归档校验失败：${archiveCheck.problems.map((item) => `${item.file}（${item.reason}）`).join('；')}`) : null,
+          archive ? h('p', { className: 'rf-muted' }, `归档已生成：${archive.files} 个文件、${archive.assets} 条素材。`) : null,
+          Object.keys(covers).length
+            ? h('div', { className: 'rf-lib', style: { marginTop: 8 } }, Object.entries(covers).map(([name, data]) => h('article', { className: 'rf-lib-item', key: name },
+              h('img', { src: data, alt: name, style: { width: '100%', borderRadius: 6 } }),
+              h('strong', null, name))))
+            : null),
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, '预览本章'),
+            h('div', { className: 'rf-actions' },
+              h('select', { className: 'rf-select', style: { width: 200 }, value: chapter, onChange: (event) => setChapter(event.target.value) },
+                plan.chapters.map((item) => h('option', { key: item.index, value: `h${item.index + 1}` }, `${String(item.index + 1).padStart(2, '0')} ${item.name}`))),
+              h('button', { className: 'rf-button', type: 'button', disabled: !voice || !voice.complete || running, onClick: () => onPreview(chapter) }, '生成联系表'))),
+          h('p', { className: 'rf-muted' }, '预览会编译本章并截取关键帧；未配音时不能预览。'),
+          previewImage ? h('img', { src: previewImage, alt: '本章预览', style: { width: '100%', borderRadius: 8, marginTop: 8 } }) : null));
+    }
+
+    function ProposalShot({ shot }) {
+      const tone = shot.confidence === 'high' ? 'green' : shot.confidence === 'low' ? 'red' : 'orange';
+      return h('div', { className: 'rf-row', style: { gridTemplateColumns: '48px minmax(0,1fr) 92px' } },
+        h('code', null, `#${shot.order + 1}`),
+        h('div', null,
+          h('p', null, `${shot.layout} · ${shot.sources.map((source) => `${source.id}${source.in === undefined ? '' : `@${source.in}`}`).join(' / ')}`),
+          h('p', { className: 'rf-row-sub' }, shot.rationale)),
+        h(Chip, { tone }, shot.confidence === 'high' ? '有把握' : shot.confidence === 'low' ? '需确认' : '一般'));
+    }
+
+    function ProposalChapter({ chapter, shots, approved, busy, onApprove }) {
+      return h('div', { className: 'rf-card', style: { gap: 6 } },
+        h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+          h('div', null,
+            h('b', null, `${String(chapter.index + 1).padStart(2, '0')} ${chapter.name}`),
+            h('p', { className: 'rf-muted', style: { marginTop: 2 } }, `${chapter.lines} 句 · ${chapter.shotCount} 镜 · ${chapter.confidence === 'high' ? '证据充分' : chapter.confidence === 'low' ? '有低置信镜头' : '可用'}`)),
+          approved
+            ? h(Chip, { tone: 'green' }, '已通过')
+            : h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: () => onApprove(chapter.index) }, '通过本章')),
+        shots.map((shot) => h(ProposalShot, { key: `${shot.order}-${shot.line}`, shot })));
+    }
+
+    function StoryboardTab({ detail, plan, busy, onSave, proposal, onApproveChapter, onApproveAll, onRedraft }) {
+      const [showJson, setShowJson] = React.useState(false);
+      const [text, setText] = React.useState(detail.storyboard);
+      const dirty = text !== detail.storyboard;
+      let parseError = '';
+      try { JSON.parse(text); } catch (error) { parseError = error.message; }
+      const pending = proposal && proposal.status !== 'approved';
+      const approved = new Set((proposal && proposal.approvedChapters) || []);
+      return h('div', { style: { display: 'grid', gap: 14 } },
+        pending
+          ? h('div', { className: 'rf-card' },
+            h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+              h('div', null,
+                h('h3', null, '分镜提案'),
+                h('p', { className: 'rf-muted' }, proposal.summary)),
+              h('div', { className: 'rf-actions' },
+                h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onApproveAll }, '全部通过'),
+                h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onRedraft }, '重新提案'))),
+            proposal.exceptions && proposal.exceptions.length
+              ? h('div', null,
+                h('p', { className: 'rf-muted' }, '需要你看一眼：'),
+                h('ul', { className: 'rf-check-list' }, proposal.exceptions.map((item, index) => h('li', { key: index, className: 'rf-check', 'data-status': 'warn' },
+                  h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+                  h('div', null, h('b', null, item.chapterName || '全片'), h('span', null, item.reason))))))
+              : null,
+            proposal.chapters.map((chapter) => h(ProposalChapter, {
+              key: chapter.index,
+              chapter,
+              shots: proposal.shots.filter((shot) => shot.chapterIndex === chapter.index).sort((left, right) => left.order - right.order),
+              approved: approved.has(chapter.index),
+              busy,
+              onApprove: onApproveChapter,
+            })))
+          : null,
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, '分镜'),
+            h('div', { className: 'rf-actions' },
+              proposal && proposal.status === 'approved'
+                ? h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onRedraft }, '重新提案')
+                : null,
+              h('button', { className: 'rf-button', type: 'button', onClick: () => setShowJson((value) => !value) }, showJson ? '收起 JSON' : '高级：编辑 JSON'),
+              h('span', { className: 'rf-muted' }, dirty ? '有未保存改动' : '已保存'))),
+          proposal && proposal.status === 'approved' ? h('p', { className: 'rf-notice' }, '分镜已确认。改稿或改素材后可以重新提案。') : null,
+          showJson
+            ? h('div', null,
+              h('p', { className: 'rf-muted' }, 'shots 按口播顺序排列；每章首镜必须绑定该章第一句。'),
+              parseError ? h('p', { className: 'rf-error' }, `JSON 格式错误：${parseError}`) : null,
+              h('textarea', {
+                className: 'rf-textarea',
+                'data-code': 'true',
+                value: text,
+                spellCheck: false,
+                onChange: (event) => setText(event.target.value),
+              }),
+              h('div', { className: 'rf-actions' },
+                h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || !dirty || Boolean(parseError), onClick: () => onSave('Storyboard', text) }, busy ? '保存中…' : '保存并校验')))
+            : h('p', { className: 'rf-muted' }, plan.shots.length ? `当前已确认 ${plan.shots.length} 个镜头。` : '还没有确认的镜头。')),
+        h('div', { className: 'rf-card' },
+          h('h3', null, '镜头'),
+          plan.shots.length === 0
+            ? h('p', { className: 'rf-muted' }, '还没有镜头。生成提案或直接编辑 JSON 后，这里会列出引擎实际会编译的镜头。')
+            : h('table', { className: 'rf-table' },
+              h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, '句'), h('th', null, '版式'), h('th', null, '素材'))),
+              h('tbody', null, plan.shots.map((shot) => h('tr', { key: shot.index },
+                h('td', null, shot.index),
+                h('td', null, h('code', null, shot.line)),
+                h('td', null, shot.layout),
+                h('td', null, Array.isArray(shot.sources)
+                  ? shot.sources.map((source) => (typeof source === 'string' ? source : source?.id)).filter(Boolean).join(' / ')
+                  : '')))))));
+    }
+
+
+    function PlannedStage({ title, summary, items }) {
+      return h('div', { className: 'rf-card' },
+        h('h3', null, title),
+        h('p', { className: 'rf-muted' }, summary),
+        h('ul', { className: 'rf-check-list' }, items.map((item) => h('li', { className: 'rf-check', 'data-status': 'warn', key: item },
+          h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+          h('div', null, h('b', null, item), h('span', null, '下一阶段接入'))))));
+    }
+
+    function MetaPanel({ detail, busy, onSave, onClose }) {
+      const episode = detail.episode;
+      const [form, setForm] = React.useState({
+        title: episode.title,
+        subtitle: episode.subtitle || '',
+        summary: episode.summary || '',
+        accent: episode.accent,
+        coverAt: episode.coverAt,
+        tail: episode.tail,
+      });
+      const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+      return h('div', { className: 'rf-card' },
+        h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+          h('h3', null, '本期设置'),
+          h('button', { className: 'rf-button', type: 'button', onClick: onClose }, '收起')),
+        h('p', { className: 'rf-muted' }, '标题与副标题会用在封面和发布草稿上；主题色用于标注与强调；片尾留白影响最后一章的时长。'),
+        h('div', { className: 'rf-grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' } },
+          h('div', { className: 'rf-field' }, h('label', null, '标题'), h('input', { className: 'rf-input', value: form.title, onChange: (event) => update('title', event.target.value) })),
+          h('div', { className: 'rf-field' }, h('label', null, '副标题'), h('input', { className: 'rf-input', value: form.subtitle, onChange: (event) => update('subtitle', event.target.value) })),
+          h('div', { className: 'rf-field' }, h('label', null, '主题色'), h('input', { className: 'rf-input', value: form.accent, onChange: (event) => update('accent', event.target.value) })),
+          h('div', { className: 'rf-field' }, h('label', null, '封面选帧（秒）'), h('input', { className: 'rf-input', type: 'number', min: 0, step: 0.5, value: form.coverAt, onChange: (event) => update('coverAt', Number(event.target.value)) })),
+          h('div', { className: 'rf-field' }, h('label', null, '片尾留白（秒）'), h('input', { className: 'rf-input', type: 'number', min: 0, max: 10, step: 0.1, value: form.tail, onChange: (event) => update('tail', Number(event.target.value)) }))),
+        h('div', { className: 'rf-field' }, h('label', null, '发布摘要'), h('textarea', { className: 'rf-textarea', style: { minHeight: 80 }, value: form.summary, onChange: (event) => update('summary', event.target.value) })),
+        h('div', { className: 'rf-actions' },
+          h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy, onClick: () => onSave(form) }, busy ? '保存中…' : '保存设置')));
+    }
+
+    function EnvPanel({ api, onClose }) {
+      const [state, setState] = React.useState({ loading: true, data: null, error: '' });
+      const load = React.useCallback(() => {
+        setState({ loading: true, data: null, error: '' });
+        api('checkEnvironment')
+          .then((data) => setState({ loading: false, data, error: '' }))
+          .catch((cause) => setState({ loading: false, data: null, error: cause.message }));
+      }, [api]);
+      React.useEffect(() => { load(); }, [load]);
+      return h('div', { className: 'rf-card' },
+        h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+          h('h3', null, '制作环境'),
+          h('div', { className: 'rf-actions' },
+            h('button', { className: 'rf-button', type: 'button', onClick: load }, '重新检查'),
+            h('button', { className: 'rf-button', type: 'button', onClick: onClose }, '收起'))),
+        state.loading ? h('p', { className: 'rf-muted' }, '正在检查…') : null,
+        state.error ? h('p', { className: 'rf-error' }, state.error) : null,
+        state.data ? h('ul', { className: 'rf-check-list' }, state.data.checks.map((check) => h('li', { key: check.id, className: 'rf-check', 'data-status': check.status },
+          h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+          h('div', null,
+            h('b', null, `${check.label}：${check.value}`),
+            check.fix ? h('span', null, check.fix) : null)))) : null,
+        state.data ? h('p', { className: 'rf-muted' }, state.data.renderReady ? '出片依赖已就绪。' : '出片依赖尚未齐备；编辑不受影响。') : null);
+    }
+
+    function StudioPage(props) {
+      const api = useApi();
+      const [episodeId, setEpisodeId] = React.useState(activeEpisodeId || (lastEpisodes[0] && lastEpisodes[0].id) || null);
+      const [episodes, setEpisodes] = React.useState(lastEpisodes.length ? lastEpisodes : null);
+      const [detail, setDetail] = React.useState(null);
+      const [plan, setPlan] = React.useState(null);
+      const [stage, setStage] = React.useState('storyboard');
+      const [error, setError] = React.useState('');
+      const [notice, setNotice] = React.useState('');
+      const [busy, setBusy] = React.useState(false);
+      const [showMeta, setShowMeta] = React.useState(false);
+      const [showEnv, setShowEnv] = React.useState(false);
+      const [media, setMedia] = React.useState(null);
+      const [mediaError, setMediaError] = React.useState('');
+      const [analyzing, setAnalyzing] = React.useState(false);
+      const [uploading, setUploading] = React.useState(0);
+      const [voice, setVoice] = React.useState(null);
+      const [uploadingVoice, setUploadingVoice] = React.useState(null);
+      const [run, setRun] = React.useState(null);
+      const [video, setVideo] = React.useState(null);
+      const [previewImage, setPreviewImage] = React.useState(null);
+      const [chapter, setChapter] = React.useState('h1');
+      const [covers, setCovers] = React.useState({});
+      const [lastProduce, setLastProduce] = React.useState(null);
+      const [archive, setArchive] = React.useState(null);
+      const [archiveCheck, setArchiveCheck] = React.useState(null);
+      const [proposal, setProposal] = React.useState(null);
+      const [voiceAccount, setVoiceAccount] = React.useState(null);
+      const [advanced, setAdvanced] = React.useState(false);
+
+      React.useEffect(() => {
+        api('voiceAccount').then(setVoiceAccount).catch(() => {});
+      }, [api]);
+
+      React.useEffect(() => {
+        api('listEpisodes')
+          .then((rows) => {
+            lastEpisodes = rows;
+            setEpisodes(rows);
+            if (!episodeId && rows.length) setEpisodeId(rows[0].id);
+          })
+          .catch((cause) => setError(cause.message));
+      }, [api]);
+
+      const load = React.useCallback(async (id) => {
+        if (!id) return;
+        const data = await api('getEpisode', { id });
+        setDetail(data);
+        setPlan(data.plan);
+        setProposal(data.proposal ?? null);
+        setError('');
+        return data;
+      }, [api]);
+
+      React.useEffect(() => {
+        if (!episodeId) return;
+        let alive = true;
+        setBusy(true);
+        setMedia(null);
+        setVoice(null);
+        setRun(null);
+        setVideo(null);
+        setPreviewImage(null);
+        setChapter('h1');
+        setCovers({});
+        setArchive(null);
+        setArchiveCheck(null);
+        setLastProduce(null);
+        setProposal(null);
+        setAdvanced(false);
+        setStage('storyboard');
+        load(episodeId)
+          .catch((cause) => { if (alive) setError(cause.message); })
+          .finally(() => { if (alive) setBusy(false); });
+        return () => { alive = false; };
+      }, [episodeId, load]);
+
+      const loadMedia = React.useCallback(async () => {
+        if (!episodeId) return;
+        setAnalyzing(true);
+        setMediaError('');
+        try {
+          const result = await api('episodeMedia', { id: episodeId });
+          setMedia(result.media);
+        } catch (cause) {
+          setMediaError(cause.message);
+        } finally {
+          setAnalyzing(false);
+        }
+      }, [api, episodeId]);
+
+      const loadVoice = React.useCallback(async () => {
+        if (!episodeId) return;
+        try {
+          setVoice(await api('voiceStatus', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      }, [api, episodeId]);
+
+      const loadVideo = React.useCallback(async () => {
+        if (!episodeId) return;
+        try {
+          const data = await api('readMedia', { id: episodeId, kind: 'video' });
+          setVideo(`data:${data.mediaType};base64,${data.data}`);
+        } catch (cause) {
+          setError(cause.message);
+        }
+      }, [api, episodeId]);
+
+      React.useEffect(() => {
+        if (stage === 'evidence' && detail && media === null && !analyzing) void loadMedia();
+      }, [stage, detail, media, analyzing, loadMedia]);
+
+      // Voice status is cheap (a few file stats) and the header depends on it,
+      // so load it with the episode instead of waiting for the voice tab.
+      React.useEffect(() => {
+        if (detail && voice === null) void loadVoice();
+      }, [detail, voice, loadVoice]);
+
+      React.useEffect(() => {
+        if (!run || !['queued', 'running', 'cancelling'].includes(run.status)) return undefined;
+        const timer = setInterval(() => {
+          api('runStatus', { runId: run.id })
+            .then((next) => {
+              setRun(next);
+              if (next.kind === 'preview' && next.status === 'succeeded' && next.result) {
+                void api('previewImage', { id: episodeId, chapter: next.result.chapter })
+                  .then((result) => setPreviewImage(result.image))
+                  .catch((cause) => setError(cause.message));
+              }
+              if (next.kind === 'produce' && next.status === 'succeeded') {
+                setLastProduce(next.result);
+                void load(episodeId);
+                void loadVideo();
+              }
+              if (next.kind === 'draft' && next.status === 'succeeded') {
+                setProposal(next.result.proposal);
+                void load(episodeId);
+                setStage('storyboard');
+                setNotice('分镜草案已生成，请逐章确认。');
+              }
+              if (next.kind === 'voice' && next.status === 'succeeded') {
+                if (next.result && next.result.errors && next.result.errors.length) {
+                  setError(`还有 ${next.result.errors.length} 句配音失败：${next.result.errors[0].message}`);
+                } else {
+                  setNotice('配音已生成。');
+                }
+                void loadVoice();
+                void load(episodeId);
+              }
+              if (next.kind === 'production' && next.status === 'succeeded') {
+                setLastProduce(next.result);
+                setNotice('成片完成，验收结果已更新。');
+                void load(episodeId);
+                void loadVideo();
+              }
+              if (next.status === 'failed' && next.error) setError(next.error);
+              if (next.kind === 'covers' && next.status === 'succeeded') {
+                (async () => {
+                  const loaded = {};
+                  for (const name of ['16比9', '4比3', '3比4']) {
+                    try {
+                      const cover = await api('readCover', { id: episodeId, name });
+                      loaded[name] = `data:${cover.mediaType};base64,${cover.data}`;
+                    } catch { /* one missing ratio should not hide the others */ }
+                  }
+                  setCovers(loaded);
+                })();
+              }
+              if (next.kind === 'archive' && next.status === 'succeeded') setArchive(next.result);
+            })
+            .catch((cause) => setError(cause.message));
+        }, 1500);
+        return () => clearInterval(timer);
+      }, [run, api, episodeId, load, loadVideo]);
+
+      const save = async (kind, value, payloadKey) => {
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+          const request = { id: episodeId, expectedRevision: detail.episode.revision };
+          request[payloadKey] = value;
+          const method = kind === 'Episode' ? 'updateEpisode' : `save${kind}`;
+          await api(method, request);
+          await load(episodeId);
+          setNotice('已保存，并重新检查过这一期。');
+        } catch (cause) {
+          const message = cause.message;
+          if (/已在别处修改/u.test(message)) await load(episodeId).catch(() => {});
+          setError(message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const uploadMedia = async (file) => {
+        setUploading(0.01);
+        setMediaError('');
+        try {
+          const begin = await api('beginUpload', { id: episodeId, name: file.name, size: file.size });
+          const limit = begin.chunkLimit || 4 * 1024 * 1024;
+          for (let offset = 0; offset < file.size; offset += limit) {
+            const bytes = await file.slice(offset, Math.min(file.size, offset + limit)).arrayBuffer();
+            await api('putUpload', { id: episodeId, uploadId: begin.uploadId, data: toBase64(bytes) });
+            setUploading(Math.min(1, (offset + limit) / file.size));
+          }
+          const result = await api('finishUpload', { id: episodeId, uploadId: begin.uploadId });
+          setMedia(result.media);
+          setUploading(0);
+          await load(episodeId);
+        } catch (cause) {
+          setUploading(0);
+          setMediaError(cause.message);
+        }
+      };
+
+      const analyze = async () => {
+        setAnalyzing(true);
+        setMediaError('');
+        try {
+          const result = await api('analyzeEpisode', { id: episodeId });
+          setMedia(result.media);
+          await load(episodeId);
+        } catch (cause) {
+          setMediaError(cause.message);
+        } finally {
+          setAnalyzing(false);
+        }
+      };
+
+      const uploadVoice = async (stableId, file) => {
+        setUploadingVoice(stableId);
+        setError('');
+        try {
+          const data = toBase64(await file.arrayBuffer());
+          setVoice(await api('uploadVoice', { id: episodeId, stableId, data }));
+        } catch (cause) {
+          setError(cause.message);
+        } finally {
+          setUploadingVoice(null);
+        }
+      };
+
+      const deleteVoice = async (stableId) => {
+        setError('');
+        try {
+          setVoice(await api('deleteVoice', { id: episodeId, stableId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const saveNumbers = async (entries) => {
+        setBusy(true);
+        setError('');
+        try {
+          const result = await api('saveNumbers', {
+            id: episodeId,
+            entries,
+            expectedRevision: detail.episode.revision,
+          });
+          setDetail((current) => ({ ...current, episode: result.episode, plan: result.plan }));
+          setPlan(result.plan);
+          setNotice('数字来源已更新。');
+        } catch (cause) {
+          setError(cause.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const startMaking = async () => {
+        setError('');
+        setNotice('');
+        try {
+          setRun(await api('startDraft', { id: episodeId }));
+          setStage('storyboard');
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const approveChapter = async (chapterIndex) => {
+        setError('');
+        try {
+          const result = await api('approveChapter', {
+            id: episodeId,
+            chapterIndex,
+            expectedRevision: detail.episode.revision,
+          });
+          setProposal(result.proposal);
+          setDetail((current) => ({ ...current, episode: result.episode, plan: result.plan }));
+          setPlan(result.plan);
+          if (result.proposal.status === 'approved') setNotice('分镜已确认，可以生成配音并出片。');
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const approveAll = async () => {
+        setError('');
+        try {
+          const result = await api('approveAll', { id: episodeId, expectedRevision: detail.episode.revision });
+          setProposal(result.proposal);
+          setDetail((current) => ({ ...current, episode: result.episode, plan: result.plan }));
+          setPlan(result.plan);
+          setNotice('分镜已全部确认，可以生成配音并出片。');
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const generateVoice = async () => {
+        setError('');
+        setNotice('');
+        try {
+          setRun(await api('startVoiceover', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const continueProduction = async () => {
+        setError('');
+        setNotice('');
+        setVideo(null);
+        try {
+          setRun(await api('continueProduction', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const makeCovers = async () => {
+        setError('');
+        try {
+          setRun(await api('buildCovers', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const makeArchive = async () => {
+        setError('');
+        setArchiveCheck(null);
+        try {
+          setRun(await api('archiveEpisode', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const verifyArchive = async () => {
+        setError('');
+        try {
+          setArchiveCheck(await api('checkArchive', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const produce = async () => {
+        setError('');
+        setNotice('');
+        setVideo(null);
+        setPreviewImage(null);
+        try {
+          setRun(await api('produce', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const previewChapter = async (target) => {
+        setError('');
+        setPreviewImage(null);
+        try {
+          setRun(await api('previewChapter', { id: episodeId, chapter: target }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const cancelRun = async () => {
+        if (!run) return;
+        try {
+          setRun(await api('cancelRun', { runId: run.id }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      if (!episodeId) {
+        return h('section', { className: 'rf-page' },
+          h('header', { className: 'rf-top' }, h('div', null, h('h1', null, '制片台'), h('p', null, '先选一期。'))),
+          h('div', { className: 'rf-empty' },
+            h('strong', null, '还没有可制作的剧集'),
+            h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', onClick: () => props.openPackMenu && props.openPackMenu('episodes') }, '去剧集新建')));
+      }
+
+      if (!detail || !plan) {
+        return h('section', { className: 'rf-page' },
+          h('header', { className: 'rf-top' }, h('div', null, h('h1', null, '制片台'), h('p', null, '正在读取…'))),
+          error ? h('p', { className: 'rf-error' }, error) : null);
+      }
+
+      const stages = plan.stages.map((item) => {
+        if (item.id === 'voice') {
+          return {
+            ...item,
+            state: voice ? (voice.complete ? 'ready' : 'issues') : item.state,
+            detail: voice ? `${voice.voiced}/${voice.total} 句已配音` : item.detail,
+          };
+        }
+        if (item.id === 'cut') {
+          const produced = lastProduce || (detail.delivery && detail.delivery.pass ? detail.delivery : null);
+          const produceRun = run && (run.kind === 'produce' || run.kind === 'production') ? run : null;
+          const failed = produceRun && produceRun.status === 'failed';
+          return {
+            ...item,
+            state: produced && produced.pass ? 'ready' : failed ? 'issues' : item.state,
+            detail: produced && produced.pass ? `${Number(produced.duration || 0).toFixed(1)}s · 验收通过` : produceRun ? '制作中' : '还未出片',
+          };
+        }
+        return item;
+      });
+      const next = stages.find((item) => item.state !== 'ready') || stages[stages.length - 1];
+      const allReady = stages.every((item) => item.state === 'ready');
+      const errors = plan.diagnostics.filter((item) => item.level === 'error');
+      const running = run && ['queued', 'running', 'cancelling'].includes(run.status);
+      const storyboardPending = proposal && proposal.status !== 'approved';
+      const hasStoryboard = plan.shots.length > 0;
+      const unresolvedNumbers = (plan.summary.numbers && plan.summary.numbers.unresolved) || 0;
+      let primary = null;
+      if (!plan.rows.length) primary = { label: '写口播稿', action: () => { setAdvanced(true); setStage('script'); } };
+      else if (storyboardPending) primary = { label: '确认分镜提案', action: () => setStage('storyboard') };
+      else if (!hasStoryboard) primary = { label: '开始制作', action: startMaking };
+      else if (unresolvedNumbers > 0) primary = { label: `补 ${unresolvedNumbers} 个数字来源`, action: () => { setAdvanced(true); setStage('evidence'); } };
+      else if (!voice || !voice.complete) primary = voiceAccount && !voiceAccount.authenticated
+        ? { label: '登录 LWB 后配音', action: () => setStage('voice') }
+        : { label: '生成配音并出片', action: continueProduction };
+      else if (!(lastProduce && lastProduce.pass) && !(detail.delivery && detail.delivery.pass)) primary = { label: '出片', action: produce };
+      const tab = (id) => {
+        if (id === 'script') return h(ScriptTab, { key: `s-${detail.episode.revision}`, detail, plan, busy, onSave: (kind, value) => save(kind, value, 'text') });
+        if (id === 'evidence') {
+          return h(EvidenceTab, {
+            key: `e-${detail.episode.revision}`,
+            detail,
+            plan,
+            busy,
+            media,
+            mediaError,
+            analyzing,
+            uploading,
+            onSave: (kind, value) => save(kind, value, 'source'),
+            onAnalyze: analyze,
+            onUpload: uploadMedia,
+            onSaveNumbers: saveNumbers,
+          });
+        }
+        if (id === 'storyboard') {
+          return h(StoryboardTab, {
+            key: `b-${detail.episode.revision}`,
+            detail,
+            plan,
+            busy: busy || running,
+            onSave: (kind, value) => save(kind, value, 'source'),
+            proposal,
+            onApproveChapter: approveChapter,
+            onApproveAll: approveAll,
+            onRedraft: startMaking,
+          });
+        }
+        if (id === 'voice') {
+          return h(VoiceTab, {
+            plan,
+            voice,
+            busy,
+            uploadingId: uploadingVoice,
+            onUpload: uploadVoice,
+            onDelete: deleteVoice,
+            onRefresh: () => {
+              void loadVoice();
+              api('voiceAccount').then(setVoiceAccount).catch(() => {});
+            },
+            account: voiceAccount,
+            onGenerate: generateVoice,
+            onSmoke: () => api('testVoice', { id: episodeId }),
+            run,
+            onCancel: cancelRun,
+          });
+        }
+        return h(CutTab, {
+          detail,
+          plan,
+          voice,
+          run,
+          previewImage,
+          video,
+          chapter,
+          setChapter,
+          busy: running,
+          onProduce: produce,
+          onCancel: cancelRun,
+          onPreview: previewChapter,
+          onLoadVideo: loadVideo,
+          covers,
+          archive,
+          archiveCheck,
+          onCovers: makeCovers,
+          onArchive: makeArchive,
+          onCheckArchive: verifyArchive,
+        });
+      };
+
+      return h('section', { className: 'rf-page' },
+        h('header', { className: 'rf-top' },
+          h('div', { style: { minWidth: 0 } },
+            h('div', { className: 'rf-actions' },
+              h('button', { className: 'rf-button', type: 'button', onClick: () => props.openPackMenu && props.openPackMenu('episodes') }, '← 剧集')),
+            h('h1', { style: { marginTop: 8 } }, `${detail.episode.number} · ${detail.episode.title}`),
+            h('p', null, `${plan.summary.chapters} 章 · ${plan.summary.lines} 句 · ${plan.summary.shots} 镜 · 最近保存 ${ago(detail.episode.updatedAt)}`)),
+          h('div', { className: 'rf-actions' },
+            running ? h(Chip, { tone: 'orange' }, `任务：${run.phase}`) : null,
+            primary ? h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: running || busy, onClick: primary.action }, primary.label) : null,
+            h(Chip, { tone: errors.length ? 'red' : allReady ? 'green' : 'blue' }, errors.length ? `${errors.length} 个问题` : allReady ? '可交付' : `下一步：${next.label}`),
+            h('select', {
+              className: 'rf-select',
+              style: { width: 210 },
+              value: episodeId,
+              onChange: (event) => { setEpisodeId(event.target.value); activeEpisodeId = event.target.value; },
+            }, (episodes || []).map((episode) => h('option', { key: episode.id, value: episode.id }, `${episode.number} · ${episode.title}`))),
+            h('button', { className: 'rf-button', type: 'button', onClick: () => {
+              const next = !advanced;
+              setAdvanced(next);
+              if (!next && ['script', 'evidence'].includes(stage)) setStage('storyboard');
+            } }, advanced ? '退出高级' : '高级模式'),
+            h('button', { className: 'rf-button', type: 'button', onClick: () => setShowEnv((value) => !value) }, '环境'),
+            h('button', { className: 'rf-button', type: 'button', onClick: () => setShowMeta((value) => !value) }, '设置'))),
+        error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
+        notice ? h('p', { className: 'rf-notice' }, notice) : null,
+        showEnv ? h(EnvPanel, { api, onClose: () => setShowEnv(false) }) : null,
+        showMeta ? h(MetaPanel, { detail, busy, onSave: (form) => save('Episode', form, 'patch'), onClose: () => setShowMeta(false) }) : null,
+        !hasStoryboard && !storyboardPending
+          ? h('div', { className: 'rf-card' },
+            h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+              h('div', null,
+                h('h3', null, primary ? primary.label : '开始制作'),
+                h('p', { className: 'rf-muted' }, plan.rows.length
+                  ? '稿子已就位。Agent 会分析素材、自动打点并给出一版分镜草案；你只需要逐章确认。'
+                  : '先保存口播稿，再上传素材；其余交给 Agent。')),
+              primary ? h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: running || busy, onClick: primary.action }, primary.label) : null))
+          : null,
+        h(StageRail, { stages: advanced ? stages : stages.filter((item) => ['storyboard', 'voice', 'cut'].includes(item.id)), active: stage, onSelect: setStage }),
+        h('div', { className: 'rf-layout' },
+          h('div', null, tab(stage)),
+          h('aside', { className: 'rf-rail' },
+            h('div', { className: 'rf-card' },
+              h('h3', null, '诊断'),
+              h('p', { className: 'rf-muted' }, '硬问题会阻止出片；提示只是需要确认。'),
+              h(Diagnostics, { items: plan.diagnostics })),
+            plan.numbers && plan.numbers.length
+              ? h('div', { className: 'rf-card' },
+                h('h3', null, `数字待核 · ${plan.numbers.length}`),
+                h('ul', { className: 'rf-check-list' }, plan.numbers.slice(0, 12).map((item) => h('li', { key: item.stableId, className: 'rf-check', 'data-status': 'warn' },
+                  h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+                  h('div', null, h('b', null, item.text), h('span', null, `${item.chapter} · ${item.stableId}`))))))
+              : null,
+            h('div', { className: 'rf-card' },
+              h('h3', null, '下一步'),
+              h('p', { className: 'rf-muted' }, next.state === 'ready' ? '所有阶段都就绪了。' : `${next.label}：${next.detail}`),
+              h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', onClick: () => setStage(next.id) }, `打开${next.label}`)))));
+    }
+
+
+    /* ---------------------------------------------------------------- 素材库 */
+
+    function LibraryPage() {
+      const api = useApi();
+      const [state, setState] = React.useState({ loading: true, data: null, error: '' });
+      const [source, setSource] = React.useState('');
+      const [run, setRun] = React.useState(null);
+      const [report, setReport] = React.useState(null);
+      const [error, setError] = React.useState('');
+
+      const load = React.useCallback(() => {
+        setState((current) => ({ ...current, loading: true }));
+        api('library')
+          .then((data) => setState({ loading: false, data, error: '' }))
+          .catch((cause) => setState({ loading: false, data: null, error: cause.message }));
+      }, [api]);
+
+      React.useEffect(() => { load(); }, [load]);
+
+      React.useEffect(() => {
+        if (!run || !['queued', 'running', 'cancelling'].includes(run.status)) return undefined;
+        const timer = setInterval(() => {
+          api('runStatus', { runId: run.id })
+            .then((next) => {
+              setRun(next);
+              if (next.status === 'succeeded' || next.status === 'failed') {
+                setReport(next.result || (next.error ? { error: next.error } : null));
+                if (next.status === 'succeeded') load();
+              }
+            })
+            .catch((cause) => setError(cause.message));
+        }, 1500);
+        return () => clearInterval(timer);
+      }, [run, api, load]);
+
+      const startImport = async () => {
+        if (!source.trim()) return;
+        setError('');
+        setReport(null);
+        try {
+          setRun(await api('importLibrary', { sourcePath: source.trim() }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const audit = async () => {
+        setError('');
+        try {
+          setReport(await api('auditLibrary'));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const importing = run && ['queued', 'running', 'cancelling'].includes(run.status);
+
+      return h('section', { className: 'rf-page' },
+        h('header', { className: 'rf-top' },
+          h('div', null,
+            h('h1', null, '素材库'),
+            h('p', null, '按内容寻址保存录屏与图片；下一期能不能想起用它，取决于这里的标记和引用。')),
+          h('div', { className: 'rf-actions' },
+            h('span', { className: 'rf-chip' }, state.data ? `${state.data.count} 条` : '读取中'),
+            h('button', { className: 'rf-button', type: 'button', onClick: audit }, '审计'))),
+        error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
+        h('div', { className: 'rf-card' },
+          h('h3', null, '导入现有素材库'),
+          h('p', { className: 'rf-muted' }, '填现有素材库目录的绝对路径（含 catalog.json、原件、关键帧）。导入会逐条校验 sha256，重复内容只保留一份。'),
+          h('div', { className: 'rf-actions' },
+            h('input', {
+              className: 'rf-input',
+              style: { flex: 1 },
+              value: source,
+              placeholder: '/Users/…/00-公共素材库',
+              onChange: (event) => setSource(event.target.value),
+            }),
+            h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: importing || !source.trim(), onClick: startImport }, importing ? '导入中…' : '开始导入')),
+          importing ? h('p', { className: 'rf-muted' }, `${run.phase} · ${JSON.stringify((run.progress || []).slice(-1)[0] || {})}`) : null,
+          run && run.status === 'failed' ? h('p', { className: 'rf-error' }, run.error) : null,
+          report && report.imported !== undefined
+            ? h('p', { className: 'rf-notice' }, `导入完成：新增 ${report.imported}，复用 ${report.reused}，损坏 ${report.corrupt}，当前 ${report.total} 条。`)
+            : null,
+          report && report.total !== undefined && report.imported === undefined
+            ? h('div', null,
+              h('p', { className: report.problems.length ? 'rf-error' : 'rf-notice' }, `审计：${report.ok}/${report.total} 通过，${report.problems.length} 个问题。`),
+              report.problems && report.problems.length
+                ? h('ul', { className: 'rf-check-list' }, report.problems.slice(0, 10).map((item, index) => h('li', { key: index, className: 'rf-check', 'data-status': 'warn' },
+                  h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+                  h('div', null, h('b', null, item.id), h('span', null, item.reason)))))
+                : null)
+            : null,
+          state.data ? h('p', { className: 'rf-muted' }, `库目录：${state.data.libraryPath}`) : null),
+        state.loading ? h('p', { className: 'rf-muted' }, '正在读取素材库…') : null,
+        state.data && state.data.empty
+          ? h('div', { className: 'rf-empty' },
+            h('strong', null, '素材库还是空的'),
+            h('p', { className: 'rf-muted' }, '把现有素材库导入进来，或者在「制片台 → 证据」里上传本期录屏。'))
+          : state.data
+            ? h('div', { className: 'rf-lib' }, state.data.items.map((item) => h('article', { className: 'rf-lib-item', key: item.id },
+              h('strong', null, item.title || item.id),
+              h('span', { className: 'rf-episode-meta' },
+                h('span', null, item.kind === 'video' ? `${Number(item.duration || 0).toFixed(1)}s` : '图片'),
+                item.width ? h('span', null, `${item.width}×${item.height}`) : null,
+                item.origin ? h(Chip, { tone: 'orange' }, `旧期 · ${item.origin}`) : null,
+                item.usedBy && item.usedBy.length ? h('span', null, `已用于 ${item.usedBy.join('、')}`) : null),
+              Object.keys(item.marks || {}).length
+                ? h('span', { className: 'rf-muted' }, `标记：${Object.entries(item.marks).map(([name, at]) => `${name} ${at}s`).join(' · ')}`)
+                : h('span', { className: 'rf-muted' }, '还没有打点，分镜时只能按秒找。'))))
+            : null,
+      );
+    }
+
+
+    function apply(ctx) {
+      ctx.effect(() => {
+        const style = document.createElement('style');
+        style.dataset.plugin = '@scitiger-ai/lwb-review-film';
+        style.textContent = css;
+        document.head.append(style);
+        return () => style.remove();
+      }, 'review-film: styles');
+      ctx.effect(() => ctx.lwbPackClient.register({
+        packId: 'review-film',
+        pages: { episodes: EpisodesPage, studio: StudioPage, library: LibraryPage },
+      }), 'review-film: register pages');
+    }
+
+    exports.inject = ['lwbPackClient'];
+    exports.apply = apply;
+    return module.exports;
+  },
+});

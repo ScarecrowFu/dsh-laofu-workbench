@@ -1,0 +1,10 @@
+{
+  "鹈鹕竞速":[{"title":"鹈鹕竞速"},{"layout":"全屏"},{"layout":"左右"}],
+  "一粒种子":[{"title":"一粒种子"},{"zoom":1.06},{"layout":"擦除"}],
+  "买菜记账":[{"layout":"竖屏","zoom":1},{"layout":"竖屏","zoom":1},{"layout":"左右","zoom":1}],
+  "齐天大圣":[{"title":"素描齐天大圣"},{"zoom":1.15},{"layout":"左右"}],
+  "两层老宅":[{"title":"两层老宅"},{"zoom":1.1},{"layout":"左右"}],
+  "Blender":[{"title":"Blender"},{"layout":"全屏","zoom":1},{"layout":"左右"}],
+  "动画绘本":[{"title":"动画绘本"},{"zoom":1.04},{"zoom":1}],
+  "作品墙":[{"layout":"四格"},{"layout":"全屏"},{"layout":"全屏"}]
+}

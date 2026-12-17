@@ -58,6 +58,7 @@
     "@remotion/cli": "4.0.522",
     "@remotion/renderer": "4.0.522",
     "https-proxy-agent": "7.0.6",
+    "hyperframes": "0.10.28",
     "lucide-react": "0.468.0",
     "postcss": "8.5.28",
     "react": "19.2.3",

@@ -1,0 +1,43 @@
+{
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "mix": {
+    "voice": 0.9,
+    "music": 0.9,
+    "sfx": 0.8
+  },
+  "sfx": {
+    "dir": "assets/sfx",
+    "master": 0.6,
+    "minGap": 0.35,
+    "volume": {
+      "slam": 0.62,
+      "stamp": 0.75,
+      "cut": 0.42,
+      "whoosh": 0.36,
+      "pop": 0.42,
+      "tick": 0.45,
+      "roll": 0.5,
+      "type": 0.45,
+      "swipe": 0.4,
+      "bell": 0.34,
+      "riser": 0.28,
+      "warn": 0.34
+    },
+    "priority": [
+      "stamp",
+      "slam",
+      "roll",
+      "type",
+      "cut",
+      "whoosh",
+      "pop",
+      "swipe",
+      "tick",
+      "warn",
+      "bell",
+      "riser"
+    ]
+  }
+}
