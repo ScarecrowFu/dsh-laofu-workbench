@@ -199,7 +199,7 @@ window.__ModuleLoader__.load({
               continueEpisode ? h('article', { className: 'rf-card' },
                 h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
                   h('div', null,
-                    h('h2', null, `继续：${continueEpisode.number} · ${continueEpisode.title}`),
+                    h('h2', null, `继续：${continueEpisode.title}`),
                     h('p', { className: 'rf-muted' }, `${stageSummary(continueEpisode.summary)} · ${continueEpisode.summary?.lines ?? 0} 句 · ${continueEpisode.summary?.shots ?? 0} 个镜头`)),
                   h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', onClick: () => open(continueEpisode.id) }, '继续制作 →')),
                 h('p', { className: 'rf-muted' }, `最近修改 ${ago(continueEpisode.updatedAt)}`)) : null,
@@ -211,7 +211,7 @@ window.__ModuleLoader__.load({
                 onClick: () => open(episode.id),
               },
               h('span', { className: 'rf-episode-head' },
-                h('strong', null, `${episode.number} · ${episode.title}`),
+                h('strong', null, `${episode.title}`),
                 h(Chip, { tone: episode.summary?.issues > 0 ? 'red' : episode.summary?.ready ? 'green' : 'blue' },
                   episode.summary?.issues > 0 ? `${episode.summary.issues} 个问题` : episode.summary?.ready ? '可出片' : STAGE_LABEL[episode.summary?.stage] ?? '制作中')),
               h('span', { className: 'rf-episode-meta' },
@@ -717,7 +717,7 @@ window.__ModuleLoader__.load({
 
     function StudioPage(props) {
       const api = useApi();
-      const [episodeId, setEpisodeId] = React.useState(activeEpisodeId || (lastEpisodes[0] && lastEpisodes[0].id) || null);
+      const [episodeId, setEpisodeId] = React.useState(props.studioItem || activeEpisodeId || (lastEpisodes[0] && lastEpisodes[0].id) || null);
       const [episodes, setEpisodes] = React.useState(lastEpisodes.length ? lastEpisodes : null);
       const [detail, setDetail] = React.useState(null);
       const [plan, setPlan] = React.useState(null);
@@ -1237,7 +1237,7 @@ window.__ModuleLoader__.load({
           h('div', { style: { minWidth: 0 } },
             h('div', { className: 'rf-actions' },
               h('button', { className: 'rf-button', type: 'button', onClick: () => props.openPackMenu && props.openPackMenu('episodes') }, '← 剧集')),
-            h('h1', { style: { marginTop: 8 } }, `${detail.episode.number} · ${detail.episode.title}`),
+            h('h1', { style: { marginTop: 8 } }, `${detail.episode.title}`),
             h('p', null, `${plan.summary.chapters} 章 · ${plan.summary.lines} 句 · ${plan.summary.shots} 镜 · 最近保存 ${ago(detail.episode.updatedAt)}`)),
           h('div', { className: 'rf-actions' },
             running ? h(Chip, { tone: 'orange' }, `任务：${run.phase}`) : null,
@@ -1248,7 +1248,7 @@ window.__ModuleLoader__.load({
               style: { width: 210 },
               value: episodeId,
               onChange: (event) => { setEpisodeId(event.target.value); activeEpisodeId = event.target.value; },
-            }, (episodes || []).map((episode) => h('option', { key: episode.id, value: episode.id }, `${episode.number} · ${episode.title}`))),
+            }, (episodes || []).map((episode) => h('option', { key: episode.id, value: episode.id }, `${episode.title}`))),
             h('button', { className: 'rf-button', type: 'button', onClick: () => {
               const next = !advanced;
               setAdvanced(next);

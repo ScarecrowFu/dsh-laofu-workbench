@@ -135,7 +135,7 @@ export default class ReviewFilmStore {
         id,
         version: 1,
         number,
-        title: text ? text.slice(0, 120) : `${number} 未命名`,
+        title: text ? text.slice(0, 120) : '未命名视频',
         subtitle: '',
         summary: '',
         accent: '#5B7CFA',

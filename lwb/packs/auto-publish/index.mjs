@@ -1,3 +1,4 @@
+import { publishingStudio } from './studio.mjs'
 import manifest from './lwb-pack.json' with { type: 'json' }
 import { registerLwbPack } from '@scitiger-ai/lwb-pack-sdk'
 import AutoPublishGateway from './gateway.mjs'
@@ -47,6 +48,7 @@ export async function apply(ctx, config = {}) {
   ctx.provide('autoPublishRuns', runs)
   ctx.provide('autoPublishEngine', engine)
   ctx.provide('autoPublishAdapter', createAdapter({ ctx, packId: manifest.id }))
+  if (scope.studio) ctx.effect(() => scope.studio(publishingStudio(store, runs)), 'studio: register project actions')
   ctx.plugin(AutoPublishGateway)
   ctx.effect(() => registerLwbPack(ctx, manifest), 'auto-publish: register capability pack')
 }

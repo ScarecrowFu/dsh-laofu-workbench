@@ -58,6 +58,7 @@ export function normalizeTask(input, previous = null) {
   const task = {
     schemaVersion: 1,
     id: base.id,
+    instruction: text(input.instruction ?? base.instruction, 500),
     revision: base.revision,
     createdAt: base.createdAt,
     updatedAt: base.updatedAt,
@@ -81,7 +82,10 @@ export function normalizeTask(input, previous = null) {
     },
     publish: { confirmEachTime: input.publish?.confirmEachTime !== false },
   }
-  for (const ratio of ['16:9', '4:3', '3:4']) task.covers[ratio] = text(input.covers?.[ratio] ?? base.covers[ratio], 2000).trim()
+  for (const ratio of ['16:9', '4:3', '3:4', '9:16']) {
+    const file = text(input.covers?.[ratio] ?? base.covers[ratio], 2000).trim()
+    if (file) task.covers[ratio] = file
+  }
 
   for (const platform of PLATFORM_ORDER) {
     const rule = PLATFORMS[platform]

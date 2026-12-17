@@ -1,3 +1,4 @@
+import { filmStudio } from './studio.mjs'
 import { fileURLToPath } from 'node:url'
 import manifest from './lwb-pack.json' with { type: 'json' }
 import { registerLwbPack } from '@scitiger-ai/lwb-pack-sdk'
@@ -33,6 +34,7 @@ export async function apply(ctx, config = {}) {
     workspacePath: context.workspacePath,
     packRoot: PACK_ROOT,
   }))
+  if (scope.studio) ctx.effect(() => scope.studio(filmStudio(store)), 'studio: register project actions')
   ctx.plugin(ReviewFilmGateway)
   ctx.effect(() => registerLwbPack(ctx, manifest), 'review-film: register LWB capability pack')
 }

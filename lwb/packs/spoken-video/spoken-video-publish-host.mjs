@@ -569,3 +569,21 @@ export class SpokenVideoPublishHost {
     }
   }
 }
+
+/** Resolve only current, QC-approved media through the existing owner checks. */
+export async function deliveryForStudio(agent, detail) {
+  const { video, packaging, qc } = detail.artifacts
+  if (qc?.data?.passed !== true) throw new Error('请先完成成片质检。')
+  const root = await projectRootFor(agent, projectId(detail.id))
+  const content = packaging?.data?.content
+  const covers = {}
+  for (const [kind, ratio] of [['landscape', '16:9'], ['portrait', '9:16']]) {
+    const cover = packaging?.data?.covers?.[kind]
+    if (cover?.file) covers[ratio] = await safeTarget(root, cover.file)
+  }
+  return {
+    type: 'video', version: detail.revision, title: content?.title || detail.title,
+    path: await safeTarget(root, video.data.video.file), covers,
+    description: content?.description || content?.copy || '', tags: content?.tags || [],
+  }
+}

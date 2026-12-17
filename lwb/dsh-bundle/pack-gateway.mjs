@@ -30,6 +30,16 @@ export class LwbPackGateway extends TypertRemoteService {
     return { schemaVersion: 1, packs: this.ctx.lwbPackRegistry.list(), startup: this.ctx.lwbPackRuntime.status() }
   }
 
+  async studio() {
+    await this.ctx.lwbPackRuntime.settle()
+    return this.ctx.lwbPackServices.studio.overview()
+  }
+
+  async studioChange(request) {
+    await this.ctx.lwbPackRuntime.ready()
+    return this.ctx.lwbPackServices.studio.change(request)
+  }
+
   async clientGraph() {
     await this.ctx.lwbPackRuntime.ready()
     return this.ctx.clientModules.graph()
@@ -63,7 +73,7 @@ decorateRemote(LwbPackGateway.prototype, 'list', 'list')
 decorateRemote(LwbPackGateway.prototype, 'market', 'market')
 decorateRemote(LwbPackGateway.prototype, 'load', 'load')
 decorateRemote(LwbPackGateway.prototype, 'unload', 'unload')
-for (const method of ['clientGraph', 'visibility', 'clearData', 'unregisterWorkspace', 'executionStatus']) {
+for (const method of ['studio', 'studioChange', 'clientGraph', 'visibility', 'clearData', 'unregisterWorkspace', 'executionStatus']) {
   decorateRemote(LwbPackGateway.prototype, method, method)
 }
 

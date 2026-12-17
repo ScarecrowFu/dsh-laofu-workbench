@@ -226,9 +226,9 @@ window.__ModuleLoader__.load({
 
     /* ---------------------------------------------------------------- Publish */
 
-    function PublishPage({ openPackMenu }) {
+    function PublishPage({ openPackMenu, studioItem }) {
       const overview = useQuery('overview', undefined, '');
-      const [openId, setOpenId] = React.useState(null);
+      const [openId, setOpenId] = React.useState(studioItem || null);
       const [busy, setBusy] = React.useState(false);
       const [error, setError] = React.useState('');
 
@@ -463,7 +463,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ap-row' },
               h('input', {
                 className: 'ap-input', style: { flex: '1 1 320px' }, value: folder,
-                placeholder: '/Users/…/EP01', onChange: (event) => setFolder(event.target.value),
+                placeholder: '/Users/…/本期素材', onChange: (event) => setFolder(event.target.value),
               }),
               h('button', { type: 'button', className: 'lwb-plain-button', disabled: saving === 'folder', onClick: () => void fillFolder() }, saving === 'folder' ? '正在读…' : '读取并填充'))))
         : null;
@@ -626,6 +626,7 @@ window.__ModuleLoader__.load({
         error ? h('p', { className: 'ap-error' }, error) : null,
         note ? h('p', { className: 'ap-note' }, note) : null,
         blocking.length ? h('p', { className: 'ap-error' }, `还有 ${blocking.length} 项没解决，最快的一个：${blocking[0].message}`) : null,
+        draft.instruction && h('p', { className: 'ap-note' }, '原始要求 · ' + draft.instruction + '。请逐项核对平台和时间，未识别的要求需手动设置。'),
         stepVideo,
         stepCopy,
         stepCovers,

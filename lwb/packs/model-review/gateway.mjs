@@ -229,12 +229,12 @@ export class ModelReviewGateway extends LwbPackGateway {
         throw new Error(reason)
       }
       const recorded = await stats()
-      const fields = { sessionId: session.id, answer: finalAnswer, artifacts: await artifacts(), ...statsFields(recorded), completedAt: completedAt() }
+      const fields = { sessionId: session.id, answer: finalAnswer, artifacts: await artifacts(), firstStats: recorded.stats, ...statsFields(recorded), completedAt: completedAt() }
       if (finish.kind === 'completed') await this.ctx.modelReviewStore.updateRun(taskId, run.id, { status: 'succeeded', ...fields })
       else await this.ctx.modelReviewStore.updateRun(taskId, run.id, { status: finish.kind === 'cancelled' ? 'cancelled' : 'failed', ...fields, error: finish.message })
     } catch (error) {
       const recorded = await stats()
-      await this.ctx.modelReviewStore.updateRun(taskId, run.id, { status: 'failed', ...(session ? { sessionId: session.id } : {}), error: error instanceof Error ? error.message : String(error), artifacts: await artifacts(), ...statsFields(recorded), completedAt: completedAt() })
+      await this.ctx.modelReviewStore.updateRun(taskId, run.id, { status: 'failed', ...(session ? { sessionId: session.id } : {}), error: error instanceof Error ? error.message : String(error), artifacts: await artifacts(), firstStats: recorded.stats, ...statsFields(recorded), completedAt: completedAt() })
     } finally {
       if (session) await session.dispose().catch(() => {})
     }

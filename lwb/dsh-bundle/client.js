@@ -115,7 +115,7 @@ window.__ModuleLoader__.load({
 
     const defaultState = {
       baseContractVersion: BASE_CONTRACT_VERSION,
-      page: 'conversation',
+      page: 'studio',
       capabilityPage: null,
     };
 
@@ -147,7 +147,7 @@ window.__ModuleLoader__.load({
       const input = source && typeof source === 'object' ? source : {};
       return Object.assign(fallback, {
         baseContractVersion: BASE_CONTRACT_VERSION,
-        page: ['packs', 'settings', 'capability'].includes(input.page) ? input.page : fallback.page,
+        page: ['conversation', 'studio', 'packs', 'settings', 'capability'].includes(input.page) ? input.page : fallback.page,
         capabilityPage: typeof input.capabilityPage === 'string' ? input.capabilityPage : null,
         stateUpdatedAt: Number.isFinite(input.stateUpdatedAt) ? input.stateUpdatedAt : undefined,
       });
@@ -166,7 +166,7 @@ window.__ModuleLoader__.load({
         stateUpdatedAt: Number.isFinite(state.stateUpdatedAt) ? state.stateUpdatedAt : Date.now(),
         // The browser remembers where the user was; the Workbench does not keep a
         // server-side route, so this snapshot is the only place it can live.
-        page: ['packs', 'settings', 'capability'].includes(state.page) ? state.page : 'conversation',
+        page: ['conversation', 'studio', 'packs', 'settings', 'capability'].includes(state.page) ? state.page : 'conversation',
         capabilityPage: typeof state.capabilityPage === 'string' ? state.capabilityPage : null,
       };
     }
@@ -848,11 +848,11 @@ window.__ModuleLoader__.load({
       if (!response?.ok) throw new Error(response?.error?.message || '归档操作失败');
       return response.value;
     }
-    function navTo(page, capabilityPage) {
+    function navTo(page, capabilityPage, studioItem = null) {
       // Persisted, not transient: a reload returns to the page the user left,
       // which is also what re-reveals that page's capability group.
       if (page === 'conversation') clearConversationPanel();
-      updateProduct({ page, accountReturnRoute: null, capabilityPage: capabilityPage || null, mobileNavOpen: false, conversationPanelOpen: false });
+      updateProduct({ page, studioItem, accountReturnRoute: null, capabilityPage: capabilityPage || null, mobileNavOpen: false, conversationPanelOpen: false });
     }
     function showConversation(sessionId) {
       if (sessionId) services?.uiWorkspace?.openSession?.(sessionId);
@@ -863,6 +863,40 @@ window.__ModuleLoader__.load({
     }
 
     const css = `
+      .lwb-page:has(.studio-root) { width:100%;max-width:1360px;margin:0 auto; }
+      .lwb-page:has(.studio-root) > .lwb-page-intro {display:none}
+      .studio-root {display:grid;gap:24px;color:var(--lwb-ink);padding:8px 0 48px;line-height:1.6}
+      .studio-root h1,.studio-root h2,.studio-root p {margin:0}
+      .studio-root h1 {font-size:clamp(24px,2.3vw,34px);font-weight:650;letter-spacing:-.04em}
+      .studio-root h2 {font-size:17px;font-weight:650}
+      .studio-line,.studio-head {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+      .studio-head {justify-content:space-between;gap:16px}
+      .studio-head input {max-width:220px}
+      .studio-date,.studio-detail span,.studio-detail summary {font-size:13px;color:var(--lwb-muted)}
+      .studio-composer {border:1px solid var(--lwb-blue-line);border-radius:18px;padding:20px 24px;display:grid;gap:14px;background:linear-gradient(115deg,var(--lwb-surface) 55%,var(--lwb-blue-soft));box-shadow:0 8px 28px rgba(29,75,144,.06)}
+      .studio-composer:focus-within {border-color:var(--lwb-blue)}
+      .studio-composer textarea {width:100%;box-sizing:border-box;min-height:76px;resize:vertical;line-height:1.7;font:inherit;color:inherit}
+      .studio-composer>textarea {background:transparent;border:0;outline:none;font-size:16px}
+      .studio-field {display:grid;gap:5px;font-size:13px;color:var(--lwb-muted)}
+      .studio-layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(235px,28%);gap:28px;align-items:start}
+      .studio-stack {display:grid;gap:12px;min-width:0}
+      .studio-tab {cursor:pointer;font:inherit;font-size:13px;border:0;padding:6px 12px;border-radius:9px;background:transparent;color:var(--lwb-muted)}
+      .studio-tab:hover,.studio-tab[aria-pressed=true] {background:var(--lwb-blue-soft);color:var(--lwb-blue)}
+      .studio-tab[aria-pressed=true] {font-weight:650}
+      .studio-row,.studio-empty,.studio-tool,.studio-info {min-width:0;display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:17px;border:1px solid var(--lwb-line);border-radius:13px;background:var(--lwb-surface)}
+      .studio-tool {display:block;padding:14px 16px}
+      .studio-tool summary,.studio-detail summary {cursor:pointer}
+      .studio-tool summary {font-size:14px;font-weight:600}
+      .studio-tool .studio-line {margin-top:12px}
+      .studio-empty {text-align:center;flex-direction:column;padding:38px 20px;gap:10px}
+      .studio-empty p,.studio-detail p {color:var(--lwb-muted);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+      .studio-detail {flex:1 1 185px;min-width:0;display:grid;gap:2px;overflow-wrap:anywhere}
+      .studio-detail strong {font-size:15px}
+      .studio-mark {display:grid;place-items:center;flex:none;width:42px;height:46px;border-radius:10px;font-size:19px;background:var(--lwb-blue-soft);color:var(--lwb-blue)}
+      .studio-mark[data-type=idea] {background:var(--lwb-warm-soft);color:var(--lwb-warm)}
+      .studio-mark[data-type=video] {background:var(--lwb-green-soft);color:var(--lwb-green)}
+      @media(max-width:1020px){.studio-layout {grid-template-columns:minmax(0,1fr)}.studio-composer{padding:16px}.studio-root{gap:16px}}
+
       .lwb-task-model p { margin:0; line-height:1.6; } .lwb-task-model .lwb-field { display:grid; gap:8px; } .lwb-service-card { padding:18px; border:1px solid var(--lwb-line); border-radius:12px; background:var(--lwb-surface); display:grid; gap:12px; color:var(--lwb-ink); } .lwb-service-card p { margin:0; line-height:1.6; } .lwb-service-email { overflow-wrap:anywhere; color:var(--lwb-muted); } .lwb-service-card .lwb-account-metrics { display:grid; gap:16px; grid-template-columns:1fr 1fr; } .lwb-service-card .lwb-account-metrics > div { display:grid; gap:6px; min-width:0; } .lwb-service-card .lwb-account-metrics span { color:var(--lwb-muted); font-size:12px; } .lwb-service-card .lwb-account-metrics strong { overflow-wrap:anywhere; font-size:16px; } .lwb-account-return { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:15px 20px; } .lwb-account-return > span { color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.5; }
       :root {
         /* Type. One scale, used everywhere; a size outside it is a mistake. */
@@ -1221,6 +1255,7 @@ window.__ModuleLoader__.load({
         };
       }
       const pages = {
+        studio: { title: '工作室', hint: '', eyebrow: 'STUDIO', intro: '' },
         packs: { title: copy.packs, hint: '', intro: copy.packsIntro, eyebrow: 'CAPABILITY PACKS' },
         settings: { title: copy.settings, hint: '', intro: copy.settingsIntro, eyebrow: 'WORKBENCH' },
         capability: { title: copy.capability, hint: '', intro: copy.capabilityIntro, eyebrow: 'CAPABILITY PACK' },
@@ -1824,6 +1859,7 @@ window.__ModuleLoader__.load({
         ),
         h('nav', { className: 'lwb-nav-group', 'aria-label': copy.workbenchFeatures },
           wide && h('div', { className: 'lwb-nav-caption' }, copy.workbench),
+          navItem('studio', '工作室', '⌂'),
           navItem('conversation', copy.conversation, '◌'),
           navItem('packs', copy.packs, '▦'),
           navItem('settings', copy.settings, '⚙'),
@@ -1982,6 +2018,145 @@ window.__ModuleLoader__.load({
       // case behind.
       const priority = (pack) => Number.isFinite(pack.order) ? pack.order : 1000;
       return [...packs].sort((left, right) => priority(left) - priority(right));
+    }
+
+    function StudioHome() {
+      const { packs, phase } = usePackCatalog();
+      const [data, setData] = React.useState(null);
+      const [tab, setTab] = React.useState('全部');
+      const [query, setQuery] = React.useState('');
+      const [prompt, setPrompt] = React.useState('');
+      const [notice, setNotice] = React.useState('');
+      const [error, setError] = React.useState('');
+      const [editor, setEditor] = React.useState(null);
+      const [busy, setBusy] = React.useState(false);
+      const [limit, setLimit] = React.useState(10);
+      const ticket = React.useRef(0);
+      const reload = React.useCallback(async () => {
+        const n = ++ticket.current;
+        try {
+          const next = await packApi('lwbPacks')('studio');
+          if (ticket.current === n) { setData(next); setError(''); }
+        } catch (e) { if (ticket.current === n) setError(e.message); }
+      }, []);
+      React.useEffect(() => { if (phase !== 'pending') void reload(); }, [phase, reload, packs]);
+      const hasRunning = data?.sources.some(source => source.rows.some(row => row.type === 'running'));
+      React.useEffect(() => {
+        if (!hasRunning) return;
+        const timer = setInterval(() => { if (!document.hidden) void reload(); }, 7000);
+        return () => clearInterval(timer);
+      }, [hasRunning, reload]);
+      const btn = (label, onClick, primary = false, props = {}) => button(primary ? 'lwb-primary-button' : 'lwb-plain-button', label, onClick, { disabled: busy, ...props });
+      const open = (id, menu, item) => {
+        if (!packs.some(pack => pack.id === id && pack.menus.some(entry => entry.id === menu))) {
+          setError('所需工作区尚未加载，请先管理能力包。'); return;
+        }
+        navTo('capability', capabilityRoute(id, menu), item);
+      };
+      const change = async (request) => {
+        if (busy) return;
+        setBusy(true); setError('');
+        try {
+          const result = await packOperation('studioChange', { revision: data.revision, ...request });
+          setEditor(null); setNotice(''); setPrompt(''); setQuery(''); setTab('全部');
+          if (request.op === 'handoff') open(request.to, result.menu, result.id);
+          else await reload();
+        } catch (e) { setError(e.message); }
+        finally { setBusy(false); }
+      };
+      if (!data) return h('div', { className: 'studio-info' }, error || '正在读取工作室…', error && btn('重试', reload));
+      const actions = data.sources.flatMap(source => source.actions.map(action => ({ ...action, to: source.id })));
+      const items = [
+        ...data.briefs.map(row => ({ ...row, from: 'studio', type: 'idea', name: row.series || '灵感', status: row.archived ? '已归档' : '待策划' })),
+        ...data.sources.flatMap(source => source.rows.map(row => ({ ...row, from: source.id, name: source.name }))),
+      ].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+      const tabs = { '全部': () => true, '灵感与选题': row => row.type === 'idea', '制作': row => ['project','experiment','running'].includes(row.type), '成片': row => row.type === 'video', '发布': row => row.type === 'distribution', '归档': row => row.archived };
+      const filtered = items.filter(row => Boolean(row.archived) === (tab === '归档') && tabs[tab](row) &&
+        [row.name, row.title, row.note].some(t => t?.toLowerCase().includes(query.trim().toLowerCase())));
+      const invoke = (row, action, instruction = '') => change({
+        op: 'handoff', from: row.from, id: row.id, version: row.version, to: action.to, action: action.key, instruction,
+      });
+      const ask = () => {
+        const text = prompt.trim();
+        if (!text) return;
+        setError(''); setNotice(''); setQuery(''); setTab('全部');
+        const route = (pattern) => {
+          for (const pack of packs) {
+            const menu = pack.menus.find(m => pattern.test(m.label));
+            if (menu) { open(pack.id, menu.id); return; }
+          }
+          setNotice('请先在能力包中加载对应的创作工具。');
+        };
+        if (/复盘|周报/u.test(text)) return route(/^复盘$/u);
+        if (/选题|热点/u.test(text)) return route(/^信号$/u);
+        if (/发到|发布|分发|投稿/u.test(text)) {
+          const videos = items.filter(row => row.type === 'video');
+          const matches = videos.filter(row => text.includes(row.title));
+          const action = actions.find(item => item.accepts.includes('video'));
+          if (!action) { setNotice('请先加载多平台自动发布。'); return; }
+          if (matches.length === 1) return invoke(matches[0], action, text);
+          if (!videos.length) return open(action.to, 'publish');
+          setTab('成片'); setNotice('请选择要使用的成片。仅创建发布草稿，平台与时间需要你核对。'); return;
+        }
+        if (/开始测评|跑题|对比模型/u.test(text)) return route(/^开始测评$/u);
+        setEditor({ op: 'brief', title: text.slice(0, 160), note: text.length > 160 ? text : '' });
+      };
+      const field = (key, label, max, multi = false) => h('label', { className: 'studio-field', key }, label,
+        h(multi ? 'textarea' : 'input', { className: 'lwb-input', maxLength: max, value: editor[key] || '',
+          onChange: e => setEditor({ ...editor, [key]: e.target.value }) }));
+      const profile = editor?.op === 'profile';
+      const heading = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+      const rowView = row => {
+        const local = row.from === 'studio';
+        const next = actions.filter(action => action.accepts.includes(row.type));
+        const linked = data.links.filter(link => link.from === row.from && link.id === row.id);
+        return h('article', { className: 'studio-row', key: row.from + ':' + row.id },
+          h('span', { className: 'studio-mark', 'data-type': row.type }, ({ video: '▶', idea: '✦', distribution: '↗', experiment: '∑', running: '◴' })[row.type] || '▤'),
+          h('div', { className: 'studio-detail' },
+            h('strong', null, row.title), h('span', null, [row.name, row.status, new Date(row.updatedAt).toLocaleDateString('zh-CN')].join('  ·  ')),
+            (row.note || linked.length > 0) && h('details', null, h('summary', null, '查看资料与去向'),
+              row.note && h('p', null, row.note),
+              linked.map(link => btn(link.label + ' · ' + link.result.title, () => open(link.to, link.result.menu, link.result.id), false, { key: link.key })))),
+          h('div', { className: 'studio-line' },
+            local ? btn('编辑', () => setEditor({ op: 'brief', id: row.id, title: row.title, note: row.note, series: row.series })) :
+              btn('打开', () => open(row.from, row.menu, row.id)),
+            !row.archived && next.map(action => btn(action.label, () => invoke(row, action, row.type === 'video' ? prompt : ''), false, { key: action.to + action.key }))));
+      };
+      return h('div', { className: 'studio-root' },
+        h('div', { className: 'studio-head' },
+          h('div', null, h('div', { className: 'studio-date' }, heading),
+            h('h1', null, data.profile.name ? data.profile.name + '，今天想做什么？' : '今天想做什么？')),
+          h('div', { className: 'studio-line' }, btn('创作偏好', () => setEditor({ ...data.profile, op: 'profile' })), btn('＋ 新建内容', () => setEditor({ op: 'brief' }), true))),
+        error && h('div', { role: 'alert', className: 'studio-info' }, error, btn('刷新', reload)),
+        editor ? h('section', { className: 'studio-composer' },
+          h('h2', null, profile ? '创作偏好' : editor.id ? '编辑内容' : '记下一个想法'),
+          profile ? [field('name', '怎么称呼你', 60), field('audience', '目标观众', 300), field('style', '写稿偏好 · 加入待写稿时带入', 500, true)] :
+            [field('title', '内容标题', 160), field('series', '系列（可选）', 80), field('note', '想法、参考资料或制作要求', 4000, true)],
+          h('div', { className: 'studio-line' }, btn('保存', () => change(editor), true), btn('取消', () => setEditor(null)),
+            editor.id && btn(tab === '归档' ? '恢复内容' : '归档', () => change({ op: 'archive', id: editor.id })))) :
+          h('section', { className: 'studio-composer' },
+            h('textarea', { value: prompt, maxLength: 500, placeholder: '记下一个想法，或者输入「找选题」「开始测评」「复盘」「把成片发到抖音」',
+              'aria-label': '工作室指令', onChange: e => setPrompt(e.target.value),
+              onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); ask(); } } }),
+            h('div', { className: 'studio-head' }, h('span', { className: 'studio-date' }, '本地快捷指令 · 只准备草稿，发布前另行确认'),
+              h('div', { className: 'studio-line' }, btn('AI 对话', () => showConversation()), btn('继续  ↗', ask, true, { disabled: busy || !prompt.trim() })))) ,
+        notice && h('div', { role: 'status', className: 'studio-info' }, notice),
+        h('div', { className: 'studio-layout' },
+          h('section', { className: 'studio-stack' },
+            h('div', { className: 'studio-head' }, h('h2', null, '内容与任务'), h('input', { className: 'lwb-input', type: 'search', value: query, placeholder: '搜索标题、系列或资料', 'aria-label': '搜索内容', onChange: e => setQuery(e.target.value) })),
+            h('div', { className: 'studio-line' }, Object.keys(tabs).map(key => h('button', { type: 'button', className: 'studio-tab', key, 'aria-pressed': tab === key, onClick: () => { setTab(key); setLimit(10); } }, key))),
+            filtered.length ? filtered.slice(0, limit).map(rowView) : h('div', { className: 'studio-empty' },
+              h('strong', null, items.length ? '暂时没有匹配的内容' : '从你的第一条内容开始'),
+              h('p', null, items.length ? '切换分类，或换个关键词试试。' : '先把灵感记在这里。加载创作工具后，选题、测评和成片会自动汇集到这里。'),
+              btn(items.length ? '查看全部' : '记下灵感', () => { if (items.length) { setTab('全部'); setQuery(''); } else setEditor({ op: 'brief' }); })),
+            filtered.length > limit && btn('查看更多', () => setLimit(limit + 20))),
+          h('aside', { className: 'studio-stack' },
+            h('div', { className: 'studio-head' }, h('h2', null, '常用工具'), btn('管理', () => navTo('packs'))),
+            !packs.length && h('div', { className: 'studio-empty' }, h('strong', null, '按需添加创作工具'), h('p', null, '从口播、测评、制片、发布或复盘中选择。'), btn('浏览能力包', () => navTo('packs'))),
+            packs.map(pack => h('details', { className: 'studio-tool', key: pack.id },
+              h('summary', null, pack.name), h('div', { className: 'studio-line' }, pack.menus.map(m => btn(m.label, () => open(pack.id, m.id), false, { key: m.id }))))),
+            data.sources.map(source => source.error ? h('div', { className: 'studio-info', key: source.id }, source.name + ' · ' + source.error) : null),
+            btn('刷新工作室', reload))));
     }
 
     function PacksPage() {
@@ -2994,6 +3169,7 @@ window.__ModuleLoader__.load({
         pack,
         menu,
         packId: pack.id,
+        studioItem: state.studioItem,
         lwbAccount: lwbAccountFacade,
         renderConversation,
         focusSession,
@@ -3050,7 +3226,7 @@ window.__ModuleLoader__.load({
       const renderConversation = ({ sessionId, readOnly = false, notice }) => h(EmbeddedConversationHost, { sessionId, readOnly, readOnlyNotice: notice, SessionProvider, renderFactorySlot, renderSlot });
       const body = h(React.Fragment, null,
         (state.page === 'capability' || (state.page === 'settings' && state.accountReturnRoute)) && h('div', { key: 'capability', hidden: state.page !== 'capability', style: state.page !== 'capability' ? { display: 'none' } : undefined }, h(CapabilityPage, { renderConversation, focusSession })),
-        state.page === 'packs' ? h(PacksPage, { key: 'packs' }) : state.page === 'settings' ? h(SettingsPage, { key: 'settings', renderSlot }) : null);
+        state.page === 'studio' ? h(StudioHome, { key: 'studio' }) : state.page === 'packs' ? h(PacksPage, { key: 'packs' }) : state.page === 'settings' ? h(SettingsPage, { key: 'settings', renderSlot }) : null);
       return h(React.Fragment, null, h(MobileNavToggle), h('section', { className: 'lwb-overlay', 'aria-label': chrome.ariaLabel },
         // This surface covers the frame's columns, so its head is the chrome row
         // that owns the window drag over them; its own controls subtract

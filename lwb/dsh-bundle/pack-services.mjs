@@ -1,3 +1,5 @@
+import { Studio } from './studio.mjs'
+import { LWB_RUNTIME as studioRuntime } from './runtime-config.mjs'
 import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { packCredentialRef } from './pack-workspaces.mjs'
@@ -208,6 +210,7 @@ function routeAvailability(route) {
 export class LwbPackServices {
   constructor(ctx, workspaces, { account, taskModel, entitlements } = {}) {
     this.ctx = ctx; this.workspaces = workspaces; this.scopes = new Map(); this.account = account; this.taskModel = taskModel; this.entitlements = entitlements
+    this.studio = new Studio(studioRuntime.productHome)
     this.sessionPolicies = new WeakMap(); this.packPresets = new Map()
     /**
      * What each pack Session was opened with, by Session id.
@@ -240,6 +243,7 @@ export class LwbPackServices {
     }]))
     const facade = Object.freeze({
       id, credentialRef, credentials, signal: tasks.signal,
+      studio: provider => this.studio.register(manifest, facade, provider),
       // Which channel names `sessions.inbound` will admit, published so a pack
       // can refuse to load a channel this host would silently drop. A pack that
       // copies the list instead cannot tell a stale host from a working one.

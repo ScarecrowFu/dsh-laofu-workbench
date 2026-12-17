@@ -555,7 +555,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
     progress({ phase: 'preview', label: '生成审片版' })
     await makePreview({ episodeDir: project.dir, signal })
     await this.store.updateDelivery(id, {
-      verifiedAt: new Date().toISOString(),
+      verifiedAt: new Date().toISOString(), revision: project.episode.revision,
       pass: report.pass,
       duration: report.duration,
       sha256: report.sha256,

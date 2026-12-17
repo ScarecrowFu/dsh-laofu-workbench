@@ -1,3 +1,4 @@
+import { modelStudio } from './studio.mjs'
 import manifest from './lwb-pack.json' with { type: 'json' }
 import { registerLwbPack } from '@scitiger-ai/lwb-pack-sdk'
 import ModelReviewGateway from './gateway.mjs'
@@ -13,6 +14,7 @@ export async function apply(ctx, config = {}) {
   const store = await new ModelReviewStore(context.workspacePath).init()
   ctx.provide('modelReviewScope', scope)
   ctx.provide('modelReviewStore', store)
+  if (scope.studio) ctx.effect(() => scope.studio(modelStudio(store)), 'studio: register project actions')
   ctx.plugin(ModelReviewGateway)
   ctx.effect(() => registerLwbPack(ctx, manifest), 'model-review: register capability pack')
 }

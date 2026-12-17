@@ -1,3 +1,4 @@
+import { reviewStudio } from './studio.mjs'
 import manifest from './lwb-pack.json' with { type: 'json' }
 import { registerLwbPack } from '@scitiger-ai/lwb-pack-sdk'
 
@@ -45,6 +46,7 @@ export async function apply(ctx, config = {}) {
   ctx.provide('accountReviewRuns', runs)
   ctx.provide('accountReviewWeekly', weekly)
   ctx.provide('accountReviewSchedule', schedule)
+  if (scope.studio) ctx.effect(() => scope.studio(reviewStudio), 'studio: register project actions')
   ctx.plugin(AccountReviewGateway)
   ctx.effect(() => {
     const stop = () => { weekly.stopAll(); runs.stopAll() }
