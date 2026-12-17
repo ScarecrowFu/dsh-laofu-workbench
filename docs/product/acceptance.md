@@ -114,6 +114,7 @@
 - 隔离 scratch 实际开启 `autoRecheck=true` 后的端到端验证：加载 auto-publish 后约 46.6 秒后台 tick 自动查到到期的抖音 seed run，未点击任何复查按钮即写入 `lastVerify`（`ok=true`、`state=submitted`），运行数仍 3、未新建 run，`possibleSubmission` 保持；账号页复选框按预置值显示已勾选，取消并保存后 `accounts.prefs.autoRecheck=false`。1380 视口无 pageerror（该测试未做窄屏检查）。
 - **边界**：后台只在工作台进程运行且该偏好开启时工作；对 `scheduled` 的“平台目标时间”解析失败则不自动查；没有通知/推送；没有验证真实提交后的后台全链路（仅种子运行与真实只读驱动）；后台结果仍只是只读回执证据，不能当已公开以外的结论（抖音仍是 submitted）。
 - **状态可见（fbbcdc0）**：网关 `recheckSchedulerStatus` 返回 enabled/busy/lastResult/config，账号页开关下方显示「自动复查状态：当前关闭 / 已开启，等待首次自动复查 / 上次时间检查 N 条（成功 M）」并在保存后刷新。隔离 scratch UI 实测：初始关闭 → 勾选保存显示已开启 → 取消保存恢复关闭，RPC enabled 同步变化，390×844 无溢出、无 pageerror；未等待新的 tick（前一轮已做真实 tick 验证）。
+- **状态自动刷新（f35e5d6）**：开关开启且页面可见时账号页每 20 秒重读一次 scheduler 状态，后台 tick 后无需刷新页面就能看到上次结果。真实 scratch UI：预置 `autoRecheck=true` 并清掉到期抖音 run 的 lastVerify，打开账号页先见「已开启，等待首次自动复查」，约 **60.9 秒**后（不刷新页面）变为「已开启 · 上次 12/17 23:33 检查 1 条（成功 1）」，无 pageerror；随后取消勾选并保存恢复「当前关闭」。
 
 
 ## 真实 Host 工具目录确认 · 2026-12-17 23:55
