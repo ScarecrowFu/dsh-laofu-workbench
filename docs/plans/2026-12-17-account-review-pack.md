@@ -681,7 +681,10 @@ v1 提供「复制为口播选题」和「下载 JSON」；v2 在口播包加「
 - `facts.json` 导出 20 条事实（每条带样本量与口径提示）；`topics.json` 导出 19 条缺口（抖音 6 / B站 7 / YouTube 6），每条带前三证据；选题页可直接下载 `lwb.topic-handoff/1`。
 - 真实抖音 L1 守卫复测：页面显示「部分完成」并保留守卫日志，而不是「失败」。
 - 周更计划保存为「每周一 08:00」，下次 `2026-12-21 08:00`；工作台重启后计划仍在。
-- 账号复盘包 37 个测试全绿；全部能力包 1,079 个测试通过（6 个跳过）；`check-syntax` 360 个文件通过；两个 edition 的包清单都包含 `account-review`。
+- 包内置了脱敏的采集脚本、报告引擎与默认配置；新工作区自动播种，不再要求用户先有一个旧项目目录。
+- 首次使用只保留一个动作：「开始第一次复盘」→ 浏览器登录 → 采集 L0 → 自动生成「首次复盘」（账号体检，不依赖对标）。首次体检实测 0.12 秒生成；若 L0 只采到 24/215，会标为部分完成并提示重试，不会用残缺数据生成报告。
+- 「导入项目」已降级为「从旧版复盘项目迁移（高级）」，九条链路收进「采集详情（高级）」。
+- 账号复盘包 40 个测试全绿；全部能力包 1,079 个测试通过（6 个跳过）；`check-syntax` 360 个文件通过；两个 edition 的包清单都包含 `account-review`。
 
 ---
 
@@ -776,9 +779,9 @@ lwb/packs/account-review/
   test/engine.test.mjs
 ```
 
-**当前已落地（2026-12-17）**：`lwb-pack.json`、`package.json`、`index.mjs`、`gateway.mjs`、`client.js`、`account-review-paths.mjs`、`account-review-reports.mjs`、`account-review-workspace.mjs`、`account-review-engine.mjs`、`account-review-collect.mjs`、`account-review-runs.mjs`、`account-review-weekly.mjs`、`account-review-schedule.mjs`、`engine/export_facts.py`、`engine/export_topics.py`、`test/{manifest,paths,reports,workspace,engine,collect,runs,weekly,schedule,exporters}.test.mjs`。
+**当前已落地（2026-12-17）**：`lwb-pack.json`、`package.json`、`index.mjs`、`gateway.mjs`、`client.js`、`account-review-paths.mjs`、`account-review-reports.mjs`、`account-review-workspace.mjs`、`account-review-engine.mjs`、`account-review-collect.mjs`、`account-review-runs.mjs`、`account-review-weekly.mjs`、`account-review-schedule.mjs`、`engine/export_first_review.py`、`engine/export_facts.py`、`engine/export_topics.py`、`engine/template/`（脱敏的采集脚本、报告引擎与默认配置）、`test/{manifest,paths,reports,workspace,engine,collect,runs,weekly,schedule,exporters}.test.mjs`。
 
-**待落地**：AI 解读（fact sheet + 数字回查 + 只读工具）、账号档案与分桶规则的页面编辑、全量样本的 77 分钟周更实测、Windows 的 Python 运行时方案、口播包的「从复盘导入选题」端、B站穿透 TOP20、缩小样本时 `r_topics.py` 的健壮性（当前 1 位对标时会取空题材而中止选题报告；全量 30 位正常）。
+**待落地**：AI 解读（fact sheet + 数字回查 + 只读工具）、账号档案与分桶规则的页面编辑、全量样本的 77 分钟周更实测、Windows 的 Python 运行时方案、口播包的「从复盘导入选题」端、B站穿透 TOP20、缩小样本时 `r_topics.py` 的健壮性（当前 1 位对标时会取空题材而中止选题报告；全量 30 位正常）。**产品化仍未完成**：首次使用只覆盖抖音；对标名单还没有页面编辑器；依赖 Python / ego 仍由用户机器提供。
 
 其中：
 
