@@ -1423,39 +1423,71 @@ async function closeSpace(task) {
  * 所以用三把钥匙依次试：短标题 → 正文首句 → 话题串。
  * 另外「将于YYYY年M月D日 HH:MM发表」是定时成功的硬信号，单独抽出来。
  */
-async function verifyManage(page, keys) {
+async function verifyManage(page, keys, options = {}) {
+  const windowFrom = options.window?.fromMs ?? null;
+  const windowTo = options.window?.toMs ?? null;
   log("STEP 核对内容管理");
   await page.goto(WX.manage, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(ri(6000, 8000));
 
-  const st = await page.evaluate((k) => {
+  const st = await page.evaluate(({ keys, windowFrom, windowTo }) => {
     const root = document.querySelector("wujie-app").shadowRoot;
     const body = root.body || root.querySelector("body");
     const t = (body ? body.innerText : "").replace(/\s+/g, " ");
     const m = t.match(/视频\s*[（(]\s*(\d+)/);
-
-    // 依次用短标题 / 正文首句 / 话题串定位卡片
-    let idx = -1;
-    let hitBy = null;
-    for (const [label, key] of k) {
-      if (!key) continue;
-      const i = t.indexOf(key);
-      if (i >= 0) { idx = i; hitBy = label; break; }
-    }
-    let card = null;
-    if (idx >= 0) {
-      // 往前多取一点，卡片的状态行通常在正文之后
-      card = t.slice(idx, idx + 400).replace(/\s+/g, " ");
-    }
-    // 定时信号：「将于2026年12月12日 19:45发表」
-    const sched = t.match(/将于\s*(\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2})\s*发表/);
-    return {
-      total: m ? parseInt(m[1], 10) : null,
-      card,
-      hitBy,
-      scheduledLabel: sched ? sched[1] : null,
+    const total = m ? parseInt(m[1], 10) : null;
+    const dateOf = (text) => {
+      const dm = String(text || "").match(/(20\d{2})年(\d{1,2})月(\d{1,2})日\s*(?:(\d{1,2}):(\d{2}))?/);
+      if (!dm) return null;
+      return new Date(+dm[1], +dm[2] - 1, +dm[3], dm[4] ? +dm[4] : 12, dm[5] ? +dm[5] : 0).getTime();
     };
-  }, keys);
+    const schedOf = (text) => {
+      const sm = String(text || "").match(/将于\s*(\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2})\s*发表/);
+      return sm ? sm[1] : null;
+    };
+    if (windowFrom === null && windowTo === null) {
+      // Normal post-submit verification: preserve the historical first-hit behavior.
+      let idx = -1;
+      let hitBy = null;
+      for (const [label, key] of keys) {
+        if (!key) continue;
+        const i = t.indexOf(key);
+        if (i >= 0) { idx = i; hitBy = label; break; }
+      }
+      const card = idx >= 0 ? t.slice(idx, idx + 400).replace(/\s+/g, " ") : null;
+      return { total, card, hitBy, scheduledLabel: schedOf(t), matchedBy: hitBy, ambiguous: false, sameTitleCount: null };
+    }
+    // Delayed recheck: a title-only match is not enough. Count every
+    // occurrence, apply the approved run window, and refuse ambiguous hits.
+    const candidates = [];
+    for (const [label, key] of keys) {
+      if (!key) continue;
+      let from = 0;
+      for (let count = 0; count < 25; count += 1) {
+        const i = t.indexOf(key, from);
+        if (i < 0) break;
+        if (!candidates.some((c) => Math.abs(c.start - i) < 12)) {
+          const cardText = t.slice(i, i + 400).replace(/\s+/g, " ");
+          candidates.push({ start: i, label, cardText, epoch: dateOf(cardText), dateLabel: cardText.slice(0, 0) });
+        }
+        from = i + Math.max(1, key.length);
+      }
+    }
+    const inWindow = candidates.filter((c) => c.epoch !== null &&
+      (windowFrom === null || c.epoch >= windowFrom) && (windowTo === null || c.epoch <= windowTo));
+    let hit = null;
+    let matchedBy = null;
+    let ambiguous = false;
+    if (inWindow.length === 1) { hit = inWindow[0]; matchedBy = "title-window"; }
+    else if (inWindow.length > 1) { hit = inWindow[0]; matchedBy = "title-window-ambiguous"; ambiguous = true; }
+    else if (candidates.length) matchedBy = "title-stale";
+    const card = hit && !ambiguous ? hit.cardText : null;
+    return {
+      total, card, hitBy: hit ? hit.label : null, matchedBy, ambiguous,
+      sameTitleCount: candidates.length,
+      scheduledLabel: hit ? schedOf(hit.cardText) : null,
+    };
+  }, { keys, windowFrom, windowTo });
 
   log("  稿件数", st.total);
   if (st.card) log("  命中", st.hitBy, "→", st.card.slice(0, 220));
@@ -1512,19 +1544,24 @@ async function main() {
         ["正文首句", DESC.replace(/\s+/g, " ").trim().slice(0, 16)],
         ["话题", HASHTAGS.slice(0, 3).join(" ")],
       ].filter(([, value]) => value);
-      const verify = await verifyManage(page, keys);
+      const verify = await verifyManage(page, keys, { window: INPUT.verifyWindow || null });
       const payload = {
         platform: "wechat",
         title: TITLE,
         manageUrl: WX.manage,
         card: verify.card,
         cardHitBy: verify.hitBy || null,
-        matchedBy: verify.hitBy || null,
+        matchedBy: verify.matchedBy || verify.hitBy || null,
+        cardFresh: verify.matchedBy === "title-window",
+        ambiguous: verify.ambiguous === true,
+        sameTitleCount: verify.sameTitleCount,
         scheduledLabel: verify.scheduledLabel || null,
         totalCount: verify.total,
-        unverified: !verify.card,
+        unverified: !verify.card || verify.ambiguous === true,
         verifyOnly: true,
-        note: verify.card ? null : "视频号内容管理列表没有读到匹配这条作品的卡片；原回执保持不变。",
+        note: verify.ambiguous ? "视频号内容管理有多张同标题卡片落在本次复核窗口内，不能确认是哪一张。"
+          : verify.matchedBy === "title-stale" ? "视频号内容管理有同名卡片，但发布时间不在本次复核窗口内；不能当作本次回执。"
+          : verify.card ? null : "视频号内容管理列表没有读到匹配这条作品的卡片；原回执保持不变。",
       };
       console.log("VERIFY " + JSON.stringify(payload));
       await closeSpace(task);

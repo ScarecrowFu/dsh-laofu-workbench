@@ -279,3 +279,13 @@ test('YouTube verifyOnly uses the submission window and refuses same-title ambig
   assert.match(source, /sameTitleCount/u)
   assert.match(source, /cardFresh: info\.matchedBy === "title-window"/u)
 })
+
+test('WeChat verifyOnly applies the submit window and refuses ambiguous title matches', async () => {
+  const { readDriverSource } = await import('../auto-publish-drivers.mjs')
+  const source = await readDriverSource('wechat')
+  assert.match(source, /verifyManage\(page, keys, \{ window: INPUT\.verifyWindow/)
+  assert.match(source, /title-window-ambiguous/u)
+  assert.match(source, /title-stale/u)
+  assert.match(source, /sameTitleCount/u)
+  assert.match(source, /cardFresh: verify\.matchedBy === "title-window"/u)
+})
