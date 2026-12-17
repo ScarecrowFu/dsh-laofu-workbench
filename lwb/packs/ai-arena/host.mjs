@@ -6,6 +6,16 @@ import { WEREWOLF_SYSTEM, noteSpeech } from './werewolf.mjs'
 
 const now = () => new Date().toISOString()
 export const MAX_CONTINUATIONS = 2
+/** A single decision has no business taking longer than this. */
+export const TURN_TIMEOUT_MS = 120_000
+/** Reasoning models can otherwise emit tens of thousands of tokens for one move. */
+export const DECISION_MAX_TOKENS = 4096
+/** 系列赛换座：只轮转玩家数组，座位号仍是 1—N；模型顺序决定谁坐哪一席。 */
+export function rotatePlayers(players = [], offset = 0) {
+  if (!Array.isArray(players) || !players.length) return []
+  const shift = ((offset % players.length) + players.length) % players.length
+  return [...players.slice(shift), ...players.slice(0, shift)]
+}
 const bounded = (value, fallback, min, max, label) => {
   const number = value ?? fallback
   if (!Number.isInteger(number) || number < min || number > max) throw new Error(`${label}必须是 ${min}—${max} 范围内的整数。`)
@@ -18,14 +28,31 @@ const gameSystem = gameId => gameId === 'xiangqi' ? XIANGQI_SYSTEM : gameId === 
 const freshSeed = () => randomInt(0, 2 ** 32)
 export function parseDecision(text, gameId = 'gomoku') {
   const value = JSON.parse(text.trim())
-  if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.speech !== 'string' || !value.speech.trim() || value.speech.length > 80 || !value.action) throw new Error('回复必须包含合法的 action 和 1—80 字的 speech。')
+  /* 狼人杀从 1.2.0 起把发言还原成牌桌行为：讨论与遗言给到 300 字，棋类仍是 80 字。
+     上限只做协议兜底，具体长短由系统提示词按阶段引导。 */
+  const maxSpeech = gameId === 'werewolf' ? 300 : 80
+  if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.speech !== 'string' || !value.speech.trim() || value.speech.length > maxSpeech || !value.action) throw new Error(`回复必须包含合法的 action 和 1—${maxSpeech} 字的 speech。`)
   if (gameId === 'werewolf') {
     const type = value.action.type
     if (!['kill', 'check', 'potion', 'shoot', 'speak', 'vote'].includes(type)) throw new Error('狼人杀动作类型无效。')
     const action = { type }
     if (value.action.target !== undefined) action.target = value.action.target
     if (value.action.potion !== undefined) action.potion = value.action.potion
-    return { action, speech: value.speech.trim() }
+    let claim
+    if (value.claim !== undefined) {
+      if (!value.claim || typeof value.claim !== 'object' || Array.isArray(value.claim)) throw new Error('claim 必须是对象。')
+      if (!['werewolf', 'seer', 'witch', 'hunter', 'villager'].includes(value.claim.role)) throw new Error('claim.role 无效。')
+      claim = { role: value.claim.role }
+      if (value.claim.target !== undefined) {
+        if (!Number.isInteger(value.claim.target)) throw new Error('claim.target 必须是座位整数。')
+        claim.target = value.claim.target
+      }
+      if (value.claim.result !== undefined) {
+        if (!['werewolf', 'villager'].includes(value.claim.result)) throw new Error('claim.result 无效。')
+        claim.result = value.claim.result
+      }
+    }
+    return { action, speech: value.speech.trim(), ...(claim ? { claim } : {}) }
   }
   const action = gameId === 'xiangqi'
     ? { from: { row: value.action.from?.row, col: value.action.from?.col }, to: { row: value.action.to?.row, col: value.action.to?.col } }
@@ -50,12 +77,13 @@ function mergeUsage(total, next) {
 }
 
 export class ArenaHost {
-  constructor({ store, games, scope, turnDelayMs = 250 }) {
+  constructor({ store, games, scope, turnDelayMs = 250, turnTimeoutMs = TURN_TIMEOUT_MS }) {
     if (!scope?.sessions?.create || !scope.sessions.resume) throw new Error('竞技台需要 DSH 会话服务。')
-    Object.assign(this, { store, games, scope, turnDelayMs })
+    Object.assign(this, { store, games, scope, turnDelayMs, turnTimeoutMs })
     this.running = new Map()
     this.progress = new Map()
     this.sessions = new Map()
+    this.series = new Map()
     scope.onStop(() => { for (const job of this.running.values()) job.controller.abort(new Error('能力包停止。')) })
   }
   async start(request) {
@@ -74,21 +102,60 @@ export class ArenaHost {
       return { id: index, provider: route.id, providerName: route.name || route.id, model: model.id, name: model.name || model.id, ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}) }
     })
     if (request.pace !== undefined && request.pace !== 'native') throw new Error('比赛模式已移除，请刷新页面后创建比赛。')
+    if (game.id === 'werewolf' && request.lastWords !== undefined && typeof request.lastWords !== 'boolean') throw new Error('遗言开关必须是布尔值。')
+    const werewolfRules = game.id === 'werewolf' ? {
+      discussionRounds: bounded(request.discussionRounds, 2, 1, 3, '讨论轮数'),
+      lastWords: request.lastWords === undefined ? true : request.lastWords,
+      wolfChatRounds: bounded(request.wolfChatRounds, 1, 0, 2, '狼队商议轮数'),
+    } : null
     const config = {
       pace: 'native',
       invalidRetries: bounded(request.invalidRetries, 1, 0, 2, '违规重试次数'),
       speechVisibility: 'spectator', system: gameSystem(game.id),
       contextMode: 'current-position',
+      ...(request.seriesId ? { seriesId: request.seriesId, seriesIndex: request.seriesIndex, seriesTotal: request.seriesTotal } : {}),
       ...(Array.isArray(game.seatOptions) ? { seats } : {}),
-      ...(game.id === 'werewolf' ? { seed: Number.isInteger(request.seed) ? request.seed >>> 0 : freshSeed() } : {}),
+      ...(game.id === 'werewolf' ? {
+        seed: Number.isInteger(request.seed) ? request.seed >>> 0 : freshSeed(),
+        discussionRounds: werewolfRules.discussionRounds,
+        lastWords: werewolfRules.lastWords,
+        wolfChatRounds: werewolfRules.wolfChatRounds,
+      } : {}),
     }
     /* 标题一律自带游戏名：列表主标题、面包屑、战报与回放四处共用，避免只有狼人杀看得出游戏。
        历史记录保持创建时的快照，显示层由 presentation.matchTitle 补前缀。 */
-    const title = game.id === 'werewolf' ? `狼人杀（${seats} 人）· ${players[0].name} 等 ${seats} 位` : `${game.name} · ${players[0].name} vs ${players[1].name}`
-    const state = game.id === 'werewolf' ? game.create(config.seed, seats) : game.create()
+    const title = (game.id === 'werewolf' ? `狼人杀（${seats} 人）· ${players[0].name} 等 ${seats} 位` : `${game.name} · ${players[0].name} vs ${players[1].name}`)
+      + (request.seriesId ? ` · 系列赛 ${request.seriesIndex}/${request.seriesTotal}` : '')
+    const state = game.id === 'werewolf' ? game.create(config.seed, seats, werewolfRules) : game.create()
     const match = await this.store.create({ title, game: { id: game.id, name: game.name, version: game.version, description: game.description }, players, config, state })
     this.launch(match.id)
     return match
+  }
+  /**
+   * 系列赛：同一组选手按顺序打 N 场，每场把座位轮转一格。只启动第一场，后续在
+   * `finish` 里接续；进程重启后系列状态丢失，已落盘的比赛仍可按 seriesId 汇总。
+   */
+  async startSeries(request) {
+    const total = bounded(request.seriesGames, 3, 2, 9, '系列赛场数')
+    if (!Array.isArray(request.players) || !request.players.length) throw new Error('系列赛需要参赛选手。')
+    const series = { id: randomUUID(), request: { ...request, seriesGames: total }, total, index: 0 }
+    this.series.set(series.id, series)
+    try { return await this.startSeriesNext(series) }
+    catch (error) { this.series.delete(series.id); throw error }
+  }
+  async startSeriesNext(series) {
+    series.index += 1
+    const { seriesGames, ...base } = series.request
+    const players = rotatePlayers(base.players, series.index - 1)
+    return this.start({ ...base, players, seriesId: series.id, seriesIndex: series.index, seriesTotal: series.total })
+  }
+  advanceSeries(match) {
+    const id = match?.config?.seriesId
+    if (!id) return
+    const series = this.series.get(id)
+    if (!series) return
+    if (match.status === 'cancelled' || series.index >= series.total) { this.series.delete(id); return }
+    this.startSeriesNext(series).catch(() => { this.series.delete(id) })
   }
   launch(id) {
     if (this.running.has(id)) return
@@ -147,16 +214,21 @@ export class ArenaHost {
       }
     })
     if (action === 'resume') this.launch(id)
-    if (action === 'cancel') this.running.get(id)?.controller.abort(new Error('比赛已取消。'))
+    if (action === 'cancel') {
+      this.running.get(id)?.controller.abort(new Error('比赛已取消。'))
+      if (match?.config?.seriesId) this.series.delete(match.config.seriesId)
+    }
     if (action === 'pause' && !this.running.has(id)) return this.store.update(id, value => { value.status = 'paused' })
     return match
   }
   async finish(id, result) {
-    return this.store.update(id, match => {
-      if (match.status === 'cancelled') return
-      match.status = 'finished'; match.result = result; match.activeTurn = null; match.pending = null
-      match.events.push({ type: 'finished', at: now(), ...result })
+    const match = await this.store.update(id, value => {
+      if (value.status === 'cancelled') return
+      value.status = 'finished'; value.result = result; value.activeTurn = null; value.pending = null
+      value.events.push({ type: 'finished', at: now(), ...result })
     })
+    this.advanceSeries(match)
+    return match
   }
 
   sessionKey(id, player) { return `${id}:${player}` }
@@ -164,23 +236,23 @@ export class ArenaHost {
   async playerSession(match, player, signal) {
     const key = this.sessionKey(match.id, player)
     const model = match.players[player]
-    const options = { provider: model.provider, model: model.model, maxTokens: null, tools: 'none', system: match.config.system, ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}) }
-    const current = this.sessions.get(key)
-    if (current) return current
-    const storedId = typeof model.sessionId === 'string' && model.sessionId.trim() ? model.sessionId.trim() : null
-    let session
-    if (storedId) {
-      try {
-        session = await this.scope.sessions.resume(storedId, options)
-      } catch (error) {
-        // A stale session can occur after a DSH restart. Starting a replacement
-        // keeps the match recoverable while preserving the old session in audit.
-        if (signal.aborted) throw error
-        session = await this.scope.sessions.create(options)
-      }
-    } else {
-      session = await this.scope.sessions.create(options)
+    const options = {
+      provider: model.provider,
+      model: model.model,
+      maxTokens: DECISION_MAX_TOKENS,
+      tools: 'none',
+      system: match.config.system,
+      ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
     }
+    /* One session per decision.
+     *
+     * `decisionPrompt` already carries the whole current position. Reusing one
+     * session for the match appended every previous move to the context, so the
+     * last call in a 29-move gomoku game re-sent ~190k cached tokens; the match
+     * billed 2.0M tokens. A fresh session keeps the prompt as the only context,
+     * which is also the honest comparison between two models.
+     */
+    const session = await this.scope.sessions.create(options)
     if (signal.aborted) {
       await session.dispose?.()
       signal.throwIfAborted()
@@ -236,7 +308,7 @@ export class ArenaHost {
       let decision, next
       try {
         decision = parseDecision(pending.response.text, match.game.id)
-        next = this.games.get(match.game.id).apply(match.state, decision.action, pending.player)
+        next = this.games.get(match.game.id).apply(match.state, decision.action, pending.player, { claim: decision.claim })
         if (match.game.id === 'werewolf') noteSpeech(next, pending.player, decision.speech)
       } catch (error) {
         match.events.push({ type: 'invalid', at: now(), turnId: pending.turnId, player: pending.player, attempt: pending.attempt, error: error.message, raw: pending.response.text })
@@ -245,7 +317,7 @@ export class ArenaHost {
         return
       }
       match.state = next; match.pending = null; match.activeTurn = null
-      match.events.push({ type: 'move', at: now(), turnId: pending.turnId, player: pending.player, moveNumber: next.moves.length, action: decision.action, speech: decision.speech, elapsedMs: pending.elapsedMs })
+      match.events.push({ type: 'move', at: now(), turnId: pending.turnId, player: pending.player, moveNumber: next.moves.length, action: decision.action, speech: decision.speech, ...(decision.claim ? { claim: decision.claim } : {}), elapsedMs: pending.elapsedMs })
     })
   }
   async run(id, signal) {
@@ -284,6 +356,8 @@ export class ArenaHost {
         if (match.activeTurn?.turnId !== turnId) continue
         const started = Date.now()
         const callSignal = signal
+        const timeoutSignal = AbortSignal.timeout(this.turnTimeoutMs)
+        const turnSignal = AbortSignal.any([callSignal, timeoutSignal])
         let response, session
         this.progress.set(id, { turnId, phase: 'waiting', bytesReceived: 0 })
         const progress = update => {
@@ -293,7 +367,7 @@ export class ArenaHost {
           this.progress.set(id, { ...previous, ...update, phase, firstOutputAt: previous.firstOutputAt || now(), lastOutputAt: now() })
         }
         try {
-          session = await this.playerSession(match, player, callSignal)
+          session = await this.playerSession(match, player, turnSignal)
           await this.store.update(id, value => {
             const request = value.events.find(event => event.type === 'request' && event.turnId === turnId)
             if (request) { request.sessionId = session.id; request.contextMode = 'current-position' }
@@ -302,8 +376,10 @@ export class ArenaHost {
           })
           callSignal.throwIfAborted()
           response = await this.executeDecisionTurn(session, prompt, {
-            afterSeq: match.players[player].sessionSeq,
-            signal: callSignal,
+            /* A fresh session has no history; a stored cursor from the previous
+               session would hide every new event behind it. */
+            afterSeq: -1,
+            signal: turnSignal,
             progress,
             id,
             turnId,
@@ -312,6 +388,12 @@ export class ArenaHost {
             system: match.config.system,
           })
           response = { ...response, sessionId: session.id }
+          if (timeoutSignal.aborted && !callSignal.aborted) {
+            const error = new Error(`模型在 ${Math.round(this.turnTimeoutMs / 1000)} 秒内没有返回决策，比赛已暂停。可以继续本回合，或换一个更快的模型。`)
+            error.code = 'ARENA_TURN_TIMEOUT'
+            error.result = response
+            throw error
+          }
           if (response.finish?.kind !== 'stop' && !(response.finish?.kind === 'cancelled' && signal.aborted)) {
             const error = new Error(response.finish?.kind === 'length' ? '模型或服务商的输出边界截断了回复，补全后仍未完成，比赛已暂停。' : `DSH 会话未正常结束（${response.finish?.kind || 'unknown'}），比赛已暂停。`)
             error.code = response.finish?.kind === 'length' ? 'ARENA_OUTPUT_LIMIT' : 'ARENA_SESSION_FINISH'
@@ -325,8 +407,14 @@ export class ArenaHost {
               if (Number.isSafeInteger(response.sessionSeq)) selected.sessionSeq = response.sessionSeq
             }
           })
+          await session.dispose?.().catch(() => {})
+          this.sessions.delete(this.sessionKey(id, player))
         }
         catch (error) {
+          if (timeoutSignal.aborted && !callSignal.aborted) {
+            error.code = 'ARENA_TURN_TIMEOUT'
+            error.message = `模型在 ${Math.round(this.turnTimeoutMs / 1000)} 秒内没有返回决策，比赛已暂停。可以继续本回合，或换一个更快的模型。`
+          }
           await this.store.update(id, value => {
             const partial = error.result ? { ...error.result, ...(session ? { sessionId: session.id } : {}) } : null
             if (Number.isSafeInteger(partial?.sessionSeq)) value.players[player].sessionSeq = partial.sessionSeq
@@ -338,6 +426,8 @@ export class ArenaHost {
             value.activeTurn = null
             if (value.status !== 'cancelled') value.status = 'paused'
           })
+          await session?.dispose?.().catch(() => {})
+          this.sessions.delete(this.sessionKey(id, player))
           return
         }
         await this.store.update(id, value => {

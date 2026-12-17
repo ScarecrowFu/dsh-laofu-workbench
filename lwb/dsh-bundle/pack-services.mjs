@@ -4,7 +4,7 @@ import { packCredentialRef } from './pack-workspaces.mjs'
 import { PackTaskScope } from './pack-task-scope.mjs'
 import { openPackSettings } from './pack-settings.mjs'
 import { dshPackageEntry } from './dsh-adapter/package-paths.mjs'
-import { LWB_REQUEST_OUTPUT_TOKENS } from './dsh-adapter/pi-ai-defaults.mjs'
+import { LWB_FALLBACK_OUTPUT_TOKENS } from './dsh-adapter/pi-ai-defaults.mjs'
 import { resolveBrowserExecutable } from './browser-shim.mjs'
 import { browserStatus, dedicatedCommand, openDedicated } from './pack-browser.mjs'
 
@@ -17,12 +17,12 @@ export const MODEL_ROUTE_STATES = Object.freeze({
 })
 
 const MIN_MODEL_OUTPUT_TOKENS = 128
-const MAX_MODEL_OUTPUT_TOKENS = 393216
-// What a pack that names no output limit asks for. This is the same product cap
-// every LWB model request declares (docs/40), not the upstream pi-ai default:
-// 0.2.2 moved that default to 128,000, which would silently quadruple the ATS
-// point reservation. The bounds around it reject unusable input, not defaults.
-const DEFAULT_MODEL_OUTPUT_LIMIT = LWB_REQUEST_OUTPUT_TOKENS
+const MAX_MODEL_OUTPUT_TOKENS = 131072
+// What a pack advertises when neither the model nor its catalog entry names an
+// output ceiling. LWB requests no longer declare a cap; ATS owns the 131,072
+// request default and the 32,768 base reservation (docs/40). The upper bound is
+// the same single value so a pack cannot name a larger budget than ATS accepts.
+const DEFAULT_MODEL_OUTPUT_LIMIT = LWB_FALLBACK_OUTPUT_TOKENS
 
 /**
  * Presets a pack may name on its own Sessions.
@@ -481,7 +481,10 @@ export class LwbPackServices {
    * @param id - capability pack id.
    * @param operation - receives the published Agent and returns the task result.
    * @param signal - caller cancellation, combined with the pack lifetime.
-   * @param options - optional route and preset overrides.
+   * @param options - optional route, preset and session-policy overrides.
+   *   `policy` is the same shape a pack Session accepts (`system`, `tools`,
+   *   `maxTokens`): the writer path uses it to replace the generic coding
+   *   system prompt and remove every tool for a pure writing turn.
    * @returns the operation result after the internal Agent is disposed.
    */
   async withAgent(id, operation, signal, options = {}) {
@@ -495,7 +498,13 @@ export class LwbPackServices {
         ...(candidate.reasoningEffort === undefined ? {} : { reasoningEffort: candidate.reasoningEffort }) }
       : null
     if (!selection) throw new Error('尚未选择场景任务模型，请在“设置 → 场景任务默认模型”中完成配置。')
-    const preset = await this.ctx.agentPresets.resolve(options.presetId ?? 'standard')
+    // A tool-less operation must not mount the standard preset either: its
+    // plugins (skills, tools) would still prepare a coding-agent context even
+    // though every request then runs with an empty tool list.
+    const presetId = options.policy?.tools === 'none'
+      ? await this.restrictedPreset()
+      : options.presetId ?? 'standard'
+    const preset = await this.ctx.agentPresets.resolve(presetId)
     const sessionId = `lwb-pack-${id}-${randomUUID()}`
     await this.workspaces.recordSession(id, sessionId)
     const handle = await this.ctx.agents.create({
@@ -510,6 +519,7 @@ export class LwbPackServices {
       // Use the published handle: the preset setup Context does not inject
       // agent. No task is submitted until this policy is installed.
       this.ctx.permissionPresets.set(handle.agent.session, 'workspace-write')
+      if (options.policy) this.installSessionPolicy(handle.agent, selection, this.sessionPolicy(options.policy))
       return await operation(handle.agent)
     } finally { await handle.dispose() }
   }
@@ -564,7 +574,7 @@ export class LwbPackServices {
   // undefined preserves an adopted Session policy; null clears its output cap
   // and restores the model/adapter default, including inherited request headers.
   sessionPolicy(options) {
-    if (options.maxTokens !== undefined && options.maxTokens !== null && (!Number.isSafeInteger(options.maxTokens) || options.maxTokens < 128 || options.maxTokens > MAX_MODEL_OUTPUT_TOKENS)) throw new Error('会话输出上限必须是 128—393216 的整数。')
+    if (options.maxTokens !== undefined && options.maxTokens !== null && (!Number.isSafeInteger(options.maxTokens) || options.maxTokens < 128 || options.maxTokens > MAX_MODEL_OUTPUT_TOKENS)) throw new Error('会话输出上限必须是 128—131072 的整数。')
     if (options.tools !== undefined && options.tools !== 'none') throw new Error('会话工具约束无效。')
     if (options.system !== undefined && (typeof options.system !== 'string' || !options.system.trim())) throw new Error('会话系统提示词不能为空。')
     // A named preset replaces the tool set wholesale, so pairing it with the
@@ -761,6 +771,23 @@ export class LwbPackServices {
     state.selection = selection
     // Omitted options on a later adoption do not loosen existing constraints.
     state.policy = { ...state.policy, ...Object.fromEntries(Object.entries(policy).filter(([, value]) => value !== undefined)) }
+    /*
+     * Record the Session's own route before any step is prepared.
+     *
+     * DSH 0.2.2 deprecated `agent/request` and rejects a step whose waterfall
+     * returns a different provider, model or reasoning effort: by then the loop
+     * has already fixed the selection it snapshotted in `agent/pre-step`. The
+     * public Model API is the supported seam, and it appends `model/selection`
+     * without touching the deployment default — which is exactly why these
+     * Sessions cannot go through `SessionController.selectModel` (that one also
+     * saves the ordinary chat's default model).
+     *
+     * A restricted Session that never records a selection follows the deployment
+     * default instead, so it would only ever run whichever model the profile
+     * names. Re-running on every adoption makes a reopen with another route
+     * switch the Session rather than silently keep the old one.
+     */
+    agent.model.select(selection)
     if (state.policy.tools === 'none' && !state.toolsRestricted) {
       agent.ctx.tools.restrict({ allow: [] })
       state.toolsRestricted = true
@@ -778,13 +805,17 @@ export class LwbPackServices {
       return { ...assembly, variables: { ...assembly.variables, provider: state.selection.provider, model: state.selection.model } }
     }, { prepend: true })
     agent.ctx.on('agent/request', async (_, next) => {
-      const resolved = await next()
-      const { reasoningEffort: _inherited, ...config } = resolved
+      const config = { ...await next() }
+      /*
+       * Controls only. Provider, model and reasoning effort belong to the
+       * selection recorded above: rewriting them here rejects the step before
+       * any input is committed, and reviewing this hook is what a future DSH
+       * upgrade re-opens.
+       */
       if (state.policy.maxTokens === null) delete config.maxTokens
-      return { ...config, ...state.selection,
-        ...(state.policy.maxTokens == null ? {} : { maxTokens: state.policy.maxTokens }),
-        ...(state.policy.tools === 'none' ? { tools: [] } : {}),
-      }
+      else if (state.policy.maxTokens !== undefined) config.maxTokens = state.policy.maxTokens
+      if (state.policy.tools === 'none') config.tools = []
+      return config
     }, { prepend: true })
     this.sessionPolicies.set(agent, state)
   }
@@ -839,8 +870,11 @@ export class LwbPackServices {
         ...(resume && policy.tools === 'none' ? {} : { agentPreset: presetId }),
       })
     }
-    // selectModel also saves the ordinary chat's global default. Restricted
-    // pack Sessions route through scoped public waterfalls instead.
+    // `selectModel` also saves the ordinary chat's global default, so it is only
+    // right for a Session that speaks for the whole workbench. A restricted
+    // Session (`tools: 'none'`) is one model playing a game or answering one
+    // prompt; it records its own route in `applySession` and must leave that
+    // default alone.
     if (policy.tools !== 'none') await this.ctx.sessionController.selectModel({ sessionId, ...selection })
     const agent = this.ctx.agents.get(sessionId)
     if (!agent) throw new Error(`会话 "${sessionId}" 创建后不可用。`)

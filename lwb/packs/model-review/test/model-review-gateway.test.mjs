@@ -135,6 +135,40 @@ test('launchRun does not mark a run successful without a model answer', async ()
   assert.deepEqual(updates.at(-1)[2].artifacts.map((item) => item.path), ['partial.html'], 'a failed run still reports what it wrote')
 })
 
+test('a turn that errors before any answer reports the turn reason', async () => {
+  // The GLM 5.4 production shape: every attempt was cut by the gateway's stream
+  // timeout, so no assistant message was committed. The turn/end record still
+  // carries the transport reason and must not be replaced by "no answer".
+  const updates = []
+  const session = {
+    id: 'session', followup: async () => {}, whenIdle: async () => {}, dispose: async () => {},
+    async *follow() {
+      yield {
+        type: 'snapshot', cursor: 2, hasMore: false,
+        records: [
+          {
+            type: 'event',
+            event: {
+              type: 'turn/end', seq: 2, time: 0,
+              data: { reason: { kind: 'error', error: { message: 'Stream ended without finish_reason', code: 'TRANSPORT' } } },
+            },
+          },
+        ],
+      }
+    },
+  }
+  const gateway = Object.create(ModelReviewGateway.prototype)
+  gateway.ctx = {
+    modelReviewScope: { sessions: { create: async () => session } },
+    modelReviewStore: { updateRun: async (...args) => updates.push(args), collectArtifacts: async () => [] },
+  }
+  await gateway.launchRun({}, 'task', { id: 'run', cwd: 'runs/task/run', model: { provider: 'lwb', model: 'glm-5.4' } }, 'prompt')
+  const patch = updates.at(-1)[2]
+  assert.equal(patch.status, 'failed')
+  assert.match(patch.error, /Stream ended without finish_reason/u, 'the turn reason survives instead of the generic no-answer text')
+  assert.equal(patch.sessionId, 'session')
+})
+
 /** A run that produced text and then had its turn closed by `reason`. */
 function finishGateway(reason) {
   const updates = []

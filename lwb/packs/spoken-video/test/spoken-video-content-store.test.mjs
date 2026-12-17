@@ -3,7 +3,6 @@ import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { AI_DAILY_PLATFORMS } from '../spoken-video-signal-adapters.mjs'
 import { SpokenVideoContentStore } from '../spoken-video-content-store.mjs'
 import { SpokenVideoProjectStore } from '../spoken-video-store.mjs'
 
@@ -12,7 +11,10 @@ function agent(cwd) { return { session: { header: { cwd } } } }
 function resolver() { return [{ address: '93.184.216.34', family: 4 }] }
 function rss(title = 'AI 工具的新进展') { return `<?xml version="1.0"?><rss><channel><item><title>${title}</title><description>可用于内容创作的真实线索</description><link>https://example.com/article</link><pubDate>Sun, 31 Aug 2026 00:00:00 GMT</pubDate><category>AI</category></item></channel></rss>` }
 function fetcher(response = rss()) { return async () => new Response(response, { status: 200, headers: { 'content-type': 'application/rss+xml', etag: '"test"' } }) }
-function dailyFetcher(itemsByPlatform, trending = []) { return async () => new Response(JSON.stringify({ items_by_platform: itemsByPlatform, trending_topics: trending }), { status: 200, headers: { 'content-type': 'application/json' } }) }
+function rssFetcher(titles = ['种子信号']) {
+  const items = titles.map((title, index) => `<item><title>${title}</title><description>用于测试的真实线索</description><link>https://example.com/${index}</link><pubDate>Sun, 31 Aug 2026 00:00:00 GMT</pubDate></item>`).join('')
+  return async () => new Response(`<?xml version="1.0"?><rss><channel>${items}</channel></rss>`, { status: 200, headers: { 'content-type': 'application/rss+xml' } })
+}
 
 async function setup(t, options = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'lwb-spoken-video-content-')))
@@ -50,7 +52,7 @@ test('records each source observation batch, refreshes duplicate last-seen time,
   const path = join(workspace, 'data', 'signals.json')
   let stored = JSON.parse(await readFile(path, 'utf8'))
   const first = stored.signals.find((item) => item.title === '第一天热点')
-  assert.equal(stored.schemaVersion, 10)
+  assert.equal(stored.schemaVersion, 11)
   assert.equal(stored.batches.length, 1)
   assert.deepEqual(stored.batches[0].signalIds, [first.id])
   assert.equal(first.firstSeenAt, clock)
@@ -176,9 +178,9 @@ test('topic generation keeps usable batches when only part of the selected sourc
 })
 
 test('listSignals resolves an explicit ids filter exactly, bypassing the time-ordered limit', async (t) => {
-  const { currentAgent, store } = await setup(t, { fetch: dailyFetcher({ douyin: [{ title: '抖音 A' }, { title: '抖音 B' }], bilibili: [{ title: 'B站 C' }] }) })
-  await store.collectSources(currentAgent, { sourceIds: ['ai-daily-import'] })
-  const all = await store.listSignals(currentAgent, { sourceIds: ['ai-daily-import'] })
+  const { currentAgent, store } = await setup(t, { fetch: rssFetcher(['线索 A', '线索 B', '线索 C']) })
+  await store.collectSources(currentAgent, { sourceIds: ['36kr'] })
+  const all = await store.listSignals(currentAgent, { sourceIds: ['36kr'] })
   assert.equal(all.length, 3)
   // Pick the two oldest by capture order so a limit:1 slice would otherwise drop them.
   const oldest = [...all].sort((a, b) => a.capturedAt.localeCompare(b.capturedAt)).slice(0, 2).map((item) => item.id)
@@ -191,7 +193,7 @@ test('listSignals resolves an explicit ids filter exactly, bypassing the time-or
 })
 
 test('toggles source enabled state and keeps signal state machine without manual-entry fallbacks', async (t) => {
-  const { store, currentAgent } = await setup(t, { fetch: dailyFetcher({ douyin: [{ title: '抖音选题线索', url: 'https://example.com/douyin' }] }) })
+  const { store, currentAgent } = await setup(t, { fetch: rssFetcher(['选题线索']) })
   await assert.rejects(store.setSourceEnabled(currentAgent, { sourceId: 'not-a-source', enabled: false }), /信号来源不存在/u)
   const before = (await store.sources(currentAgent)).find((item) => item.id === 'weibo-hot')
   assert.equal(before.enabled, true)
@@ -202,8 +204,8 @@ test('toggles source enabled state and keeps signal state machine without manual
   assert.equal(after.name, before.name)
   assert.equal(after.url, before.url)
   assert.equal(after.intervalMinutes, before.intervalMinutes)
-  await store.collectSources(currentAgent, { sourceIds: ['ai-daily-import'] })
-  const imported = (await store.listSignals(currentAgent, { sourceIds: ['ai-daily-import'] }))[0]
+  await store.collectSources(currentAgent, { sourceIds: ['36kr'] })
+  const imported = (await store.listSignals(currentAgent, { sourceIds: ['36kr'] }))[0]
   await store.setSignalState(currentAgent, { signalId: imported.id, state: 'saved' })
   assert.equal((await store.listSignals(currentAgent, { state: 'saved' }))[0].id, imported.id)
   await store.setSourceEnabled(currentAgent, { sourceId: 'weibo-hot', enabled: true })
@@ -219,8 +221,8 @@ test('records source errors honestly', async (t) => {
 })
 
 test('rejects unsupported schema versions instead of migrating them', async (t) => {
-  const { workspace, currentAgent, store } = await setup(t, { fetch: dailyFetcher({ douyin: [{ title: '播种信号', url: 'https://example.com/seed' }] }) })
-  await store.collectSources(currentAgent, { sourceIds: ['ai-daily-import'] })
+  const { workspace, currentAgent, store } = await setup(t, { fetch: rssFetcher(['播种信号']) })
+  await store.collectSources(currentAgent, { sourceIds: ['36kr'] })
   const signalsPath = join(workspace, 'data', 'signals.json')
   const legacy = JSON.parse(await readFile(signalsPath, 'utf8'))
   legacy.schemaVersion = 2
@@ -229,8 +231,8 @@ test('rejects unsupported schema versions instead of migrating them', async (t) 
 })
 
 test('migrates V2EX source data out of existing workspaces', async (t) => {
-  const { workspace, currentAgent, store } = await setup(t, { fetch: dailyFetcher({ douyin: [{ title: '初始化信号', url: 'https://example.com/seed' }] }) })
-  await store.collectSources(currentAgent, { sourceIds: ['ai-daily-import'] })
+  const { workspace, currentAgent, store } = await setup(t, { fetch: rssFetcher(['初始化信号']) })
+  await store.collectSources(currentAgent, { sourceIds: ['36kr'] })
   const signalsPath = join(workspace, 'data', 'signals.json')
   const data = JSON.parse(await readFile(signalsPath, 'utf8'))
   const v2exSource = {
@@ -247,12 +249,12 @@ test('migrates V2EX source data out of existing workspaces', async (t) => {
   assert.equal((await store.sources(currentAgent)).some((item) => item.id === 'v2ex'), false)
   assert.equal((await store.listSignals(currentAgent, {})).some((item) => item.sourceId === 'v2ex'), false)
   assert.equal((await store.sourceRuns(currentAgent)).some((item) => item.sourceId === 'v2ex'), false)
-  assert.equal(JSON.parse(await readFile(signalsPath, 'utf8')).schemaVersion, 10)
+  assert.equal(JSON.parse(await readFile(signalsPath, 'utf8')).schemaVersion, 11)
 })
 
 test('drops orphan signals that reference removed sources instead of failing', async (t) => {
-  const { workspace, currentAgent, store } = await setup(t, { fetch: dailyFetcher({ douyin: [{ title: '播种信号', url: 'https://example.com/seed' }] }) })
-  await store.collectSources(currentAgent, { sourceIds: ['ai-daily-import'] })
+  const { workspace, currentAgent, store } = await setup(t, { fetch: rssFetcher(['播种信号']) })
+  await store.collectSources(currentAgent, { sourceIds: ['36kr'] })
   const signalsPath = join(workspace, 'data', 'signals.json')
   const data = JSON.parse(await readFile(signalsPath, 'utf8'))
   data.signals.push({ id: '11111111-1111-4111-8111-111111111111', sourceId: 'manual', title: '遗留人工信号', summary: '来源已被删除。', url: '', publishedAt: null, capturedAt: now(), rank: null, hotValue: null, tags: [], score: 40, fingerprint: 'title:orphan', state: 'active', platform: null })
@@ -264,53 +266,55 @@ test('drops orphan signals that reference removed sources instead of failing', a
   assert.equal(rewritten.signals.some((item) => item.sourceId === 'manual'), false)
 })
 
-test('auto-collects the built-in AI daily report from the public JSON endpoint', async (t) => {
-  const { store, currentAgent } = await setup(t, {
-    fetch: dailyFetcher(
-      { douyin: [{ title: '抖音自动采集信号', url: 'https://example.com/d1' }], xiaohongshu: [{ title: '小红书自动采集信号', url: 'https://example.com/x1' }], wechat_gzh: [{ title: '公众号自动采集信号', author: '内容团队', url: 'https://example.com/w1' }] },
-      [{ title: 'AI 热点汇总', platform: 'xiaohongshu', link: 'https://example.com/x2' }],
-    ),
+test('migrates the retired AI daily source out of an existing workspace', async (t) => {
+  const { workspace, currentAgent, store } = await setup(t, { fetch: rssFetcher(['播种信号']) })
+  await store.collectSources(currentAgent, { sourceIds: ['36kr'] })
+  const signalsPath = join(workspace, 'data', 'signals.json')
+  const data = JSON.parse(await readFile(signalsPath, 'utf8'))
+  const runId = '33333333-3333-4333-8333-333333333333'
+  // A schema-10 file written before the report endpoint stopped serving.
+  data.schemaVersion = 10
+  data.sources.push({
+    id: 'ai-daily-import', name: 'AI 内容日报', kind: 'ai-daily-json', url: 'https://scitiger.cn/reports/daily.json',
+    repository: null, enabled: true, intervalMinutes: 60, maxItems: 200, requiredKeywords: [], excludeKeywords: [], tags: ['AI日报'],
+    family: 'AI 内容日报', createdAt: now(), updatedAt: now(), cache: { etag: null, lastModified: null },
+    health: { status: 'error', lastAttemptAt: now(), lastSuccessAt: null, lastError: '来源返回 HTTP 404。', lastHttpStatus: null, lastDurationMs: 10, lastNewSignalCount: 0 },
   })
-  const daily = (await store.sources(currentAgent)).find((item) => item.id === 'ai-daily-import')
-  assert.equal(daily.kind, 'ai-daily-json')
-  assert.equal(daily.enabled, true)
-  assert.equal(daily.url, 'https://scitiger.cn/reports/daily.json')
-  const [run] = await store.collectSources(currentAgent, { sourceIds: ['ai-daily-import'] })
-  assert.equal(run.status, 'success')
-  assert.equal(run.addedCount, 4)
-  const signals = await store.listSignals(currentAgent, { sourceIds: ['ai-daily-import'] })
-  assert.equal(signals.length, 4)
-  assert.equal(signals.find((item) => item.title === '抖音自动采集信号').platform, '抖音')
-  assert.equal(signals.some((item) => item.tags.includes('抖音')), true)
-  assert.equal((await store.listSignals(currentAgent, { sourceIds: ['ai-daily-import'], platform: '抖音' })).length, 1)
-  assert.equal((await store.sourceRuns(currentAgent))[0].reason, 'on-demand')
-  const board = await store.board(currentAgent)
-  assert.equal(board.sources.find((item) => item.id === 'ai-daily-import').todayCount, 4)
+  data.signals.push({
+    id: '44444444-4444-4444-8444-444444444444', sourceId: 'ai-daily-import', title: '旧日报信号', summary: '迁移时应清理。',
+    url: 'https://example.com/legacy', publishedAt: null, capturedAt: now(), rank: 1, hotValue: 42, tags: ['AI日报'],
+    score: 40, fingerprint: 'url:legacy-daily', state: 'active', platform: '抖音', firstSeenAt: now(), lastSeenAt: now(),
+  })
+  data.runs.push({
+    id: runId, sourceId: 'ai-daily-import', reason: 'automatic', status: 'failed', startedAt: now(), completedAt: now(),
+    durationMs: 10, httpStatus: null, fetchedCount: 0, filteredCount: 0, addedCount: 0, duplicateCount: 0, message: '来源返回 HTTP 404。',
+  })
+  data.batches.push({ id: '55555555-5555-4555-8555-555555555555', sourceId: 'ai-daily-import', runId, status: 'success', completedAt: now(), signalIds: ['44444444-4444-4444-8444-444444444444'] })
+  await writeFile(signalsPath, `${JSON.stringify(data)}\n`, 'utf8')
+
+  assert.equal((await store.sources(currentAgent)).some((item) => item.id === 'ai-daily-import'), false)
+  assert.equal((await store.listSignals(currentAgent, {})).some((item) => item.sourceId === 'ai-daily-import'), false)
+  assert.equal((await store.sourceRuns(currentAgent)).some((item) => item.sourceId === 'ai-daily-import'), false)
+  const rewritten = JSON.parse(await readFile(signalsPath, 'utf8'))
+  assert.equal(rewritten.schemaVersion, 11)
+  assert.equal(rewritten.sources.some((item) => item.kind === 'ai-daily-json'), false)
+  assert.equal(rewritten.signals.some((item) => item.sourceId === 'ai-daily-import'), false)
+  assert.equal(rewritten.runs.some((item) => item.sourceId === 'ai-daily-import'), false)
+  assert.equal(rewritten.batches.some((item) => item.sourceId === 'ai-daily-import'), false)
 })
 
-test('board always renders all five AI daily platforms with placeholders for empty ones', async (t) => {
-  const { currentAgent, store } = await setup(t, { fetch: dailyFetcher({ douyin: [{ title: '抖音 AI 观察', url: 'https://example.com/douyin' }] }) })
-  const empty = await store.board(currentAgent)
-  assert.deepEqual(empty.aiDaily.platforms.map((card) => card.platform), [...AI_DAILY_PLATFORMS])
-  assert.equal(empty.aiDaily.platforms.every((card) => card.totalCount === 0 && card.freshness === 'none'), true)
-  assert.equal(empty.sources.some((card) => card.id === 'manual'), false)
-
-  await store.collectSources(currentAgent, { sourceIds: ['ai-daily-import'] })
+test('board exposes no retired daily platform dimension', async (t) => {
+  const { currentAgent, store } = await setup(t)
   const board = await store.board(currentAgent)
-  assert.deepEqual(board.aiDaily.platforms.map((card) => card.platform), [...AI_DAILY_PLATFORMS])
-  const douyin = board.aiDaily.platforms.find((card) => card.platform === '抖音')
-  assert.equal(douyin.totalCount, 1)
-  assert.equal(douyin.todayCount, 1)
-  assert.equal(douyin.freshness, 'fresh')
-  assert.equal(douyin.preview[0].title, '抖音 AI 观察')
-  const placeholder = board.aiDaily.platforms.find((card) => card.platform === '小红书')
-  assert.equal(placeholder.totalCount, 0)
-  assert.equal(placeholder.freshness, 'none')
+  assert.equal('aiDaily' in board, false)
+  assert.equal(board.sources.some((card) => card.id === 'ai-daily-import'), false)
+  assert.equal(board.sources.find((card) => card.id === 'douyin-hot').platform, '抖音')
+  assert.equal(board.sources.length, 16)
 })
 
 test('board aggregates today counts, previews and collectable totals', async (t) => {
-  const { currentAgent, store } = await setup(t, { fetch: dailyFetcher({ douyin: [{ title: '今日日报信号', url: 'https://example.com/douyin' }] }) })
-  await store.collectSources(currentAgent, { sourceIds: ['ai-daily-import'] })
+  const { currentAgent, store } = await setup(t, { fetch: rssFetcher(['今日行业信号']) })
+  await store.collectSources(currentAgent, { sourceIds: ['36kr'] })
   const board = await store.board(currentAgent)
   assert.equal(board.totals.todayNew, 1)
   assert.equal(board.totals.collectedToday, 1)
@@ -318,10 +322,10 @@ test('board aggregates today counts, previews and collectable totals', async (t)
   const baidu = board.sources.find((item) => item.id === 'baidu')
   assert.equal(baidu.previewScope, 'latest')
   assert.deepEqual(baidu.preview, [])
-  const daily = board.sources.find((item) => item.id === 'ai-daily-import')
-  assert.equal(daily.todayCount, 1)
-  assert.equal(daily.previewScope, 'today')
-  assert.equal(daily.preview[0].title, '今日日报信号')
+  const collected = board.sources.find((item) => item.id === '36kr')
+  assert.equal(collected.todayCount, 1)
+  assert.equal(collected.previewScope, 'today')
+  assert.equal(collected.preview[0].title, '今日行业信号')
 })
 
 test('account positioning profile stays optional and reports configured state', async (t) => {
@@ -428,8 +432,8 @@ test('topic generation accepts a fresh source request and records failure withou
 test('topic generation reduces sources after a content-inspection rejection and succeeds', async (t) => {
   const { currentAgent } = await setup(t)
   const prompts = []
-  const fetch = async (url) => String(url).includes('daily.json')
-    ? new Response(JSON.stringify({ items_by_platform: { 抖音: [{ title: '敏感标题' }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const fetch = async (url) => String(url).includes('weibo.com')
+    ? new Response(JSON.stringify({ data: { realtime: [{ word: '敏感标题', realpos: 1, num: 12_345 }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
     : new Response(rss('36氪安全标题'), { status: 200, headers: { 'content-type': 'application/rss+xml' } })
   const executor = async (request) => {
     prompts.push(request.prompt)
@@ -441,7 +445,7 @@ test('topic generation reduces sources after a content-inspection rejection and 
   const store = new SpokenVideoContentStore({
     workspacePath: currentAgent.session.header.cwd, fetch, resolveHostname: resolver, now, topicExecutor: executor,
   })
-  const started = await store.startTopicGeneration(currentAgent, { sourceIds: ['36kr', 'ai-daily-import'], platforms: ['抖音'] })
+  const started = await store.startTopicGeneration(currentAgent, { sourceIds: ['36kr', 'weibo-hot'] })
   const record = await settled(store, currentAgent, started.id)
   assert.equal(record.status, 'completed')
   assert.equal(prompts.length, 2)
@@ -478,8 +482,8 @@ test('topic generation keeps every signal in the first attempt', async (t) => {
 test('topic generation detects a content-inspection failure carried only by the DSH trace', async (t) => {
   const { currentAgent } = await setup(t)
   const prompts = []
-  const fetch = async (url) => String(url).includes('daily.json')
-    ? new Response(JSON.stringify({ items_by_platform: { 抖音: [{ title: '敏感标题' }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const fetch = async (url) => String(url).includes('weibo.com')
+    ? new Response(JSON.stringify({ data: { realtime: [{ word: '敏感标题', realpos: 1, num: 12_345 }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
     : new Response(rss('36氪安全标题'), { status: 200, headers: { 'content-type': 'application/rss+xml' } })
   const executor = async ({ prompt, onDshEvent }) => {
     prompts.push(prompt)
@@ -496,7 +500,7 @@ test('topic generation detects a content-inspection failure carried only by the 
   const store = new SpokenVideoContentStore({
     workspacePath: currentAgent.session.header.cwd, fetch, resolveHostname: resolver, now, topicExecutor: executor,
   })
-  const started = await store.startTopicGeneration(currentAgent, { sourceIds: ['36kr', 'ai-daily-import'], platforms: ['抖音'] })
+  const started = await store.startTopicGeneration(currentAgent, { sourceIds: ['36kr', 'weibo-hot'] })
   const record = await settled(store, currentAgent, started.id)
   assert.equal(record.status, 'completed')
   assert.equal(prompts.length, 2)
@@ -688,7 +692,13 @@ test('topic generation assembles material, runs the executor and audits the life
 test('recommended topic automatically enters the writing queue; other candidates can join, leave, and rejoin', async (t) => {
   const { currentAgent, root } = await setup(t)
   const projectsStore = new SpokenVideoProjectStore()
-  const executor = async () => ({ candidates: [{ title: '推荐候选', signalIds: [] }, { title: '备选候选', signalIds: [] }], summary: 'ok' })
+  const executor = async () => ({
+    candidates: [
+      { title: '推荐候选', contentCore: '先看目录', whyNow: '教材刚换', takeaway: '别急着买教辅', signalIds: [] },
+      { title: '备选候选', signalIds: [] },
+    ],
+    summary: 'ok',
+  })
   const store = new SpokenVideoContentStore({ workspacePath: currentAgent.session.header.cwd, fetch: fetcher(), resolveHostname: resolver, now, topicExecutor: executor, projectsStore })
   await store.collectSources(currentAgent, { sourceIds: ['36kr'] })
   const started = await store.startTopicGeneration(currentAgent, { angle: '避坑角度', sourceIds: ['36kr'] })
@@ -699,7 +709,11 @@ test('recommended topic automatically enters the writing queue; other candidates
   assert.equal(recommended.selection.source, 'recommended')
   assert.ok(recommended.selection.projectId)
   assert.equal(alternate.selection.state, 'available')
-  assert.deepEqual((await projectsStore.listWritableTopics(currentAgent)).map((item) => item.title), ['推荐候选'])
+  const writable = await projectsStore.listWritableTopics(currentAgent)
+  assert.deepEqual(writable.map((item) => item.title), ['推荐候选'])
+  assert.equal(writable[0].contentCore, '先看目录')
+  assert.equal(writable[0].whyNow, '教材刚换')
+  assert.equal(writable[0].takeaway, '别急着买教辅')
 
   await store.setTopicCandidateSelection(currentAgent, { id: started.id, candidateId: alternate.id, selected: true })
   assert.deepEqual((await projectsStore.listWritableTopics(currentAgent)).map((item) => item.title).sort(), ['备选候选', '推荐候选'])
@@ -800,20 +814,19 @@ test('legacy single-confirmation records migrate into a selected candidate witho
   assert.equal(persisted.generations[0].candidates[0].selection.projectId, projectId)
 })
 
-test('topic generation drops per-run exclusions and scopes AI-daily by platform', async (t) => {
-  const { currentAgent, root } = await setup(t)
+test('topic generation drops per-run exclusions and scopes to the selected source', async (t) => {
+  const { currentAgent } = await setup(t)
   const executor = async () => ({ candidates: [{ title: '候选一', signalIds: [] }], summary: 'ok' })
-  const store = new SpokenVideoContentStore({ workspacePath: currentAgent.session.header.cwd, fetch: dailyFetcher({ douyin: [{ title: '抖音 A' }, { title: '抖音 B' }], bilibili: [{ title: 'B站 C' }] }), resolveHostname: resolver, now, topicExecutor: executor })
-  await store.collectSources(currentAgent, { sourceIds: ['ai-daily-import'] })
-  const allDaily = await store.listSignals(currentAgent, { sourceIds: ['ai-daily-import'] })
-  const douyinSignals = allDaily.filter((item) => item.platform === '抖音')
-  // Scope to 抖音 only, and exclude one of its signals for this run.
-  const started = await store.startTopicGeneration(currentAgent, { sourceIds: ['ai-daily-import'], platforms: ['抖音'], excludeSignalIds: [douyinSignals[0].id] })
+  const store = new SpokenVideoContentStore({ workspacePath: currentAgent.session.header.cwd, fetch: rssFetcher(['线索 A', '线索 B', '线索 C']), resolveHostname: resolver, now, topicExecutor: executor })
+  await store.collectSources(currentAgent, { sourceIds: ['36kr'] })
+  const all = await store.listSignals(currentAgent, { sourceIds: ['36kr'] })
+  const [excluded, ...kept] = all
+  const started = await store.startTopicGeneration(currentAgent, { sourceIds: ['36kr'], excludeSignalIds: [excluded.id] })
   const record = await settled(store, currentAgent, started.id)
   assert.equal(record.status, 'completed')
-  assert.equal(record.materialSignalIds.length, 1)
-  assert.equal(record.materialSignalIds[0], douyinSignals[1].id)
-  assert.ok(!record.materialSignalIds.some((id) => allDaily.find((item) => item.id === id && item.platform === 'B站')), 'B站 signals stay out of a 抖音-scoped run')
+  assert.equal(record.materialSignalIds.length, 2)
+  assert.deepEqual([...record.materialSignalIds].sort(), kept.map((item) => item.id).sort())
+  assert.ok(!record.materialSignalIds.includes(excluded.id))
 })
 
 test('topic generation persists a redacted DSH execution trace through the status endpoint', async (t) => {
@@ -847,10 +860,10 @@ async function scriptSettled(store, currentAgent, id) {
   throw new Error('script generation did not settle')
 }
 
-async function projectWithTopic(currentAgent, projectsStore, account = null) {
+async function projectWithTopic(currentAgent, projectsStore, account = null, topic = {}) {
   let project = await projectsStore.create(currentAgent, { title: '新教材铺开了' })
   project = (await projectsStore.commit(currentAgent, { projectId: project.id, expectedRevision: project.revision, stage: 'signals', payload: { source: '百度热榜', text: '教材更换引发家长讨论。' }, idempotencyKey: 'signal-seed-001' })).project
-  project = (await projectsStore.commit(currentAgent, { projectId: project.id, expectedRevision: project.revision, stage: 'topic', payload: { title: '新教材铺开了', angle: '家长视角', account }, idempotencyKey: 'topic-seed-001' })).project
+  project = (await projectsStore.commit(currentAgent, { projectId: project.id, expectedRevision: project.revision, stage: 'topic', payload: { title: '新教材铺开了', angle: '家长视角', ...topic, account }, idempotencyKey: 'topic-seed-001' })).project
   return project
 }
 
@@ -888,9 +901,13 @@ test('script generation runs the executor, normalizes the draft and attaches qua
   const education = (await store.createAccount(currentAgent, { name: '教育解读号', positioning: '教育垂类' })).account
   const current = (await store.createAccount(currentAgent, { name: '当前 AI 账号', positioning: 'AI 工具垂类' })).account
   await store.setDefaultAccount(currentAgent, { accountId: current.id })
-  const project = await projectWithTopic(currentAgent, projectsStore, education)
+  const project = await projectWithTopic(currentAgent, projectsStore, education, {
+    contentCore: '评估标准变了，不是课本变了',
+    whyNow: '各地刚换完教材',
+    takeaway: '先看新目录，再决定买不买教辅',
+  })
   await store.updateAccount(currentAgent, { accountId: education.id, positioning: '教育垂类（已更新）' })
-  const started = await store.startScriptGeneration(currentAgent, { projectId: project.id, tier: 'medium', instructions: '更口语一点' })
+  const started = await store.startScriptGeneration(currentAgent, { projectId: project.id, tier: 'medium', instructions: '更口语一点', takeaway: '本轮覆盖：先核对目录' })
   const record = await scriptSettled(store, currentAgent, started.id)
   assert.equal(record.status, 'completed')
   assert.equal(record.mode, 'new')
@@ -908,6 +925,10 @@ test('script generation runs the executor, normalizes the draft and attaches qua
   assert.ok(!captured.prompt.includes('AI 工具垂类'))
   assert.ok(captured.prompt.includes('更口语一点'))
   assert.ok(captured.prompt.includes('教材更换引发家长讨论'))
+  assert.ok(captured.prompt.includes('评估标准变了，不是课本变了'))
+  assert.ok(captured.prompt.includes('各地刚换完教材'))
+  assert.ok(captured.prompt.includes('本轮覆盖：先核对目录'))
+  assert.equal(record.takeaway, '本轮覆盖：先核对目录')
   assert.equal(captured.schema.required[0], 'script')
   assert.equal(record.account.id, education.id)
   assert.ok(record.scriptRevision)
@@ -999,4 +1020,82 @@ test('polish mode needs a saved script and analyzeScript produces a report', asy
   const report = await store.analyzeScript(currentAgent, { projectId: current.id, title: '新教材铺开了', body: '这是一篇需要质检的口播稿正文。', tier: 'short' })
   assert.equal(report.artifactType, 'script_quality_report')
   assert.ok(typeof report.qualityScore === 'number')
+})
+
+test('answers board reads while a collection is still waiting on the network', async (t) => {
+  let release
+  let enteredResolve
+  const entered = new Promise((resolve) => { enteredResolve = resolve })
+  const gate = new Promise((resolve) => { release = resolve })
+  const fetch = async () => { enteredResolve(); await gate; return new Response(rss('慢来源信号'), { status: 200, headers: { 'content-type': 'application/rss+xml' } }) }
+  const { currentAgent, store } = await setup(t, { fetch })
+  t.after(() => release())
+  const collecting = store.collectSources(currentAgent, { sourceIds: ['36kr'] })
+  await entered
+  let timer
+  const guard = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('reads waited behind the in-flight collection')), 1500) })
+  const [board, sources, runs] = await Promise.race([Promise.all([
+    store.board(currentAgent),
+    store.sources(currentAgent),
+    store.sourceRuns(currentAgent),
+  ]), guard])
+  clearTimeout(timer)
+  assert.equal(board.sources.find((item) => item.id === '36kr').status, 'never-run')
+  assert.equal(board.collecting, true)
+  assert.equal(sources.find((item) => item.id === '36kr').health.status, 'never-run')
+  assert.deepEqual(runs, [])
+  release()
+  const [run] = await collecting
+  assert.equal(run.status, 'success')
+  const after = await store.board(currentAgent)
+  assert.equal(after.sources.find((item) => item.id === '36kr').todayCount, 1)
+  assert.equal(after.collecting, false)
+})
+
+test('overlapping collection requests share one fetch per source', async (t) => {
+  let calls = 0
+  let release
+  let enteredResolve
+  const entered = new Promise((resolve) => { enteredResolve = resolve })
+  const gate = new Promise((resolve) => { release = resolve })
+  const fetch = async () => { calls += 1; enteredResolve(); await gate; return new Response(rss(), { status: 200, headers: { 'content-type': 'application/rss+xml' } }) }
+  const { currentAgent, store } = await setup(t, { fetch })
+  t.after(() => release())
+  const first = store.collectSources(currentAgent, { sourceIds: ['36kr'] })
+  await entered
+  const second = store.collectSources(currentAgent, { sourceIds: ['36kr'] })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  release()
+  const [[a], [b]] = await Promise.all([first, second])
+  assert.equal(calls, 1)
+  assert.equal(a.id, b.id)
+  assert.equal((await store.sourceRuns(currentAgent)).length, 1)
+})
+
+test('a landed source is readable while a sibling source is still fetching', async (t) => {
+  let releaseSlow
+  const slow = new Promise((resolve) => { releaseSlow = resolve })
+  const fetch = async (url) => {
+    if (String(url).includes('36kr')) return new Response(rss('先到的信号'), { status: 200, headers: { 'content-type': 'application/rss+xml' } })
+    await slow
+    return new Response(rss('后到的信号'), { status: 200, headers: { 'content-type': 'application/rss+xml' } })
+  }
+  const { currentAgent, store } = await setup(t, { fetch })
+  t.after(() => releaseSlow())
+  const collecting = store.collectSources(currentAgent, { sourceIds: ['36kr', 'infoq'] })
+  const waitFor = async (check) => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (await check()) return
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    throw new Error('the first source never landed')
+  }
+  await waitFor(async () => (await store.sourceRuns(currentAgent)).length === 1)
+  const board = await store.board(currentAgent)
+  assert.equal(board.sources.find((item) => item.id === '36kr').status, 'ready')
+  assert.equal(board.sources.find((item) => item.id === 'infoq').status, 'never-run')
+  releaseSlow()
+  await collecting
+  const done = await store.board(currentAgent)
+  assert.equal(done.sources.find((item) => item.id === 'infoq').status, 'ready')
 })

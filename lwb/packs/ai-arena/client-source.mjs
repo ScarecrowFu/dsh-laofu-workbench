@@ -1,14 +1,16 @@
 import React from 'react'
 import { Trophy, Settings2, Play, Pause, Square, SkipBack, ChevronDown, ChevronLeft, ChevronRight, ArrowLeft, Download, FileText, Film, RefreshCw, MessageCircle, Radio, Eye, Minus, Info, X } from 'lucide-react'
-import { boardSvg, frameAt, movesOf, gameName, matchTitle, matchOutcome, playerSide, actionLabel, werewolfStage, winningRun, xiangqiFinaleMark, finaleInfo, forfeitDetail, seatBadge, seatIdentity, sideIdentity, gameCard, gameCoverSvg, werewolfCoverSeats, assignPortraits, noProgressSummary, noProgressClock } from './presentation.mjs'
+import { boardSvg, frameAt, movesOf, gameName, matchTitle, matchOutcome, playerSide, actionLabel, werewolfStage, winningRun, xiangqiFinaleMark, finaleInfo, forfeitDetail, seatBadge, seatIdentity, sideIdentity, gameCard, gameCoverSvg, werewolfCoverSeats, assignPortraits, noProgressSummary, noProgressClock, claimLabel } from './presentation.mjs'
 import { werewolfTimeline, werewolfStageState } from './werewolf-projection.mjs'
 import { WEREWOLF_ART } from './werewolf-art.mjs'
 import { MODEL_ART } from './model-art.mjs'
-import { logoKey } from './models.mjs'
+import { familyOf, logoKey, matchFamily } from './models.mjs'
 import { CSS } from './styles.mjs'
 import { activeMatchCount } from './confirmation.mjs'
 import { ui } from '@scitiger-ai/lwb-dsh-bundle'
 import { turnRecords, turnUsage } from './turn-records.mjs'
+import { matchMetrics, metricPct } from './metrics.mjs'
+import { artifactDownloadName } from './artifact-name.mjs'
 
 const h = React.createElement
 
@@ -102,6 +104,9 @@ function Setup({ onStarted, open, onOpenChange, activeCount = 0, gameId = rememb
   const dialog = ui.useDialog()
   const catalog = useQuery('models'), gamesData = useQuery('games'), [selected, setSelected] = React.useState(() => Array(SEAT_BUFFER).fill(''))
   const [selectedGame, setSelectedGame] = React.useState(gameId || 'gomoku')
+  /* 狼人杀的社交档位：讨论轮数与遗言。默认值跟 host 的默认值一致（2 轮 + 遗言）。 */
+  const [rounds, setRounds] = React.useState(2), [lastWords, setLastWords] = React.useState(true), [wolfChatRounds, setWolfChatRounds] = React.useState(1)
+  const [seriesGames, setSeriesGames] = React.useState(1)
   const [effort, setEffort] = React.useState(() => Array(SEAT_BUFFER).fill('')), [busy, setBusy] = React.useState(false), [error, setError] = React.useState('')
   const routes = catalog.value || []
   const game = gamesData.value?.find(item => item.id === selectedGame)
@@ -133,27 +138,34 @@ function Setup({ onStarted, open, onOpenChange, activeCount = 0, gameId = rememb
     if (busy) return
     const label = game?.name || gameLabel(selectedGame)
     const slots = Array.from({ length: seatsUsed }, (_, index) => index)
-    if (!await dialog.confirm({ title: `开始新的${label}${seatsUsed > 2 ? `（${seatsUsed} 人）` : ''}比赛？`, description: '确认后将调用参赛模型并记录用量。竞技台展示这场新比赛，其他比赛可在比赛记录中查看。', notice: activeCount > 0 ? `已有 ${activeCount} 场比赛进行中。继续开始将并行运行一场新比赛。` : null, playerLabels: slots.map(index => sideLabel(selectedGame, index)), players: slots.map(index => { const model = models.find(item => item.key === selected[index]); return model?.name || model?.id }), confirmLabel: '确认开始' })) return
+    if (!await dialog.confirm({ title: `开始新的${label}${seatsUsed > 2 ? `（${seatsUsed} 人）` : ''}比赛？`, description: seriesGames > 1 ? `将连续进行 ${seriesGames} 场比赛，每场结束后自动开始下一场并轮换座位。` : '确认后将调用参赛模型并记录用量。竞技台展示这场新比赛，其他比赛可在比赛记录中查看。', notice: seriesGames > 1 ? `系列赛第 1/${seriesGames} 场会立即开始；后续对局在上一场结束后自动接续。` : activeCount > 0 ? `已有 ${activeCount} 场比赛进行中。继续开始将并行运行一场新比赛。` : null, playerLabels: slots.map(index => sideLabel(selectedGame, index)), players: slots.map(index => { const model = models.find(item => item.key === selected[index]); return model?.name || model?.id }), confirmLabel: seriesGames > 1 ? '开始系列赛' : '确认开始' })) return
     setBusy(true); setError('')
     try {
       const players = slots.map(i => { const model = models.find(item => item.key === selected[i]); return { provider: model.provider, model: model.id, ...(effort[i] ? { reasoningEffort: effort[i] } : {}) } })
       rememberedGameId = selectedGame; rememberedSeats = seatsUsed
-      onStarted(await api('start', { gameId: selectedGame, seats: seatsUsed, players }))
+      const request = { gameId: selectedGame, seats: seatsUsed, players, ...(selectedGame === 'werewolf' ? { discussionRounds: rounds, lastWords, wolfChatRounds } : {}), ...(seriesGames > 1 ? { seriesGames } : {}) }
+      onStarted(await api(seriesGames > 1 ? 'startSeries' : 'start', request))
     } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
   return h('details', { className: 'ar-setup', open, onToggle: event => onOpenChange(event.currentTarget.open) }, h('summary', null, h('span', { className: 'ar-setup-title' }, h(Settings2), '参赛配置'), h(ChevronDown, { className: 'ar-setup-chevron' })), h('form', { className: 'ar-form', onSubmit: start },
     h('div', { className: 'ar-form-head' },
       gamesData.value?.length ? h(Field, { label: '竞技游戏' }, h('select', { value: selectedGame, onChange: event => { setSelectedGame(event.target.value); rememberedGameId = event.target.value; onGameChange?.(event.target.value) }, 'aria-label': '竞技游戏' }, gamesData.value.map(item => h('option', { key: item.id, value: item.id }, item.name)))) : null,
-      seatOptions.length > 1 ? h(Field, { label: '参赛人数' }, h('select', { value: String(seatsUsed), onChange: event => onSeatsChange?.(Number(event.target.value)), 'aria-label': '参赛人数' }, seatOptions.map(value => h('option', { key: value, value: String(value) }, `${value} 人`)))) : null),
+      seatOptions.length > 1 ? h(Field, { label: '参赛人数' }, h('select', { value: String(seatsUsed), onChange: event => onSeatsChange?.(Number(event.target.value)), 'aria-label': '参赛人数' }, seatOptions.map(value => h('option', { key: value, value: String(value) }, `${value} 人`)))) : null,
+      selectedGame === 'werewolf' ? h(Field, { label: '讨论轮数' }, h('select', { value: String(rounds), onChange: event => setRounds(Number(event.target.value)), 'aria-label': '讨论轮数' }, [1, 2, 3].map(value => h('option', { key: value, value: String(value) }, `${value} 轮`)))) : null,
+      selectedGame === 'werewolf' ? h(Field, { label: '出局遗言' }, h('select', { value: lastWords ? 'on' : 'off', onChange: event => setLastWords(event.target.value === 'on'), 'aria-label': '出局遗言' }, h('option', { value: 'on' }, '开启'), h('option', { value: 'off' }, '关闭'))) : null,
+      selectedGame === 'werewolf' ? h(Field, { label: '狼队商议' }, h('select', { value: String(wolfChatRounds), onChange: event => setWolfChatRounds(Number(event.target.value)), 'aria-label': '狼队商议' }, [0, 1, 2].map(value => h('option', { key: value, value: String(value) }, value ? `${value} 轮` : '直接选刀')))) : null,
+      h(Field, { label: '系列赛场数' }, h('select', { value: String(seriesGames), onChange: event => setSeriesGames(Number(event.target.value)), 'aria-label': '系列赛场数' }, [1, 3, 5, 7].map(value => h('option', { key: value, value: String(value) }, value === 1 ? '单场' : `${value} 场`))))),
     h('div', { className: 'ar-participants', 'data-game': selectedGame }, Array.from({ length: seatsUsed }, (_, index) => index).map(index => {
       const model = models.find(item => item.key === selected[index])
+      const persona = model ? familyOf(matchFamily(model)) : null
       const groups = availableRoutes.map(route => h('optgroup', { key: route.id, label: route.name || route.id }, route.models.map(item => h('option', { key: item.id, value: JSON.stringify([route.id, item.id]) }, item.name || item.id))))
       return h('div', { key: index, className: 'ar-participant', 'data-game': selectedGame },
         h('div', { className: 'ar-participant-head' }, h('i', { className: 'ar-stone', 'data-player': index }), `${playerSide({ id: selectedGame }, index)}选手`, h('small', null, selectedGame === 'werewolf' ? '身份随机发放' : index ? '后手' : '先手')),
         h(Field, { label: '参赛模型' }, h('select', { 'aria-label': `${playerSide({ id: selectedGame }, index)}模型`, value: selected[index], onChange: event => pick(index, event.target.value), required: true }, h('option', { value: '' }, '选择模型'), groups)),
+        persona && h('small', { className: 'ar-persona' }, `角色：${persona.characterName} · 音色：${persona.voiceLabel}`),
         model?.reasoning?.efforts?.length ? h(Field, { label: '推理强度' }, h('select', { value: effort[index], onChange: event => setEffort(previous => previous.map((item, i) => i === index ? event.target.value : item)) }, h('option', { value: '' }, '模型默认'), model.reasoning.efforts.map(item => h('option', { key: item.id, value: item.id }, item.label || item.id)))) : null)
     })),
-    h('div', { className: 'ar-submit' }, h('span', { className: 'ar-muted' }, selectedGame === 'werewolf' ? `按狼人杀规则判定胜负 · ${seatsUsed} 人档位 · 违规重试一次后判负` : '按棋规判定胜负 · 违规重试一次后判负'), h('button', { className: 'ar-button ar-primary', type: 'submit', disabled: busy || selected.slice(0, seatsUsed).some(key => !models.some(model => model.key === key && model.selectable !== false)) }, h(Play, { size: 16 }), busy ? '准备比赛…' : '开始比赛')),
+    h('div', { className: 'ar-submit' }, h('span', { className: 'ar-muted' }, selectedGame === 'werewolf' ? `按狼人杀规则判定胜负 · ${seatsUsed} 人档位 · ${rounds} 轮讨论 · ${wolfChatRounds} 轮狼队商议 · ${lastWords ? '遗言' : '无遗言'} · 违规重试一次后判负` : '按棋规判定胜负 · 违规重试一次后判负'), h('button', { className: 'ar-button ar-primary', type: 'submit', disabled: busy || selected.slice(0, seatsUsed).some(key => !models.some(model => model.key === key && model.selectable !== false)) }, h(Play, { size: 16 }), busy ? '准备比赛…' : '开始比赛')),
     (error || catalog.error) && h('div', { className: 'ar-error', role: 'alert' }, error || catalog.error)), dialog.request ? h(Confirmation, { dialog }) : null)
 }
 function Conversation({ match, turnId, renderConversation, focusSession }) {
@@ -173,7 +185,7 @@ function Conversation({ match, turnId, renderConversation, focusSession }) {
     h('div', { className: 'ar-actions' }, match.players.map((item, index) => h('button', { key: index, type: 'button', className: `ar-button${currentPlayer === index ? ' ar-live' : ''}`, 'aria-pressed': currentPlayer === index, onClick: () => { setPlayer(index); setSelected(null) } }, `${playerSide(match.game, index)} · ${item.name}`)),
       h('select', { className: 'ar-select ar-turn-select', 'aria-label': '查看决策会话', value: current?.request.turnId || '', onChange: event => setSelected(event.target.value) }, choices.map(turn => h('option', { key: turn.request.turnId, value: turn.request.turnId }, `第 ${turn.moveNumber} 手${turn.request.attempt ? ` · 重试 ${turn.request.attempt}` : ''}${turn.error ? ' · 未完成' : ''}`)))),
     h('p', { className: 'ar-muted' }, current?.request.contextMode === 'current-position' || match.config.contextMode === 'current-position' && !current
-      ? '每次发送当前棋盘与规则，选手在各自的连续会话中决策。' : '历史比赛沿用选手会话，可查看其中的多轮记录。'),
+      ? '每次只发送当前局面与规则，每次决策使用独立会话，不重复回放整局历史。' : '历史比赛沿用选手会话，可查看其中的多轮记录。'),
     h(StatBar, { items: [{ label: '本次输入 Token', value: count(usage?.input), detail: '含缓存输入' }, { label: '缓存命中 Token', value: count(usage?.cacheRead), detail: '已计入输入' }, { label: '本次输出 Token', value: count(usage?.output), detail: '含模型上报的推理用量' }, { label: '本次总 Token', value: count(usage?.total), detail: current?.response ? usage ? '服务商上报用量' : '服务商未返回用量' : current?.error ? '用量未返回' : '等待本次用量' }] }),
     current?.sessionId && renderConversation ? renderConversation({ sessionId: current.sessionId, readOnly: true, notice: '比赛会话只读，请通过竞技台控制比赛。' }) : h('div', { className: 'ar-empty' }, current ? '正在准备会话，或该历史记录没有会话编号。' : '首个决策开始后显示官方对话。'),
     h('details', { className: 'ar-raw' }, h('summary', null, '实际请求参数与原始结果'), h('pre', null, JSON.stringify(current || {}, null, 2))))
@@ -263,7 +275,7 @@ function MatchView({ id, initial, onChange, renderConversation, focusSession, ac
     }
     const blob = new Blob(chunks, { type: html ? 'text/html' : 'video/mp4' })
     if (preview && !html) setVideoUrl(URL.createObjectURL(blob))
-    else saveBlob(blob, html ? `ai-arena-${id.slice(0, 8)}-replay.html` : `ai-arena-${id.slice(0, 8)}-${record.orientation || orientation}.mp4`)
+    else saveBlob(blob, artifactDownloadName(id, record, orientation))
     /* 成品体积取服务端落账的 bytes（export.mjs 导出成功后写入，索引里也存了一份）。
        循环里的 part 是块级绑定，出不了 while 体，不能再在这里引用。 */
     const bytes = record.bytes
@@ -277,6 +289,8 @@ function MatchView({ id, initial, onChange, renderConversation, focusSession, ac
      「Rendered more hooks than during the previous render」——观战页与比赛回放都会整页白屏。
      依赖项同样要容下 match 为空的那一帧，所以用 match?.players。 */
   const portraits = React.useMemo(() => assignPortraits(match?.players || []), [match?.players])
+  /* 指标与回放同源：只吃当前 match，不额外请求；比赛还在跑时也按已落盘部分计算。 */
+  const metrics = React.useMemo(() => match ? matchMetrics(match) : null, [match])
   if (!match) return h('div', { className: 'ar-empty' }, data.error || '正在读取比赛…')
   const live = step === null && ['running', 'pausing'].includes(match.status), thinking = live && match.activeTurn?.turnId
   /* 没有行动者时不要退回 0 号：开局那一刻 activeTurn 还没落上，退回 0 会把署名写成 1 号选手
@@ -364,7 +378,7 @@ function MatchView({ id, initial, onChange, renderConversation, focusSession, ac
            这一行不是可点的发言（那句话从未生效），所以用 div + data-invalid，样式与发言区分开。 */
         h('div', { className: 'ar-transcript' }, frame.speech.length || forfeit ? [
           /* 每一行同样带席号与身份（棋类是「哪一方」）：夜刀、查验、投票这些动作由谁说出来的，看行内就知道。 */
-          ...frame.speech.map(event => h('button', { key: event.turnId, className: 'ar-speech', onClick: () => seek(event.moveNumber), 'aria-label': `查看第 ${event.moveNumber} ${stepWord}` }, h('div', { className: 'ar-speech-head' }, h('span', { className: 'ar-speech-num' }, event.moveNumber), h(SeatNo, { match, index: event.player }), h(SideTag, { game: match.game, index: event.player }), h('strong', null, match.players[event.player].name), h(RoleTag, { match, index: event.player }), h('small', null, actionLabel(event.action, match.game))), h('p', null, event.speech))),
+          ...frame.speech.map(event => h('button', { key: event.turnId, className: 'ar-speech', onClick: () => seek(event.moveNumber), 'aria-label': `查看第 ${event.moveNumber} ${stepWord}` }, h('div', { className: 'ar-speech-head' }, h('span', { className: 'ar-speech-num' }, event.moveNumber), h(SeatNo, { match, index: event.player }), h(SideTag, { game: match.game, index: event.player }), h('strong', null, match.players[event.player].name), h(RoleTag, { match, index: event.player }), h('small', null, actionLabel(event.action, match.game)), event.claim && h('em', { className: 'ar-claim' }, claimLabel(event.claim))), h('p', null, event.speech))),
           forfeit && h('div', { key: 'forfeit', className: 'ar-speech', 'data-invalid': 'true' },
             h('div', { className: 'ar-speech-head' }, h('span', { className: 'ar-speech-num' }, forfeit.moveNumber ?? moves.length + 1), h(SeatNo, { match, index: forfeit.seat }), h(SideTag, { game: match.game, index: forfeit.seat }), h('strong', null, forfeit.name), h(RoleTag, { match, index: forfeit.seat }), h('small', null, actionWord)),
             h('p', null, `连续 ${forfeit.attempts.length} 次回复未被接受：${forfeit.reasons.join('；')}`)),
@@ -372,12 +386,20 @@ function MatchView({ id, initial, onChange, renderConversation, focusSession, ac
       ),
     ),
     h(StatBar, { items: [{ label: match.game?.id === 'werewolf' ? '已完成动作' : '已完成走子', value: moves.length, tone: 'brand' }, { label: '决策回合', value: match.calls, detail: '含违规重试与未完成回合' }, { label: '累计 Token', value: match.tokens.toLocaleString(), detail: match.usageUnknown ? '用量不完整' : '服务商上报用量' }, { label: '比赛状态', value: progress?.stalled ? '停滞中' : statusLabel[match.status] || match.status, tone: progress?.stalled ? 'warn' : match.status === 'finished' ? 'green' : undefined, detail: progress?.text, title: progress?.detail }] }),
+    metrics && match.game?.id === 'werewolf' ? h(StatBar, { items: [
+      { label: '误票率', value: metricPct(metrics.mislynchRate), detail: `${metrics.mislynches}/${metrics.voteDeaths} 次放逐` },
+      { label: '狼人假跳', value: `${metrics.wolfFalseClaims} 次`, detail: `${metrics.wolfClaimers} 名狼人声明` },
+      { label: '预言家对跳', value: metrics.seerCounterClaim ? '有' : '无', detail: metrics.realSeerClaimed ? '真预言家已跳' : '真预言家未跳' },
+      { label: '复投改票率', value: metricPct(metrics.revoteSwingRate), detail: `${metrics.revoteDays} 个复投日` },
+    ] }) : null,
     (error || data.error) && h('p', { className: 'ar-error', role: 'alert' }, error || data.error),
     lastError && h('p', { className: 'ar-error', role: 'alert' }, lastError.error),
     h('div', { className: 'ar-export' },
       h('div', { className: 'ar-actions' },
         h(Button, { icon: FileText, disabled: !!busy, onClick: () => run('report', () => downloadRecord('markdown')) }, '战报'),
         h(Button, { icon: Download, disabled: !!busy, onClick: () => run('json', () => downloadRecord('json')) }, '完整记录'),
+        h(Button, { icon: FileText, disabled: !!busy, onClick: () => run('blind', () => downloadRecord('blind')) }, '盲评文本'),
+        h(Button, { icon: Download, disabled: !!busy, onClick: () => run('blind-key', () => downloadRecord('blind-key')) }, '答案钥匙'),
         /* 无声回放是纯函数现算的（不落盘、不请求语音），永远跟着最新模板走；有声回放才值得复用。 */
         h(Button, { icon: Play, disabled: !!busy || rendering, onClick: () => run('html', () => withAudio ? (replayArtifact ? downloadExport(replayArtifact.id, false) : api('exportReplay', { id })) : downloadRecord('html')) }, match.export?.kind === 'html' && rendering ? `合成语音 ${match.export.speechDone || 0}/${match.export.speechTotal || '…'}…` : withAudio ? (replayArtifact ? '下载有声回放' : '离线回放（有声）') : '离线回放'),
         withAudio && replayArtifact && h(IconButton, { icon: RefreshCw, title: '重新合成有声回放', disabled: !!busy || rendering, onClick: () => run('html', () => api('exportReplay', { id })) })),
@@ -421,7 +443,7 @@ function WerewolfStage({ players, state, active, speech }) {
     /* 场景留白：唯一可伸缩的一段。抬头、台词与席位条带都是 flex:none，任何人数都不会
        把它们挤出画幅；终局卡占了台词位，所以也不会盖在席卡上。 */
     h('div', { className: 'ar-stage-center', 'aria-hidden': true }),
-    speech && !stage.winnerSide ? h('p', { className: 'ar-stage-line' }, speech) : null,
+    speech && !stage.winnerSide ? h('p', { className: 'ar-stage-line', title: speech.length > 80 ? speech : undefined }, speech) : null,
     h('div', { className: 'ar-stage-cast' }, stage.seats.map(seat => h('figure', {
       key: seat.seat, className: 'ar-cast', 'data-alive': seat.alive ? 'true' : 'false',
       'data-active': seat.active ? 'true' : 'false', 'data-role': seat.role,
@@ -481,7 +503,8 @@ function Arena({ renderConversation, focusSession }) {
 }
 function History({ renderConversation, focusSession, lwbAccount }) {
   const list = useQuery('matches'), [id, setId] = React.useState(null), [search, setSearch] = React.useState(''), [status, setStatus] = React.useState('')
-  React.useEffect(() => { const timer = setInterval(list.refresh, 2000); return () => clearInterval(timer) }, [list.refresh])
+  const series = useQuery('seriesList')
+  React.useEffect(() => { const timer = setInterval(() => { list.refresh(); series.refresh() }, 2000); return () => clearInterval(timer) }, [list.refresh, series.refresh])
   const matches = list.value || [], filtered = matches.filter(match => {
     const outcome = matchOutcome(match)
     return (!status || match.status === status) && [matchTitle(match), gameName(match.game), match.id, outcome?.label || '', outcome?.detail || ''].join(' ').toLowerCase().includes(search.trim().toLowerCase())
@@ -490,13 +513,22 @@ function History({ renderConversation, focusSession, lwbAccount }) {
   if (id) return h(Frame, { tone: 'cyan', kicker: '比赛记录', title: '比赛回放', subtitle: selected ? matchTitle(selected) : null, actions: h(Button, { primary: true, className: 'ar-back-button', icon: ArrowLeft, onClick: () => setId(null) }, '返回记录') }, h(MatchView, { key: id, id, activeCount: activeMatchCount(matches), onChange: list.refresh, renderConversation, focusSession, lwbAccount }))
   return h(Frame, { tone: 'cyan', kicker: '对战档案', title: '比赛记录', subtitle: '五子棋 / 中国象棋 / 狼人杀', actions: h(IconButton, { icon: RefreshCw, title: '刷新比赛记录', onClick: list.refresh }) }, list.error && h('p', { className: 'ar-error' }, list.error),
     h(StatBar, { items: [{ label: '全部比赛', value: matches.length, tone: 'brand' }, { label: '正在比赛', value: activeMatchCount(matches) }, { label: '已结束', value: matches.filter(match => match.status === 'finished').length, tone: 'green' }, { label: '累计落子', value: matches.reduce((total, match) => total + match.moves, 0) }] }),
+    series.value?.length ? h('section', { className: 'ar-series-summary', 'aria-label': '系列赛汇总' },
+      h('h2', { className: 'ar-section-title' }, '系列赛'),
+      series.value.slice(0, 3).map(item => h('div', { key: item.seriesId, className: 'ar-series-row' },
+        h('strong', null, `${item.games} 场系列`),
+        h('span', null, `狼胜 ${item.wolfWins} · 好人胜 ${item.villageWins}`),
+        h('span', null, `平均误票 ${metricPct(item.avgMislynchRate)}`),
+        h('span', null, `声明准确 ${metricPct(item.avgClaimAccuracy)}`),
+        h('span', null, `模型胜率：${item.models.map(model => `${model.name} ${metricPct(model.winRate)}`).join('、')}`),
+        h('span', null, `席位胜率：${item.seats.map(seat => `${seat.seat} 号 ${metricPct(seat.winRate)}`).join('、')}`)))) : null,
     h('div', { className: 'ar-history-toolbar' }, h('h2', { className: 'ar-section-title' }, '对战记录'), h('div', { className: 'ar-actions' }, h('input', { className: 'ar-search', type: 'search', placeholder: '搜索模型、获胜方或比赛编号', 'aria-label': '搜索比赛', value: search, onChange: event => setSearch(event.target.value) }), h('select', { className: 'ar-select', 'aria-label': '比赛状态筛选', value: status, onChange: event => setStatus(event.target.value) }, h('option', { value: '' }, '全部状态'), Object.entries(statusLabel).map(([value, label]) => h('option', { key: value, value }, label))))),
     filtered.length ? h('nav', { className: 'ar-history-list', 'aria-label': '历史比赛' }, h('div', { className: 'ar-history-columns', 'aria-hidden': true }, h('span', null, '参赛选手'), h('span', null, '比赛时间'), h('span', null, '落子'), h('span', null, '结果'), h('span', null, '状态'), h('span')), filtered.map(match => {
       const outcome = matchOutcome(match), unit = match.game?.id === 'werewolf' ? '步' : '手', title = matchTitle(match)
       /* 停滞判定读规则层写在名单里的计数器（列表不带落子序列），与详情页同一份文案。 */
       const progress = noProgressClock(match.game, match.halfmoveClock)
       return h('button', { key: match.id, className: 'ar-row', onClick: () => setId(match.id), 'aria-label': `回放 ${title} · ${match.moves} ${unit}` },
-        h('span', { className: 'ar-row-title' }, h('strong', null, title), h('small', null, match.id.slice(0, 8))),
+        h('span', { className: 'ar-row-title' }, h('strong', null, title), h('small', null, `${match.id.slice(0, 8)}${match.series ? ` · 系列 ${match.series.index}/${match.series.total}` : ''}`)),
         h('span', { className: 'ar-row-date' }, new Date(match.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })),
         h('span', { className: 'ar-row-count' }, `${match.moves} ${unit}`),
         /* 结果列：只有已裁决的比赛有文案，其余用占位保持列宽稳定；悬停给出完整裁决话术。 */

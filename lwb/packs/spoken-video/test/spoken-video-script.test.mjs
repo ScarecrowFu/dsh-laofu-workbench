@@ -2,18 +2,22 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   analyzeScriptQuality,
+  assessOriginality,
   buildScriptGenerationSteps,
   buildScriptPrompt,
   checkLength,
   checkSpokenDelivery,
   checkStructure,
+  checkTemplates,
   compareSimilarity,
   DEFAULT_SCRIPT_TIER,
   normalizeDraft,
   normalizeTier,
   parseScriptGenerationInput,
+  parseStructuredDraft,
   SCRIPT_DRAFT_SCHEMA,
   SCRIPT_LENGTH_TIERS,
+  SCRIPT_WRITER_SYSTEM_PROMPT,
   summarizeScriptInput,
 } from '../spoken-video-script.mjs'
 
@@ -28,6 +32,10 @@ const MEDIUM_BODY = [
   '如果这条对你有帮助，转给同样在用旧教辅的家长。下一期，我会把新教材每个单元的核心问题整理成一张对照表，拿到手就能用。教材变化不可怕，可怕的是还用旧地图找新大陆。',
   '如果你的孩子正在用旧资料复习，先停下来核对一遍目录。这一步花不了多少时间，却能避免整个学期的方向性浪费。教材换了，思路也要跟着换，这才是新学年最该做的第一件事。',
 ].join('\n\n')
+
+const MEDIUM_WITHOUT_LAST = MEDIUM_BODY.split('\n\n').slice(0, -1).join('\n\n')
+const FUTURE_CLOSER = '下次你给孩子换教辅的时候，先看看新教材的目录，再决定买不买。'
+const CTA_CLOSER = '如果这条对你有帮助，点个关注，下期我们继续聊。'
 
 test('normalizeTier maps aliases and falls back to the default', () => {
   assert.equal(normalizeTier('long'), 'long')
@@ -101,6 +109,51 @@ test('analyzeScriptQuality passes an original manuscript', () => {
   assert.equal(report.scoreBreakdown.caps.length, 0)
 })
 
+test('checkTemplates names the borrowed closer and the repeated scaffolding', () => {
+  const future = checkTemplates(`${MEDIUM_WITHOUT_LAST}\n\n${FUTURE_CLOSER}`)
+  assert.equal(future.closing.futureConditional, true)
+  assert.ok(future.closing.patterns.includes('future-conditional'))
+  assert.ok(future.advisories.some((item) => item.includes('将来条件句')))
+
+  const cta = checkTemplates(`${MEDIUM_WITHOUT_LAST}\n\n${CTA_CLOSER}`)
+  assert.equal(cta.closing.cta, true)
+  assert.ok(cta.closing.patterns.includes('cta'))
+  assert.ok(cta.advisories.some((item) => item.includes('平台话术')))
+
+  const scaffold = checkTemplates('先说方向。\n\n再说方法。\n\n最后说一句，别急。')
+  assert.ok(scaffold.scaffoldOpenerCount >= 3)
+  assert.ok(scaffold.advisories.some((item) => item.includes('开场')))
+
+  const clean = checkTemplates(`${MEDIUM_WITHOUT_LAST}\n\n这套流程不是免费的：它只在你反复返工时划算。改个一次性脚本，别套全流程。`)
+  assert.deepEqual(clean.closing.patterns, [])
+})
+
+test('analyzeScriptQuality caps a manuscript that still closes on the borrowed formula', () => {
+  const body = `${MEDIUM_WITHOUT_LAST}\n\n${FUTURE_CLOSER}`
+  const report = analyzeScriptQuality({ title: '新教材全面铺开，家长最该搞清楚的是什么', body, tier: 'medium', corpus: [] })
+  assert.ok(report.qualityScore <= 79, `template closer must stay capped, got ${report.qualityScore}`)
+  assert.equal(report.rewriteRequired, true)
+  assert.ok(report.rewriteReasons.some((item) => item.includes('将来条件句')))
+  assert.ok(report.scoreBreakdown.caps.some((cap) => cap.reason === '结尾仍是将来条件句模板'))
+  assert.ok(report.scoreBreakdown.components.styleFingerprint.points < 15)
+  assert.ok(report.recommendations.some((item) => item.includes('判断')))
+})
+
+test('a shared ending is detected even when the two bodies differ', () => {
+  const shared = '这件事没有标准答案，但有一条判断可以用：先看它能不能被验证，再看它值不值得学。如果两样都答不上来，就先放下，别急着投入时间。真正省时间的不是更快上手，而是更早发现它不值得，然后把省下来的下午留给下一件事。你不需要一次就选对，你只需要在付出大代价之前，先花二十分钟验证一次。验证的方式也很朴素：找三个和你的场景最像的人，问他们用完之后留下了什么；如果留下的只有截图和情绪，那它大概不是工具，是热闹。验证过一次，你就知道它值不值得第二次投入；没验证就投入，才是真正的浪费。'
+  const bodyA = `${MEDIUM_BODY}\n\n${shared}`
+  const bodyB = `${'量子计算的工程化落地还需要很长时间，涉及纠错码、低温制冷与软件栈的多层协同。'.repeat(30)}\n\n${shared}`
+  const similarity = compareSimilarity({ title: '甲', body: bodyA }, [{ projectId: 'p2', title: '乙', body: bodyB }])
+  assert.ok(similarity.closingSimilarity.max > 0.9, 'identical tails must compare as near-identical')
+  assert.ok(similarity.closingSimilarity.maxLength >= 45)
+  // The old whole-text n-gram check alone would have landed below the high
+  // threshold, so only the closing comparison makes this pair a rewrite.
+  assert.ok(similarity.ngramJaccard.max < 0.2)
+  const originality = assessOriginality(similarity)
+  assert.equal(originality.risk, 'high')
+  assert.ok(originality.reasons.includes('结尾与已有稿件高度相似'))
+})
+
 test('analyzeScriptQuality flags out-of-range length via caps', () => {
   const report = analyzeScriptQuality({ title: '太短的稿子', body: '只有一句话。', tier: 'medium', corpus: [] })
   assert.equal(report.checks.length.status, 'too_short')
@@ -109,12 +162,14 @@ test('analyzeScriptQuality flags out-of-range length via caps', () => {
 
 test('parseScriptGenerationInput validates mode, tier and instructions', () => {
   const projectId = '19141371-91a0-4043-a3df-bc3add45676b'
-  assert.deepEqual(parseScriptGenerationInput({ projectId }), { projectId, mode: 'new', tier: DEFAULT_SCRIPT_TIER, instructions: null })
+  assert.deepEqual(parseScriptGenerationInput({ projectId }), { projectId, mode: 'new', tier: DEFAULT_SCRIPT_TIER, instructions: null, takeaway: null })
   const polish = parseScriptGenerationInput({ projectId, mode: 'polish', tier: 'LONG', instructions: '更口语一点' })
-  assert.deepEqual(polish, { projectId, mode: 'polish', tier: 'long', instructions: '更口语一点' })
+  assert.deepEqual(polish, { projectId, mode: 'polish', tier: 'long', instructions: '更口语一点', takeaway: null })
   assert.throws(() => parseScriptGenerationInput({ projectId: 'nope' }), /项目标识无效/u)
   assert.throws(() => parseScriptGenerationInput({ projectId, mode: 'rewrite' }), /生成模式/u)
   assert.throws(() => parseScriptGenerationInput({ projectId, instructions: 'x'.repeat(501) }), /长度必须在 1-500/u)
+  assert.equal(parseScriptGenerationInput({ projectId, takeaway: '  一句判断  ' }).takeaway, '一句判断')
+  assert.throws(() => parseScriptGenerationInput({ projectId, takeaway: 'x'.repeat(201) }), /必须带走的一句话/u)
 })
 
 test('buildScriptPrompt carries contract, discipline and material', () => {
@@ -131,6 +186,19 @@ test('buildScriptPrompt carries contract, discipline and material', () => {
   assert.ok(prompt.includes('百度热榜'))
   assert.ok(prompt.includes('教育垂类'))
   assert.ok(prompt.includes('不要编造'))
+  assert.ok(prompt.includes('收尾必须交付三样东西'))
+  assert.ok(prompt.includes('结尾禁令'))
+  assert.ok(prompt.includes('最多用一次'))
+  const anchored = buildScriptPrompt({
+    input,
+    topic: { title: '新教材全面铺开', angle: '家长视角', contentCore: '评估标准变了', whyNow: '各地刚换完教材', takeaway: '先看目录再买教辅' },
+    signals: [],
+    profile: null,
+    takeaway: '先看目录再买教辅',
+  })
+  assert.ok(anchored.includes('内容核心'))
+  assert.ok(anchored.includes('为什么现在值得做'))
+  assert.ok(anchored.includes('先看目录再买教辅'))
   const polish = buildScriptPrompt({
     input: { ...input, mode: 'polish' },
     topic: { title: '选题' },
@@ -141,6 +209,25 @@ test('buildScriptPrompt carries contract, discipline and material', () => {
   assert.ok(polish.includes('润色'))
   assert.ok(polish.includes('当前稿件正文'))
   assert.ok(polish.includes('信号素材：无'))
+  assert.ok(polish.includes('必须重写'), 'polish must rewrite the structure, not preserve it')
+})
+
+test('parseStructuredDraft accepts a fenced or prefixed JSON answer', () => {
+  assert.deepEqual(parseStructuredDraft('```json\n{"script":"正文"}\n```'), { script: '正文' })
+  assert.deepEqual(parseStructuredDraft('好的，结果如下：{"script":"含 } 的正文"} 以上。'), { script: '含 } 的正文' })
+  assert.throws(() => parseStructuredDraft('没有 JSON'), /没有 JSON/u)
+  assert.throws(() => parseStructuredDraft('{"script":'), /没有闭合/u)
+  assert.throws(() => parseStructuredDraft(''), /没有返回内容/u)
+})
+
+test('the writer system prompt is a writer persona without tools', () => {
+  assert.ok(SCRIPT_WRITER_SYSTEM_PROMPT.includes('没有任何工具'))
+  assert.ok(SCRIPT_WRITER_SYSTEM_PROMPT.includes('只输出一个 JSON 对象'))
+  assert.ok(SCRIPT_WRITER_SYSTEM_PROMPT.includes('下次/以后'))
+  assert.ok(!SCRIPT_WRITER_SYSTEM_PROMPT.includes('coding agent'))
+  for (const field of Object.keys(SCRIPT_DRAFT_SCHEMA.properties)) {
+    assert.ok(SCRIPT_WRITER_SYSTEM_PROMPT.includes(field), `system prompt must name the ${field} field`)
+  }
 })
 
 test('normalizeDraft trims fields and reports usability', () => {

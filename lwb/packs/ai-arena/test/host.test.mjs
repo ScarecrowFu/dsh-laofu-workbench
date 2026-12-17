@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ArenaStore } from '../store.mjs'
-import { ArenaHost, parseDecision, tokenCount } from '../host.mjs'
+import { ArenaHost, DECISION_MAX_TOKENS, parseDecision, tokenCount } from '../host.mjs'
 import { ArenaGames } from '../games.mjs'
 import { decisionPrompt } from '../decision-prompt.mjs'
 import { dealRoles } from '../werewolf.mjs'
@@ -65,7 +65,8 @@ async function setup(t, complete, models = [{ id: 'black', name: 'Black' }, { id
     return session
   }
   const scope = { signal: signal.signal, onStop: fn => stops.push(fn), background: job => jobs.push(job), models: { list: async () => [{ id: 'test', name: 'Test', models }] }, sessions: { create: async options => makeSession(options), resume: async (id, options) => { const existing = sessions.get(id); if (existing) { existing.updateOptions(options); return existing; } const session = makeSession(options); session.id = id; sessions.delete([...sessions.keys()].at(-1)); sessions.set(id, session); return session } } }
-  const host = new ArenaHost({ store, games: new ArenaGames(), scope, turnDelayMs: 0, ...hostOptions })
+  const { games: gameList, ...restHostOptions } = hostOptions
+  const host = new ArenaHost({ store, games: new ArenaGames(gameList), scope, turnDelayMs: 0, ...restHostOptions })
   const start = config => host.start({ players: [{ provider: 'test', model: 'black' }, { provider: 'test', model: 'white' }], ...config })
   const settle = async () => { while (jobs.length) await jobs.shift() }
   return { root, store, scope, host, start, settle, sessions, sessionEvents, setResponder: value => { complete = value }, stop: () => { signal.abort(); stops.forEach(fn => fn()) } }
@@ -78,9 +79,16 @@ test('每局狼人杀按种子重新发牌，并把种子记进配置以便复�
   assert.ok(Number.isInteger(fresh.config.seed) && fresh.config.seed >= 0 && fresh.config.seed < 2 ** 32, '不传 seed 时必须生成 32 位整数种子')
   assert.equal(fresh.config.seats, 6, '不传 seats 时按选手数推断档位，旧客户端照旧')
   assert.deepEqual(fresh.state.players.map(player => player.role), dealRoles(fresh.config.seed), '发牌必须与该局种子一致，才能离线复现')
+  assert.equal(fresh.config.discussionRounds, 2, '新比赛默认两轮公开发言')
+  assert.equal(fresh.config.lastWords, true, '新比赛默认开放遗言')
+  assert.equal(fresh.config.wolfChatRounds, 1, '新比赛默认一轮狼队商议')
+  assert.deepEqual(fresh.state.rules, { discussionRounds: 2, lastWords: true, wolfChatRounds: 1 })
   const pinned = await env.host.start({ gameId: 'werewolf', seed: 0x574f4c46, players: seats })
   assert.equal(pinned.config.seed, 0x574f4c46)
   assert.deepEqual(pinned.state.players.map(player => player.role), ['hunter', 'werewolf', 'villager', 'werewolf', 'seer', 'witch'])
+  await assert.rejects(env.host.start({ gameId: 'werewolf', discussionRounds: 4, players: seats }), /讨论轮数必须是 1—3/u)
+  await assert.rejects(env.host.start({ gameId: 'werewolf', lastWords: 'yes', players: seats }), /遗言开关必须是布尔值/u)
+  await assert.rejects(env.host.start({ gameId: 'werewolf', wolfChatRounds: 3, players: seats }), /狼队商议轮数必须是 0—2/u)
   /* 这里只验证发牌，不打算打完：把两场都停在回合边界再等后台收尾。 */
   for (const id of [fresh.id, pinned.id]) {
     const current = await env.store.get(id)
@@ -132,12 +140,16 @@ test('werewolf match runs the night through a scripted local model to a village 
     const line = request.prompt.split('\n').find(item => item.startsWith('{'))
     const view = JSON.parse(line)
     const speech = `${view.roleLabel}发言`
-    if (view.phase === 'night-wolf') return { text: JSON.stringify({ action: { type: 'kill', target: view.day === 1 ? 3 : 1 }, speech }), finish: { kind: 'stop' }, usage: { inputTokens: 1, outputTokens: 1 } }
+    /* 新规则会多出狼队商议/遗言/第二轮发言，固定目标可能已经出局；回退到第一个存活且非自己的座位。 */
+    const aliveTarget = preferred => view.alive.includes(preferred) && preferred !== view.seat ? preferred : view.alive.find(seat => seat !== view.seat)
+    if (view.phase === 'night-wolf-chat') return { text: JSON.stringify({ action: { type: 'speak' }, speech }), finish: { kind: 'stop' }, usage: { inputTokens: 1, outputTokens: 1 } }
+    if (view.phase === 'night-wolf') return { text: JSON.stringify({ action: { type: 'kill', target: aliveTarget(view.day === 1 ? 3 : 1) }, speech }), finish: { kind: 'stop' }, usage: { inputTokens: 1, outputTokens: 1 } }
     if (view.phase === 'night-seer') return { text: JSON.stringify({ action: { type: 'check', target: view.alive.find(seat => seat !== view.seat) }, speech }), finish: { kind: 'stop' }, usage: { inputTokens: 1, outputTokens: 1 } }
     if (view.phase === 'night-witch') return { text: JSON.stringify({ action: { type: 'potion', potion: 'pass' }, speech }), finish: { kind: 'stop' }, usage: { inputTokens: 1, outputTokens: 1 } }
-    if (view.phase === 'hunter') return { text: JSON.stringify({ action: { type: 'shoot', target: view.alive.includes(2) ? 2 : 4 }, speech }), finish: { kind: 'stop' }, usage: { inputTokens: 1, outputTokens: 1 } }
+    if (view.phase === 'hunter') return { text: JSON.stringify({ action: { type: 'shoot', target: aliveTarget(view.alive.includes(2) ? 2 : 4) }, speech }), finish: { kind: 'stop' }, usage: { inputTokens: 1, outputTokens: 1 } }
+    if (view.phase === 'last-words') return { text: JSON.stringify({ action: { type: 'speak' }, speech }), finish: { kind: 'stop' }, usage: { inputTokens: 1, outputTokens: 1 } }
     if (view.phase === 'day-speech') return { text: JSON.stringify({ action: { type: 'speak' }, speech }), finish: { kind: 'stop' }, usage: { inputTokens: 1, outputTokens: 1 } }
-    const ballot = view.seat === 2 ? 1 : 2
+    const ballot = aliveTarget(view.seat === 2 ? 1 : 2)
     return { text: JSON.stringify({ action: { type: 'vote', target: ballot }, speech }), finish: { kind: 'stop' }, usage: { inputTokens: 1, outputTokens: 1 } }
   }, models)
   const started = await env.host.start({ gameId: 'werewolf', seed: 0x574f4c46, players: models.map(model => ({ provider: 'test', model: model.id })) })
@@ -147,6 +159,10 @@ test('werewolf match runs the night through a scripted local model to a village 
   assert.equal(match.status, 'finished')
   assert.equal(match.result.winner, 'village')
   assert.match(match.result.message, /好人获胜/)
+  assert.equal(match.state.speechRounds, 2)
+  assert.ok(match.state.lastWords.length > 0, '新规则比赛应至少产生一条遗言')
+  assert.ok(match.state.moves.some(move => move.phase === 'last-words'), '遗言应作为独立动作落盘')
+  assert.ok(match.state.voteHistory.length > 0, '票型史应进入局面')
   const prompts = match.events.filter(event => event.type === 'request').map(event => event.prompt)
   const wolf = prompts.find(prompt => prompt.includes('"role":"werewolf"'))
   assert.match(wolf, /wolfPack/)
@@ -169,15 +185,15 @@ test('complete match persists inputs, output, speech and deterministic winner wi
   const started = await env.start(); await env.settle()
   const match = await env.store.get(started.id)
   for (const key of ['maxMoves', 'maxCalls', 'maxTokens', 'maxTokensLimit', 'tokenBudget', 'timeoutSeconds']) assert.equal(Object.hasOwn(match.config, key), false)
-  assert.ok(requests.every(request => request.maxTokens === null))
+  assert.ok(requests.every(request => request.maxTokens === DECISION_MAX_TOKENS))
   assert.equal(match.config.pace, 'native')
   assert.ok(requests.every(request => request.generationMode === undefined && request.reasoningEffort === undefined))
   assert.equal(match.result.kind, 'win'); assert.equal(match.result.winner, 0)
   assert.equal(match.calls, 9); assert.equal(match.tokens, 180)
   assert.equal(match.config.contextMode, 'current-position')
   const records = match.events.filter(event => event.type === 'request')
-  assert.equal(new Set(records.map(event => event.sessionId)).size, 2)
-  assert.equal(env.sessions.size, 2)
+  assert.equal(new Set(records.map(event => event.sessionId)).size, 9)
+  assert.equal(env.sessions.size, 9)
   assert.equal(env.host.sessions.size, 0)
   for (const event of records) {
     assert.equal(event.contextMode, 'current-position')
@@ -234,7 +250,7 @@ test('xiangqi parses source/destination moves and runs an isolated multi-turn ma
   assert.match(requests[0].prompt, /"color":"红"/u)
   assert.match(requests[1].prompt, /"color":"黑"/u)
   assert.match(requests[1].prompt, /08 · 炮 傌/u)
-  assert.equal(new Set(match.events.filter(event => event.type === 'request').map(event => event.sessionId)).size, 2)
+  assert.equal(new Set(match.events.filter(event => event.type === 'request').map(event => event.sessionId)).size, 6)
   assert.equal(env.host.sessions.size, 0)
   assert.deepEqual(parseDecision(xiangqiReply(10, 2, 8, 3, '出马').text, 'xiangqi'), { action: { from: { row: 10, col: 2 }, to: { row: 8, col: 3 } }, speech: '出马' })
 })
@@ -304,7 +320,7 @@ test('xiangqi repeated illegal moves forfeit without changing the board', async 
 })
 test('each selected model uses its own default instead of a shared output ceiling', async t => {
   let index = 0
-  const env = await setup(t, async request => { assert.equal(request.maxTokens, null); return reply(...winningPoints[index++]) }, [{ id: 'black', maxOutputTokens: 16384 }, { id: 'white', maxOutputTokens: 8192 }])
+  const env = await setup(t, async request => { assert.equal(request.maxTokens, DECISION_MAX_TOKENS); return reply(...winningPoints[index++]) }, [{ id: 'black', maxOutputTokens: 16384 }, { id: 'white', maxOutputTokens: 8192 }])
   const started = await env.start({ maxTokens: 393217 }); await env.settle()
   const match = await env.store.get(started.id)
   assert.equal(match.result.kind, 'win')
@@ -353,7 +369,7 @@ test('restart preserves received pending response and commits it without another
 })
 test('deprecated limits cannot stop a new match or impose a step deadline', async t => {
   let index = 0
-  const env = await setup(t, async request => { assert.equal(request.maxTokens, null); return reply(...winningPoints[index++]) }, undefined, { turnTimeout: () => { throw new Error('scene deadline must not be created') } })
+  const env = await setup(t, async request => { assert.equal(request.maxTokens, DECISION_MAX_TOKENS); return reply(...winningPoints[index++]) }, undefined, { turnTimeout: () => { throw new Error('scene deadline must not be created') } })
   const started = await env.start({ maxMoves: 0, maxCalls: 1, maxTokens: 0, tokenBudget: 1, timeoutSeconds: 0 })
   await env.settle()
   const match = await env.store.get(started.id)
@@ -487,7 +503,7 @@ for (const pace of [undefined, 'fast', 'deep']) test(`legacy ${pace || 'unspecif
   assert.equal(resumed.result.kind, 'win')
   assert.equal(resumed.calls, 9)
   assert.equal(resumed.config.maxTokens, undefined)
-  assert.equal(requests[0].maxTokens, null)
+  assert.equal(requests[0].maxTokens, DECISION_MAX_TOKENS)
   const migration = resumed.events.find(event => event.reason === 'dsh-session-defaults')
   assert.equal(migration.previous.maxTokens, 32768)
   assert.deepEqual(migration.next, {})
@@ -549,13 +565,48 @@ test('truncated Session reply continues in place, then pauses with accumulated u
   assert.equal(match.events.filter(event => event.type === 'continuation').length, 2)
   assert.ok(match.events.filter(event => event.type === 'continuation').every(event => event.sessionId === match.players[0].sessionId))
   const sessionId = match.players[0].sessionId
-  env.setResponder(async request => { assert.equal(request.maxTokens, null); await pauseMatch(env); return reply(8, 8) })
+  env.setResponder(async request => { assert.equal(request.maxTokens, DECISION_MAX_TOKENS); await pauseMatch(env); return reply(8, 8) })
   await env.host.control({ id: started.id, action: 'resume', maxTokens: 16384 })
   await env.settle()
   const resumed = await env.store.get(started.id)
   assert.equal(resumed.tokens, 80)
   assert.equal(resumed.state.moves.length, 1)
-  assert.equal(resumed.players[0].sessionId, sessionId)
+  assert.notEqual(resumed.players[0].sessionId, sessionId, 'a fresh decision session no longer replays the whole match')
   assert.equal(resumed.events.find(event => event.type === 'error').sessionId, match.players[0].sessionId)
   assert.equal(resumed.events.filter(event => event.type === 'request').at(-1).sessionId, resumed.players[0].sessionId)
+})
+
+test('系列赛：同一组选手连续开赛，每场自动轮换座位并落 series 配置', async t => {
+  const tiny = {
+    id: 'tiny', name: '微型赛', version: '1', players: 2,
+    create() { return { moves: [], winner: null, nextPlayer: 0 } },
+    observe(state) { return { nextPlayer: state.nextPlayer } },
+    apply(state, action, player) {
+      const next = structuredClone(state)
+      next.moves.push({ player, action })
+      next.winner = player
+      next.nextPlayer = 1 - player
+      return next
+    },
+  }
+  const env = await setup(t, async () => ({ ...reply(1, 1, '系列赛发言。') }), [{ id: 'black', name: 'Black' }, { id: 'white', name: 'White' }], { games: [tiny] })
+  const first = await env.host.startSeries({
+    gameId: 'tiny', players: [{ provider: 'test', model: 'black' }, { provider: 'test', model: 'white' }], seriesGames: 2,
+  })
+  assert.equal(first.config.seriesIndex, 1)
+  assert.equal(first.config.seriesTotal, 2)
+  assert.deepEqual(first.players.map(player => player.model), ['black', 'white'])
+  await env.settle()
+  /* 第一场结束后 advanceSeries 会异步 start 第二场；给启动留一拍再收尾。 */
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await env.settle()
+  const matches = await env.store.list()
+  assert.equal(matches.length, 2)
+  const second = matches.find(match => match.series?.index === 2)
+  assert.ok(second, '第二场应自动开始并落盘')
+  assert.equal(second.series.id, first.config.seriesId)
+  assert.deepEqual(second.players.map(player => player.model), ['white', 'black'])
+  assert.match(second.title, /系列赛 2\/2/u)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await env.settle()
 })

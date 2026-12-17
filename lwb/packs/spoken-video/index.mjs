@@ -10,6 +10,7 @@ import { SpokenVideoPublishHost } from './spoken-video-publish-host.mjs'
 import { SpokenVideoScheduleHost } from './spoken-video-schedule-host.mjs'
 import { registerSpokenVideoMediaTools } from './spoken-video-media-tools.mjs'
 import { buildVideoCreatorContinuationPrompt, VIDEO_REVIEW_SCHEMA } from './spoken-video-video-agent.mjs'
+import { createScriptWriterExecutor } from './spoken-video-script-writer.mjs'
 
 export const inject = ['lwbPackRegistry', 'lwbPackServices', 'subagents', 'tools']
 
@@ -49,7 +50,12 @@ export async function apply(ctx, config = {}) {
   const content = new SpokenVideoContentStore({
     workspacePath: context.workspacePath, background: scope.background, fetch: scope.fetch,
     topicExecutor: config.topicExecutor || createStructuredExecutor(ctx, ctx.subagents, 'spoken-video-topic'),
-    scriptExecutor: config.scriptExecutor || createStructuredExecutor(ctx, ctx.subagents, 'spoken-video-script'),
+    // Scripts run on a dedicated writer persona with no tools; the structured
+    // child stays as the fallback for a host without the owned-agent policy.
+    scriptExecutor: config.scriptExecutor || createScriptWriterExecutor({
+      ctx, packId: manifest.id,
+      fallback: createStructuredExecutor(ctx, ctx.subagents, 'spoken-video-script'),
+    }),
     accountExecutor: config.accountExecutor || createStructuredExecutor(ctx, ctx.subagents, 'spoken-video-account'),
     projectsStore: projects,
   })

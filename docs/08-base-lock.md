@@ -41,7 +41,8 @@ npm run test:integration
 - Desktop 内存入口策略的精确 `needsWelcome` 谓词和调用点。0.2.2 把该函数从 `main.ts` 移到 `welcome-api.ts`，构建后必须重新核对谓词与调用次数。
 - 桌面未签名打包：上游 `electron-builder-config.mjs` 的 unsigned 分支与 `prepare-dsh.ts` 的签名准备块。上游自 0.2.1 起原生支持未签名构建，适配器只应保留 LWB 自己的便携包差异；替换文本失配必须失败，不能静默跳过。
 - 能力包 AI 执行接缝：`subagents.startActivation`、`Agent.followup` / `whenIdle` / `cancel`、`AgentRegistry.create` / `get`、`SessionController.create` / `selectModel` / `prompt`，以及 `dsh-tools` / `dsh-llm` / `dsh-typert-protocol` 的导出。详见下一节。
-- `llm-pi-ai` 配置档案：0.2.2 升级到 pi-ai 1.3.0，默认输出上限从 32,768 变为 128,000、默认上下文从 262,144 变为 1,000,000。LWB 只继承流空闲超时和图片预算；**输出上限固定为 32,768**（ATS 按请求声明的上限预冻结积分，见[账号与模型服务](40-lwb-account-model-and-media-services.md)），不随上游默认值移动。
+- 包内会话的模型选择：**0.2.2 把 `agent/request` 标为已弃用，并硬性拒绝在该瀑布里改 provider / model / 推理强度**——步骤开始前已由 `agent/pre-step` 快照了选择，请求与它不一致就直接关掉该回合（`agent/request proposed "…" after step preparation fixed "…"; use agent.model.select() before step preparation`）。LWB 的包内会话因此改走公开的 `Agent.model.select()` 记录本会话的路由：它写 `model/selection` 而不改部署默认，正好补上 `SessionController.selectModel` 做不到的那一半（后者会顺手保存普通对话的全局默认）。受限会话（`tools: 'none'`，一个模型下一盘棋、答一道题）如果没记录选择，会静默跟随 profile 的默认模型；`agent/request` 现在只调 controls（输出上限、工具集）。
+- `llm-pi-ai` 配置档案：0.2.2 升级到 pi-ai 1.3.0，默认输出上限从 32,768 变为 128,000、默认上下文从 262,144 变为 1,000,000。LWB 只继承流空闲超时和图片预算；**请求输出预算交给 ATS**（默认 131,072、基础冻结 32,768、实际结算，见[账号与模型服务](40-lwb-account-model-and-media-services.md)），客户端不声明 `defaultMaxTokens` / `max_tokens`，也不随上游默认值移动。
 - Session 投影：0.2.2 的 `SessionProjectionUpdate` 从单键帧改为 `changes[]`，`SessionController.projections()` 的读取形状不变；LWB 只读取基线值，不消费控制流帧。
 - Schedule：0.2.2 改成宿主级任务管理器。`create(request, actorSessionId?, signal?)` 接收带类型的 `timing` 与显式 `target`；按 Session 绑定的 `list` / `delete` / `update` 已移除，改由 `catalog()` / `view({ id })` / `edit({ id, action, patch })` / `history({ id, limit })` 按 id 寻址。LWB 的包级 `schedule` 门面保持「绑定本包 Session」的契约，在内部完成 target 与 ownership 映射。
 
@@ -57,6 +58,7 @@ npm run test:integration
 | 多轮会话事件 | `Session.seq` + `ctx.on('session/event')`；`Session` 不再有 `.events` | built prototype + 带抛错 getter 的 pack fake |
 | 消息来源 | `source.kind` 必须是生产者自有 kind；v4 拒绝 `plugin`，LWB 用 `lwb` | v4 row admission 双向自检 |
 | 包内会话 | `AgentRegistry.create/get`、`SessionController.create/selectModel/prompt` | built prototype |
+| 包内会话的模型 | `Agent.model.select()` / `current()`（不改部署默认） | built `AgentModel` 行为自检 + `agent/request` 路由守卫 canary |
 | 结构化 schema / 工具 | `dsh-tools.assertObjectJsonSchema` / `defineTool` | built export |
 | 流式投影 / 消息 | `dsh-llm.createUserMessage` / `expandAssistantStream` | built export |
 | 包网关 | `dsh-typert-protocol.Remote` / `TypertRemoteService`（由 `pack-sdk/gateway.mjs` 独占，能力包不直接 import） | built export |
@@ -78,14 +80,14 @@ npm run test:integration
 
 **同日第三个断点**：`Session.events` 修好后，视频导演的首个 `followup` 又被 Session format v4 拒绝：`format v4 message requires a producer-owned source kind`。旧代码把插件提示写成 `source: { kind: 'plugin', plugin: packId }`，而 v4 明确拒绝 catch-all 的 `plugin` kind，要求每个生产者使用自有 kind。修复：LWB 使用 `source: { kind: 'lwb' }`；`upstream:check` 用真实的 `assertV4RowAdmission` 双向自检（`lwb` 必须通过、`plugin` 必须被拒绝），单测断言 followup 的 source kind 为 `lwb`。三条断点都属于同一类问题：**不能拿旧版 DSH 的对象/消息形状去 fake 新版宿主**。
 
-**同日第四个问题（provider 内容审核，不是 API 断点）**：「内容安排 → 立即执行」在选题阶段收到 Bailian `data_inspection_failed`；原因是选题 prompt 把 423 条、17 个来源的原始信号全部送入，其中热榜/日报条目触发百炼输入审核。这类错误重试同一批信号不会改变结果。`runTopicGeneration` 现在在首次命中该错误后按固定阶梯降级：**首次保持全部来源的全量最新信号**；之后按 AI 日报、社交热榜优先逐个移除来源，保留来源仍发全量信号；最多移除 8 个来源，再做一次不带渠道信号的诊断；每次尝试记录来源、信号数、子会话与错误，全部失败时提示调整账号定位/角度/历史候选或更换模型。非内容审核错误不重试。见[口播指南](spoken-video.md)。
+**同日第四个问题（provider 内容审核，不是 API 断点）**：「内容安排 → 立即执行」在选题阶段收到 Bailian `data_inspection_failed`；原因是选题 prompt 把 423 条、17 个来源的原始信号全部送入，其中热榜/日报条目触发百炼输入审核。这类错误重试同一批信号不会改变结果。`runTopicGeneration` 现在在首次命中该错误后按固定阶梯降级：**首次保持全部来源的全量最新信号**；之后按 AI 日报、社交热榜优先逐个移除来源，保留来源仍发全量信号；最多移除 8 个来源，再做一次不带渠道信号的诊断；每次尝试记录来源、信号数、子会话与错误，全部失败时提示调整账号定位/角度/历史候选或更换模型。非内容审核错误不重试。见[口播指南](spoken-video.md)。（该阶梯在 2026-12-14 移除「AI 内容日报」后少掉第一档，现从社交热榜开始；其余行为不变。）
 
 **2026-12-05 升级记录（0.2.1-rc.2 → 0.2.2-rc.5）**：上游 10 个发布版本、约 7 周跨度。运行接缝的破坏面比 0.2.1 那次小，但**不是改版本号即可完成**：
 
 - **Activation spec 扁平化**：0.2.2 的 `SubagentActivationSpec` 把 `prompt` / `parent` / `agentOptions` / `outputSchema` 从 `request` 上移到顶层。`lwb/pack-sdk/dsh-execution.mjs` 改为 `...request` 展开，`label` / `signal` / `delivery` 保持显式；口播执行器单测同步改为断言顶层字段。不改会在第一次结构化生成时失败，而方法存在性守卫不会提前报错。
 - **Node 门槛**：0.2.2 要求 Node `>=24.9.0`。根 `engines`、lock、文档统一为 `>=24.9.0`；本机与构建使用 Node 24.22.3（直接对齐 0.2.3-alpha 的 24.22.3，少一次迁移）。
 - **依赖同步**：Cordis 4.0.5 → 4.1.0、Loader 1.0.6 → 1.1.0、Include 1.0.10 → 1.1.0、Schemastery 3.18.5 → 3.19.0、pi-ai 1.1.0 → 1.3.0；bundle / pack-sdk / 口播包的 peer 全部对齐 `0.2.2-rc.5`。
-- **输出上限保持 32K**：pi-ai 1.3.0 把默认输出上限抬到 128,000、默认上下文抬到 1,000,000。LWB 仍固定为 32,768，并在 `lwbProfile` 中覆盖继承值，避免 ATS 预冻结积分随上游默认值放大 4 倍。
+- **输出上限交给 ATS**：pi-ai 1.3.0 把默认输出上限抬到 128,000、默认上下文抬到 1,000,000。LWB 不再在 profile 里固定 32,768；请求不声明 `max_tokens`，由 ATS 默认 131,072，预冻结按 32,768 基础预算、结算按实际用量。
 - **侧栏座位契约**：0.2.2 的 Workspace browser 通过 `sidebar.workspaces` 的 seat-level `useSectionScroller` hook 绑定列表滚动，而该 hook 的声明平时由 `ui-sidebar` 提供。LWB 停用 `ui-sidebar` 并自己声明座位，因此必须同时提供 `inject.hooks.sectionScroller` 与 render 的 `hookContext`；缺任一项会让整个侧栏 region 以 `useSectionScroller is not a function` 崩溃。`upstream:check` 已加入这一对配对的静态门禁。
 - **已验证未变**：13 项 UI 座位 / owner props / 主面板 / cwd 投影检查全部通过；未签名打包的 13 条上游断言全部通过；Loader `builtins.group`、`group.create/remove`、`clientModules.graph()` 形状、Session `seq` / `session/event`、v4 消息来源规则、`tools.register/restrict`、`Agent.followup/whenIdle/cancel`、`SessionController.create/selectModel/prompt`、`dsh-llm` / `dsh-typert-protocol` 关键导出均保留。
 - **构建后复核**：`needsWelcome` 已从 `main.ts` 移到 `welcome-api.ts`，`upstream:check` 与桌面入口策略按 built `main.js` 重新核对；新增的侧栏 terminal 行在 LWB 停用官方 `ui-sidebar` 后不出现，属于产品取舍，不是加载错误。

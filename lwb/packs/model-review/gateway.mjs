@@ -212,12 +212,22 @@ export class ModelReviewGateway extends LwbPackGateway {
       const page = await currentSnapshot(session.follow({ maxMessages: 500 }))
       const answer = executionFrame(page)
       const finalAnswer = answer.records?.filter((item) => item.event?.type === 'assistant/message').at(-1)?.event?.data || null
-      if (!finalAnswer) throw new Error('本次会话未生成模型回答，请查看执行过程。')
       // An answer is not the same as a finished job: a turn cut short by a provider
       // error still leaves text behind. Only the turn's own finish reason says the
       // work was actually done, so a partial attempt is recorded as failed with what
       // it did produce — never as 已完成.
       const finish = turnFinish(page)
+      if (!finalAnswer) {
+        // A turn can die before committing any assistant message (a stream cut by
+        // the gateway's timeout, for example). The turn/end record still says why;
+        // dropping it for the generic "no answer" text hides the only actionable
+        // fact. Keep the generic text only when the snapshot has no turn/end at all.
+        const ended = answer.records?.some((item) => item.event?.type === 'turn/end') ?? false
+        const reason = ended && finish.kind !== 'completed' && finish.message
+          ? finish.message
+          : '本次会话未生成模型回答，请查看执行过程。'
+        throw new Error(reason)
+      }
       const recorded = await stats()
       const fields = { sessionId: session.id, answer: finalAnswer, artifacts: await artifacts(), ...statsFields(recorded), completedAt: completedAt() }
       if (finish.kind === 'completed') await this.ctx.modelReviewStore.updateRun(taskId, run.id, { status: 'succeeded', ...fields })

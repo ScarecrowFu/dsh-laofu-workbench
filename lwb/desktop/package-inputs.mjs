@@ -48,6 +48,15 @@ export function editionNeedsCommercialPackDir(manifest, editionName) {
  * release checksum file on every run.
  */
 export const ELECTRON_MIRROR_FALLBACK = 'https://cdn.npmmirror.com/binaries/electron/'
+/**
+ * Mirrors tried in order after the release host. npmmirror is the default in CN;
+ * Huawei keeps a second independent copy, so one provider being unreachable does
+ * not send the build back to a bare "fetch failed".
+ */
+export const ELECTRON_MIRROR_CANDIDATES = Object.freeze([
+  ELECTRON_MIRROR_FALLBACK,
+  'https://mirrors.huaweicloud.com/electron/',
+])
 
 /**
  * Variables an unsigned test build must not inherit from the operator's shell:
@@ -295,13 +304,52 @@ export function resolveCommercialPackDir({ env, projectRoot, exists }) {
  * @param options.fallback - mirror used when the release host cannot serve it.
  * @returns the mirror to export and why it was chosen.
  */
-export async function resolveElectronMirror({ env, version, probe, fallback = ELECTRON_MIRROR_FALLBACK }) {
-  const configured = env.ELECTRON_MIRROR?.trim()
+function normalizeMirror(value) {
+  const text = String(value || '').trim()
+  return text && !text.endsWith('/') ? `${text}/` : text
+}
+
+/** The release asset name @electron/get downloads for one host. */
+export function electronArtifactName(version, platform = process.platform, arch = process.arch) {
+  const target = platform === 'win32' ? 'win32' : platform === 'darwin' ? 'darwin' : 'linux'
+  const cpu = arch === 'arm64' ? 'arm64' : 'x64'
+  return `electron-v${version}-${target}-${cpu}.zip`
+}
+
+/**
+ * @param {object} options - resolution inputs.
+ * @param {object} options.env - process environment.
+ * @param {string} [options.version] - Electron version being prepared.
+ * @param {(url: string) => Promise<boolean>} options.probe - checksum probe.
+ * @param {(url: string) => Promise<boolean>} [options.probeBinary] - optional artifact probe.
+ * @param {string} [options.platform] - target platform for the artifact URL.
+ * @param {string} [options.arch] - target arch for the artifact URL.
+ * @param {string} [options.fallback] - first mirror (kept for callers and tests).
+ * @param {ReadonlyArray<string>} [options.fallbacks] - complete ordered mirror list.
+ */
+export async function resolveElectronMirror({
+  env, version, probe, probeBinary, platform = process.platform, arch = process.arch,
+  fallback = ELECTRON_MIRROR_FALLBACK, fallbacks,
+}) {
+  const configured = normalizeMirror(env.ELECTRON_MIRROR)
   if (configured) return { mirror: configured, source: 'ELECTRON_MIRROR' }
   if (env.LWB_ELECTRON_MIRROR?.trim() === 'off') return { mirror: undefined, source: 'probing disabled' }
   if (version === undefined) return { mirror: undefined, source: 'unknown Electron version' }
-  if (await probe(releaseChecksumUrl(version))) return { mirror: undefined, source: 'release host' }
-  if (await probe(`${fallback}${version}/SHASUMS256.txt`)) return { mirror: fallback, source: 'mirror fallback' }
+  const artifact = electronArtifactName(version, platform, arch)
+  const usable = async (base) => {
+    if (!await probe(`${base}${version}/SHASUMS256.txt`)) return false
+    return probeBinary ? probeBinary(`${base}${version}/${artifact}`) : true
+  }
+  if (await usable('https://github.com/electron/electron/releases/download/v')) return { mirror: undefined, source: 'release host' }
+  const ordered = fallbacks
+    ? [...fallbacks]
+    : [fallback, ...ELECTRON_MIRROR_CANDIDATES.filter((candidate) => candidate !== fallback)]
+  for (const base of ordered) {
+    const normalized = normalizeMirror(base)
+    if (await usable(normalized)) {
+      return { mirror: normalized, source: normalized === normalizeMirror(fallback) ? 'mirror fallback' : 'alternate mirror fallback' }
+    }
+  }
   return { mirror: undefined, source: 'no reachable download source' }
 }
 
@@ -321,10 +369,31 @@ export function releaseChecksumUrl(version) {
  * @param timeoutMs - probe budget.
  * @returns whether the file answered successfully.
  */
-export async function probeDownload(url, timeoutMs = 5000) {
+export async function probeDownload(url, timeoutMs = 8000) {
+  const accepts = (response) => {
+    if (!response.ok) return false
+    if (response.headers.get('content-length') === '0') return false
+    // A captive portal answers every request with its login page. Never mistake
+    // that HTML page for the checksum or the Electron zip.
+    if (/\.zip(?:\?|$)/iu.test(url) && /text\/html/iu.test(response.headers.get('content-type') || '')) return false
+    return true
+  }
   try {
     const response = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) })
-    return response.ok
+    if (accepts(response)) return true
+    // Some mirrors/CDNs reject HEAD with 403/405/501 while GET works.
+    if (![403, 405, 501].includes(response.status) && response.status !== 0) return false
+  } catch {
+    // Fall through to a ranged GET: a HEAD failure is not proof the file is absent.
+  }
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-0' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return accepts(response) && (response.status === 200 || response.status === 206)
   } catch {
     return false
   }

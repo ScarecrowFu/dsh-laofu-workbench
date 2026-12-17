@@ -4,20 +4,19 @@
  * the host store composes these helpers and supplies the model execution.
  *
  * Input contract (2026-09-05 redesign): the page is tab-scoped by account —
- * angle (optional text) + signal sources (default all) + AI-daily platform
- * granularity + per-run signal exclusions. The legacy title / explicit
- * signalIds inputs were removed together with the old four-input form.
+ * angle (optional text) + signal sources (default all) + per-run signal
+ * exclusions. The legacy title / explicit signalIds inputs were removed
+ * together with the old four-input form; the AI-daily platform granularity
+ * went away with the daily report source in December 2026.
  */
 
 const ANGLE_MAX = 500
 const CANDIDATE_TITLE_MAX = 160
 const SOURCE_LIMIT = 20
-const PLATFORM_LIMIT = 12
 const EXCLUDE_LIMIT = 300
 const CANDIDATE_LIMIT = 5
 const SIGNAL_REF_LIMIT = 8
 const ACCOUNT_ID = /^[a-f0-9-]{36}$/iu
-export const AI_DAILY_SOURCE_ID = 'ai-daily-import'
 
 /** Source-removal retries before the final signal-free diagnostic attempt. */
 export const TOPIC_SOURCE_REDUCTIONS = 8
@@ -27,7 +26,6 @@ export const TOPIC_SOURCE_REDUCTIONS = 8
  * go first, then the remaining selected sources in their request order.
  */
 export const TOPIC_SOURCE_RISK_ORDER = Object.freeze([
-  AI_DAILY_SOURCE_ID,
   'weibo-hot',
   'douyin-hot',
   'baidu',
@@ -36,7 +34,7 @@ export const TOPIC_SOURCE_RISK_ORDER = Object.freeze([
   'bilibili-popular',
 ])
 
-export const TOPIC_INPUT_KEYS = Object.freeze(['angle', 'sourceIds', 'platforms', 'excludeSignalIds', 'accountId'])
+export const TOPIC_INPUT_KEYS = Object.freeze(['angle', 'sourceIds', 'excludeSignalIds', 'accountId'])
 
 export function fail(message) { return new Error(`选题生成：${message}`) }
 
@@ -74,10 +72,9 @@ export function parseTopicInput(request) {
   const input = request && typeof request === 'object' && !Array.isArray(request) ? request : {}
   const angle = optionalText(input.angle, '选题角度', ANGLE_MAX)
   const sourceIds = idList(input.sourceIds, '信号源选择', SOURCE_LIMIT)
-  const platforms = idList(input.platforms, 'AI 日报平台选择', PLATFORM_LIMIT)
   const excludeSignalIds = idList(input.excludeSignalIds, '本次排除信号', EXCLUDE_LIMIT)
   const accountId = optionalAccountId(input.accountId)
-  return { angle, sourceIds, platforms, excludeSignalIds, accountId }
+  return { angle, sourceIds, excludeSignalIds, accountId }
 }
 
 /** Validate the stored account profile; every field stays optional. */
@@ -140,19 +137,12 @@ function compact(signal) {
 }
 
 /**
- * True when a signal belongs to the requested material scope. AI-daily
- * signals require the source id plus a checked platform (when platforms are
- * given); every other source only requires its id. With no sources listed
- * the whole active pool is in scope.
+ * True when a signal belongs to the requested material scope: every signal of
+ * a selected source is in scope, and with no sources listed the whole active
+ * pool is in scope.
  */
 function inScope(input, signal) {
-  const hasAiDaily = input.sourceIds.includes(AI_DAILY_SOURCE_ID)
-  const others = input.sourceIds.filter((id) => id !== AI_DAILY_SOURCE_ID)
-  if (!input.sourceIds.length) return true
-  if (signal.sourceId === AI_DAILY_SOURCE_ID) {
-    return hasAiDaily && (!input.platforms.length || input.platforms.includes(signal.platform || '其他'))
-  }
-  return others.includes(signal.sourceId)
+  return !input.sourceIds.length || input.sourceIds.includes(signal.sourceId)
 }
 
 /**
@@ -228,13 +218,14 @@ function profileLines(profile) {
 }
 
 /** Build the DSH prompt for candidate generation. */
-export function buildTopicPrompt({ input, material, profile, sourceLabels, platformNames, recentCandidates = [], unavailableSources = [] }) {
+export function buildTopicPrompt({ input, material, profile, sourceLabels, recentCandidates = [], unavailableSources = [] }) {
   const sections = ['你是口播视频账号的选题编辑。基于下方输入生成视频选题候选。只输出结构化结果。']
   sections.push('规则：')
   const rules = [
     '最多生成 5 个候选；只有当素材足以支撑时才产出对应数量，信息不足时宁可少而准，不得硬凑。',
     '候选按推荐程度从高到低排列：第一个是你认为最该做的选题。',
     '每个候选必须给出标题、切入角度和内容核心；标题不要照搬信号原标题，要改写成观众关心的表达。',
+    '每个候选再给一句 takeaway：这一期必须让观众带走的一句话——一句判断，不是口号，也不要复述标题。',
     'signalIds 只能引用输入素材中出现的信号标识；没有可用素材时留空。',
     '避免重复近期已经生成过的选题；除非用户明确要求换角度，否则不要仅改写标题后重复同一内容核心。',
     '不要输出大纲、脚本或评分表。',
@@ -245,15 +236,7 @@ export function buildTopicPrompt({ input, material, profile, sourceLabels, platf
   sections.push(rules.map((rule) => `- ${rule}`).join('\n'))
   if (input.angle) sections.push(`选题角度：${input.angle}`)
   if (input.sourceIds.length) {
-    const parts = input.sourceIds
-      .filter((id) => id !== AI_DAILY_SOURCE_ID)
-      .map((id) => sourceLabels?.[id] || id)
-    if (input.sourceIds.includes(AI_DAILY_SOURCE_ID)) {
-      const platformLabel = input.platforms.length
-        ? input.platforms.map((name) => platformNames?.[name] || name).join('、')
-        : '全部平台'
-      parts.push(`AI 内容日报（${platformLabel}）`)
-    }
+    const parts = input.sourceIds.map((id) => sourceLabels?.[id] || id)
     sections.push(`用户圈定的信号源：${parts.join('、')}`)
   }
   if (recentCandidates.length) {
@@ -284,6 +267,7 @@ export const TOPIC_CANDIDATES_SCHEMA = Object.freeze({
           videoForm: { type: 'string', description: '内容形态，如 热点转知识、机制拆解、工具判断' },
           contentCore: { type: 'string', description: '真正要讲清的内容核心' },
           whyNow: { type: 'string', description: '为什么现在值得做' },
+          takeaway: { type: 'string', description: '这一期必须让观众带走的一句话：一句判断，不要口号，也不要复述标题' },
           signalIds: { type: 'array', items: { type: 'string' }, description: '引用的素材信号标识' },
         },
         required: ['title'],
@@ -325,6 +309,7 @@ export function normalizeCandidates(structured, material) {
       videoForm: cleanText(item.videoForm, 40),
       contentCore: cleanText(item.contentCore, 500),
       whyNow: cleanText(item.whyNow, 300),
+      takeaway: cleanText(item.takeaway, 200),
       signalIds,
     })
     if (candidates.length >= CANDIDATE_LIMIT) break
@@ -342,11 +327,7 @@ export function summarizeInput(input, material, account = null) {
   if (account?.name) parts.push(`账号「${account.name}」`)
   else parts.push('通用（无账号定位）')
   if (input.angle) parts.push('角度')
-  const otherSources = input.sourceIds.filter((id) => id !== AI_DAILY_SOURCE_ID)
-  if (otherSources.length) parts.push(`${otherSources.length} 个公开来源`)
-  if (input.sourceIds.includes(AI_DAILY_SOURCE_ID)) {
-    parts.push(input.platforms.length ? `AI 内容日报（${input.platforms.length} 个平台）` : 'AI 内容日报（全部平台）')
-  }
+  if (input.sourceIds.length) parts.push(`${input.sourceIds.length} 个公开来源`)
   if (input.excludeSignalIds.length) parts.push(`排除 ${input.excludeSignalIds.length} 条`)
   return `${parts.join(' + ')} · 最新批次信号 ${material.signals.length} 条 · 实际覆盖 ${material.sourceIds?.length || 0} 个采集来源`
 }

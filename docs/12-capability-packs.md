@@ -92,7 +92,7 @@ Host 声明 `lwbPackServices`，用 `getLwbPackScope(ctx, manifest)` 或 `ctx.lw
 | `background(promise)` | 跟踪后台任务，包含最后写入及衍生队列工作 |
 | `onStop(disposer)` | 停止计时器等资源 |
 | `signal` / `fetch` | 包级取消及合并取消的 HTTP |
-| `withAgent(operation, signal?)` | 创建、使用、释放包内原生 Agent |
+| `withAgent(operation, signal?, options?)` | 创建、使用、释放包内原生 Agent；`options.policy` 可安装完整 system 提示词并声明 `tools: 'none'` |
 | `sessions.create/resume/get` | 管理包自有会话，登记归属 |
 | `sessions.inbound(sessionId, message)` | 把外部渠道消息投进包自有会话，来源保留在消息记录里 |
 | `channels` | 宿主接受的外部渠道名（`PACK_CHANNELS`），供包在加载时校验 |

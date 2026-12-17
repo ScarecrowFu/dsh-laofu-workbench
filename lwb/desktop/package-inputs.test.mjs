@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import {
   COMMERCIAL_PACKS_DIR, ELECTRON_MIRROR_FALLBACK, artifactDirectory, artifactExtensions, commercialPackCandidates,
-  editionNeedsCommercialPackDir, payloadInstallArguments, releaseChecksumUrl, resolveBuildNumber, resolveCommercialPackDir,
+  editionNeedsCommercialPackDir, payloadInstallArguments, probeDownload, releaseChecksumUrl, resolveBuildNumber, resolveCommercialPackDir,
   resolveEditionName, resolveElectronMirror, resolveHostTarget, resolveTargetArch, unpackedApp, unsignedPackagingEnvironment,
 } from './package-inputs.mjs'
 
@@ -229,4 +229,44 @@ test('only an edition that names the private checkout requires one', () => {
   }, 'other'), false)
   assert.equal(editionNeedsCommercialPackDir(manifest, 'absent'), false, 'an unknown edition needs nothing')
   assert.equal(editionNeedsCommercialPackDir(undefined, 'community'), false)
+})
+
+test('a mirror that rejects HEAD still passes a ranged GET probe', async () => {
+  const previous = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    calls.push(init?.method || 'GET')
+    if (init?.method === 'HEAD') return new Response(null, { status: 405 })
+    return new Response('x', { status: 206, headers: { 'content-length': '1', 'content-type': 'application/zip' } })
+  }
+  try {
+    assert.equal(await probeDownload('https://mirror.example/electron/v44.7.0/electron-v44.7.0-darwin-arm64.zip'), true)
+    assert.deepEqual(calls, ['HEAD', 'GET'])
+  } finally { globalThis.fetch = previous }
+})
+
+test('a captive-portal HTML page is not mistaken for an Electron zip', async () => {
+  const previous = globalThis.fetch
+  globalThis.fetch = async () => new Response('<html>login</html>', { status: 200, headers: { 'content-type': 'text/html', 'content-length': '18' } })
+  try {
+    assert.equal(await probeDownload('https://mirror.example/electron/v44.7.0/electron-v44.7.0-darwin-arm64.zip'), false)
+  } finally { globalThis.fetch = previous }
+})
+
+test('the alternate mirror is tried when the first mirror cannot serve the artifact', async () => {
+  const resolved = await resolveElectronMirror({
+    env: {}, version: '44.7.0', platform: 'darwin', arch: 'arm64',
+    probe: async url => url.includes('mirrors.huaweicloud.com'),
+    probeBinary: async url => url.includes('mirrors.huaweicloud.com'),
+  })
+  assert.deepEqual(resolved, { mirror: 'https://mirrors.huaweicloud.com/electron/', source: 'alternate mirror fallback' })
+})
+
+test('the release host is not accepted when its checksum works but the binary does not', async () => {
+  const resolved = await resolveElectronMirror({
+    env: {}, version: '44.7.0', platform: 'darwin', arch: 'arm64',
+    probe: async () => true,
+    probeBinary: async url => !url.startsWith('https://github.com/'),
+  })
+  assert.deepEqual(resolved, { mirror: ELECTRON_MIRROR_FALLBACK, source: 'mirror fallback' })
 })

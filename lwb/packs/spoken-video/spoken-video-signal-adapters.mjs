@@ -14,10 +14,7 @@ const SIGNAL_SOURCE_KINDS = Object.freeze([
   'rss',
   'github-releases',
   'huggingface-papers',
-  'ai-daily-json',
 ])
-
-export const AI_DAILY_PLATFORMS = Object.freeze(['抖音', 'B站', '公众号', '小红书', '视频号'])
 
 export const SOURCE_KIND_OPTIONS = Object.freeze([
   { id: 'baidu-hot', label: '百度实时热榜', description: '读取百度实时热榜的公开页面。' },
@@ -30,7 +27,6 @@ export const SOURCE_KIND_OPTIONS = Object.freeze([
   { id: 'rss', label: 'RSS / Atom', description: '订阅公开 HTTPS RSS 或 Atom feed。' },
   { id: 'github-releases', label: 'GitHub Releases', description: '订阅指定 GitHub 仓库的 Releases Atom feed。' },
   { id: 'huggingface-papers', label: 'AI 论文日报 · Hugging Face', description: '读取 Hugging Face 的每日论文公开接口。' },
-  { id: 'ai-daily-json', label: 'AI 日报 JSON', description: '读取符合口播视频包 AI 日报格式的公开 JSON 报告。' },
 ])
 
 export const DEFAULT_SIGNAL_SOURCES = Object.freeze([
@@ -97,10 +93,6 @@ export const DEFAULT_SIGNAL_SOURCES = Object.freeze([
   {
     id: 'hacker-news', name: 'Hacker News', kind: 'rss', url: 'https://hnrss.org/frontpage',
     repository: null, enabled: true, intervalMinutes: 180, maxItems: 20, requiredKeywords: [], excludeKeywords: [], tags: ['海外', '科技'], family: '开发者社区',
-  },
-  {
-    id: 'ai-daily-import', name: 'AI 内容日报', kind: 'ai-daily-json', url: 'https://scitiger.cn/reports/daily.json',
-    repository: null, enabled: true, intervalMinutes: 60, maxItems: 200, requiredKeywords: [], excludeKeywords: [], tags: ['AI日报', '社媒情报'], family: 'AI 内容日报',
   },
 ])
 
@@ -477,36 +469,6 @@ export function parseHuggingFaceDailyPapers(value) {
   }))
 }
 
-function normalizeAiDailyPlatform(value) {
-  const normalized = cleanText(value, 80).toLowerCase().replace(/[\s-]+/gu, '_')
-  if (!normalized) return ''
-  if (normalized.includes('douyin') || normalized.includes('抖音')) return '抖音'
-  if (normalized.includes('bilibili') || normalized.includes('bili') || normalized.includes('b站')) return 'B站'
-  if (normalized.includes('xiaohongshu') || normalized.includes('xhs') || normalized.includes('小红书')) return '小红书'
-  if (normalized.includes('wechat') || normalized.includes('weixin') || normalized.includes('gzh') || normalized.includes('公众号') || normalized.includes('微信')) return '公众号'
-  if (normalized.includes('video_channel') || normalized.includes('视频号')) return '视频号'
-  if (normalized.includes('zhihu') || normalized.includes('知乎')) return '知乎'
-  return cleanText(value, 32)
-}
-
-/** Normalize the AI Daily report artifact emitted by the reference my-agent workflow. */
-export function parseAiDailyReport(value) {
-  const body = value && typeof value === 'object' ? value : {}
-  const entries = []
-  for (const [platformKey, values] of Object.entries(body.items_by_platform || {})) {
-    const platform = normalizeAiDailyPlatform(platformKey)
-    for (const item of Array.isArray(values) ? values : []) entries.push({ item, platform })
-  }
-  for (const item of Array.isArray(body.trending_topics) ? body.trending_topics : []) entries.push({ item, platform: normalizeAiDailyPlatform(item.platform || item.source_platform) })
-  return dedupeCandidates(entries.map(({ item, platform }, index) => candidate({
-    title: item.title || item.name,
-    summary: [item.summary, item.author ? `作者：${item.author}` : '', platform ? `${platform} AI 日报` : 'AI 日报'].filter(Boolean).join(' · '),
-    url: item.url || item.link || '', publishedAt: item.published_at || item.created_at,
-    rank: Number(item.rank || index + 1), hotValue: normalizeNumber(item.hot_value || item.hot || item.metrics), tags: ['AI日报', platform || '社媒'],
-    platform: platform || null,
-  })))
-}
-
 export function fingerprintSignal(value) {
   const url = signalUrl(value?.url)
   if (url) {
@@ -587,7 +549,6 @@ export async function collectSignalSource(source, options = {}) {
   else if (source.kind === 'public-hot-list') fetched = parsePublicHotList(JSON.parse(response.text))
   else if (source.kind === 'github-trending') fetched = parseGithubTrending(response.text)
   else if (source.kind === 'huggingface-papers') fetched = parseHuggingFaceDailyPapers(JSON.parse(response.text))
-  else if (source.kind === 'ai-daily-json') fetched = parseAiDailyReport(JSON.parse(response.text))
   else fetched = parseFeed(response.text, response.url)
   const filtered = fetched.filter((item) => passesFilters(item, source)).slice(0, source.maxItems)
   return {

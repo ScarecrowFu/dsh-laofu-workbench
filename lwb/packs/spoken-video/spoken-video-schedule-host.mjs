@@ -385,8 +385,8 @@ export class SpokenVideoScheduleHost {
     const known = new Set((await this.content.sources(agent)).map((item) => item.id))
     const unknown = parsed.sources.sourceIds.filter((id) => !known.has(id))
     if (unknown.length) invalid(`包含不存在的信号来源：${unknown.join('、')}。`)
-    if (!parsed.sources.sourceIds.length && !parsed.sources.platforms.length) {
-      invalid('请至少选择一个参与渠道（公开来源或 AI 内容日报平台）。')
+    if (!parsed.sources.sourceIds.length) {
+      invalid('请至少选择一个参与渠道（公开来源）。')
     }
   }
 

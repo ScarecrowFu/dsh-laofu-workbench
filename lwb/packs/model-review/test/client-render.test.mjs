@@ -41,6 +41,7 @@ const bankPack = () => {
     return read(method, request)
   } })
 }
+const catalogGroups = groups => groups.filter(group => group.props['data-pinned'] !== 'true')
 const activeRowText = tree => {
   const rows = find(tree, { className: 'mr-qrow' }).filter(row => row.props['data-active'] === 'true')
   return rows.map(textOf).join(' | ')
@@ -58,7 +59,7 @@ test('the evaluation page groups models and keeps the whole setup on screen', as
   assert.match(html, /② 选择模型/u)
 
   // Only usable routes appear in the picker.
-  const groups = find(page.tree, { className: 'mr-mgroup' })
+  const groups = catalogGroups(find(page.tree, { className: 'mr-mgroup' }))
   assert.deepEqual(groups.map(group => textOf(find(group, { className: 'mr-mgroup-head' })[0])), [
     'DeepSeek Account2 个', 'bailian5 个', 'LWB 模型服务3 个',
   ])
@@ -70,7 +71,7 @@ test('the evaluation page groups models and keeps the whole setup on screen', as
   assert.equal(groups.length, 3)
   assert.equal(groups.filter(group => group.props['data-open'] === 'true').length, 1)
   assert.equal(groups[0].props['data-open'], 'true', 'the first usable route starts expanded')
-  assert.equal(find(page.tree, { className: 'mr-mrow' }).length, 2, 'a collapsed group renders no rows')
+  assert.equal(find(groups[0], { className: 'mr-mrow' }).length, 2, 'a collapsed group renders no rows')
   assert.ok(find(page.tree, { className: 'mr-mgroup-head' }).every(head => !find(head, {}).some(node => textOf(node).includes('▸'))),
     'the chevron is drawn in CSS, so the glyph must not also be rendered')
 
@@ -103,7 +104,7 @@ test('unconfigured and signed-out routes are hidden while historical runs remain
   const catalog = models.map(group => group.id === 'deepseek-account' ? { ...group, models: [] } : group)
   const pack = loadPack({ api: apiFor({ models: catalog }) })
   const page = await pack.render('evaluation')
-  const groups = find(page.tree, { className: 'mr-mgroup' })
+  const groups = catalogGroups(find(page.tree, { className: 'mr-mgroup' }))
   assert.equal(groups.length, 2)
   assert.ok(groups.every(group => !textOf(group).includes('DeepSeek')))
   assert.match(page.html, /DeepSeek Account · deepseek-flash/u, 'historical runs retain their model identity')

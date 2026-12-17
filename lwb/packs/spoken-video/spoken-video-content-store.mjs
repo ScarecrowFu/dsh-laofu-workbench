@@ -5,7 +5,6 @@ import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { spokenVideoDataPath } from './spoken-video-paths.mjs'
 import { executionEvent } from './spoken-video-execution.mjs'
 import {
-  AI_DAILY_PLATFORMS,
   collectSignalSource,
   DEFAULT_SIGNAL_SOURCES,
   fingerprintSignal,
@@ -52,9 +51,18 @@ import {
   projectDshSessionEvent,
 } from './spoken-video-dsh-trace.mjs'
 
-const SIGNAL_SCHEMA = 10
+const SIGNAL_SCHEMA = 11
 const RETIRED_SIGNAL_SOURCE_KIND = 'v2ex-hot'
+// The AI content daily report (scitiger.cn/reports/daily.json) stopped serving in
+// December 2026; its source kind is retired with the source itself so an old
+// signals.json cannot keep a dead collector alive.
+const RETIRED_AI_DAILY_SOURCE_KIND = 'ai-daily-json'
 const SIGNAL_RETENTION_DAYS = 7
+// How many sources one collection fetches at once. Sources are independent
+// HTTP reads, and doing them one after another made one slow feed hold the
+// whole batch; four keeps the public endpoints from being hammered while the
+// typical run drops from ~30 s to a few seconds.
+const SIGNAL_COLLECT_CONCURRENCY = 4
 const UUID = /^[a-f0-9-]{36}$/iu
 const SOURCE_ID = /^[a-z0-9][a-z0-9-]{1,62}$/u
 const SOURCE_STATES = new Set(['ready', 'disabled', 'error', 'never-run'])
@@ -83,6 +91,30 @@ function uuid(value, label) { const result = text(value, label, 36); if (!UUID.t
 function sourceId(value, label = '来源标识') { const result = text(value, label, 63); if (!SOURCE_ID.test(result)) throw fail(`${label}无效。`); return result }
 function now() { return new Date().toISOString() }
 function ms(start, end) { const value = Date.parse(end) - Date.parse(start); return Number.isFinite(value) ? Math.max(0, value) : 0 }
+
+/**
+ * Run `worker` over `items` with at most `limit` in flight, preserving order.
+ *
+ * One slow source must not serialize the rest, and the bound keeps a manual
+ * "collect everything" from opening seventeen simultaneous public requests.
+ * @param items - values to process.
+ * @param limit - positive concurrency bound.
+ * @param worker - async operation for one item.
+ * @returns results in input order.
+ */
+async function mapLimit(items, limit, worker) {
+  const results = new Array(items.length)
+  let next = 0
+  const drain = async () => {
+    while (next < items.length) {
+      const index = next
+      next += 1
+      results[index] = await worker(items[index], index)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, drain))
+  return results
+}
 
 /**
  * Compose the durable failure text for one generation record. The executor
@@ -144,13 +176,22 @@ async function readJson(path, fallback) {
     throw error
   }
 }
+/**
+ * Read and normalize the signal pool without writing.
+ *
+ * Reads must not queue behind a collection, and a collection now spends its
+ * time in the network rather than inside the write queue. The upgrade and the
+ * orphan cleanup still belong to the file, so the caller is told when the
+ * parsed value differs from what is on disk and schedules that repair itself.
+ * @returns {{ data: object, dirty: boolean }} the normalized pool and whether
+ * persisting it would change the file.
+ */
 async function readSignalFile(path) {
   const raw = await readJson(path, defaults)
   const migrated = migrateSignalFile(raw)
   const data = signalFile(migrated.data)
   const droppedOrphans = Array.isArray(migrated.data?.signals) && data.signals.length !== migrated.data.signals.length
-  if (migrated.changed || droppedOrphans) await writeJson(path, data)
-  return data
+  return { data, dirty: migrated.changed || droppedOrphans }
 }
 async function writeJson(path, value) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
@@ -269,9 +310,21 @@ function migrateSignalFile(value) {
   if (data?.schemaVersion === 9 && Array.isArray(data.sources) && Array.isArray(data.signals) && Array.isArray(data.runs)) {
     data = {
       ...data,
-      schemaVersion: SIGNAL_SCHEMA,
+      schemaVersion: 10,
       signals: data.signals.map((item) => ({ ...item, firstSeenAt: item?.firstSeenAt || item?.capturedAt, lastSeenAt: item?.lastSeenAt || item?.capturedAt })),
       batches: legacyBatches(data.signals, data.runs),
+    }
+    changed = true
+  }
+  if (data?.schemaVersion === 10 && Array.isArray(data.sources) && Array.isArray(data.signals) && Array.isArray(data.runs)) {
+    const retiredIds = new Set(data.sources.filter((item) => item?.kind === RETIRED_AI_DAILY_SOURCE_KIND).map((item) => item.id))
+    data = {
+      ...data,
+      schemaVersion: SIGNAL_SCHEMA,
+      sources: data.sources.filter((item) => !retiredIds.has(item?.id)),
+      signals: data.signals.filter((item) => !retiredIds.has(item?.sourceId)),
+      runs: data.runs.filter((item) => !retiredIds.has(item?.sourceId)),
+      batches: (Array.isArray(data.batches) ? data.batches : []).filter((item) => !retiredIds.has(item?.sourceId)),
     }
     changed = true
   }
@@ -515,16 +568,6 @@ function buildBoard(data, clock) {
       ...previewOf(own),
     }
   })
-  const aiSignals = data.signals.filter((item) => item.sourceId === 'ai-daily-import')
-  const byPlatform = new Map()
-  for (const item of aiSignals) { const key = item.platform || '其他'; if (!byPlatform.has(key)) byPlatform.set(key, []); byPlatform.get(key).push(item) }
-  const platformCard = (platform, items) => {
-    const lastImportedAt = items.length ? items.map(signalObservedAt).sort().at(-1) : null
-    return { platform, totalCount: items.length, todayCount: items.filter((item) => inToday(signalObservedAt(item))).length, lastImportedAt, freshness: lastImportedAt ? freshnessFor(lastImportedAt, clock) : 'none', ...previewOf(items) }
-  }
-  const knownCards = AI_DAILY_PLATFORMS.map((platform) => platformCard(platform, byPlatform.get(platform) || []))
-  const extraCards = [...byPlatform.entries()].filter(([platform]) => !AI_DAILY_PLATFORMS.includes(platform)).map(([platform, items]) => platformCard(platform, items))
-  const aiDaily = { sourceId: 'ai-daily-import', platforms: [...knownCards, ...extraCards] }
   const collectable = data.sources.filter((item) => item.enabled)
   const lastCollectAt = data.sources.map((item) => item.health.lastAttemptAt).filter((iso) => typeof iso === 'string').sort().at(-1) || null
   return {
@@ -540,12 +583,11 @@ function buildBoard(data, clock) {
       lastCollectAt,
     },
     sources,
-    aiDaily,
   }
 }
 /** Package-owned source catalogue, collector runs, and the deduplicated signal pool. */
 export class SpokenVideoContentStore {
-  constructor(options = {}) { this.workspacePath = options.workspacePath; this.background = options.background || ((work) => work); this.writes = new SerialQueue(); this.genWrites = new SerialQueue(); this.fetch = options.fetch; this.resolveHostname = options.resolveHostname; this.now = options.now || now; this.topicExecutor = typeof options.topicExecutor === 'function' ? options.topicExecutor : null; this.scriptExecutor = typeof options.scriptExecutor === 'function' ? options.scriptExecutor : null; this.accountExecutor = typeof options.accountExecutor === 'function' ? options.accountExecutor : null; this.projectsStore = options.projectsStore || null; this.topicQueues = new Map(); this.topicRuns = new Map(); this.topicConcurrency = Number.isSafeInteger(options.topicConcurrency) && options.topicConcurrency >= 1 && options.topicConcurrency <= 8 ? options.topicConcurrency : TOPIC_GENERATION_CONCURRENCY; this.scriptQueues = new Map(); this.scriptRuns = new Map(); this.scriptConcurrency = Number.isSafeInteger(options.scriptConcurrency) && options.scriptConcurrency >= 1 && options.scriptConcurrency <= 8 ? options.scriptConcurrency : SCRIPT_GENERATION_CONCURRENCY }
+  constructor(options = {}) { this.workspacePath = options.workspacePath; this.background = options.background || ((work) => work); this.writes = new SerialQueue(); this.genWrites = new SerialQueue(); this.fetch = options.fetch; this.resolveHostname = options.resolveHostname; this.now = options.now || now; this.topicExecutor = typeof options.topicExecutor === 'function' ? options.topicExecutor : null; this.scriptExecutor = typeof options.scriptExecutor === 'function' ? options.scriptExecutor : null; this.accountExecutor = typeof options.accountExecutor === 'function' ? options.accountExecutor : null; this.projectsStore = options.projectsStore || null; this.topicQueues = new Map(); this.topicRuns = new Map(); this.topicConcurrency = Number.isSafeInteger(options.topicConcurrency) && options.topicConcurrency >= 1 && options.topicConcurrency <= 8 ? options.topicConcurrency : TOPIC_GENERATION_CONCURRENCY; this.scriptQueues = new Map(); this.scriptRuns = new Map(); this.scriptConcurrency = Number.isSafeInteger(options.scriptConcurrency) && options.scriptConcurrency >= 1 && options.scriptConcurrency <= 8 ? options.scriptConcurrency : SCRIPT_GENERATION_CONCURRENCY; this.signalCollects = new Map(); this.signalConcurrency = Number.isSafeInteger(options.signalConcurrency) && options.signalConcurrency >= 1 && options.signalConcurrency <= 8 ? options.signalConcurrency : SIGNAL_COLLECT_CONCURRENCY; this.signalActive = 0; this.signalWaiters = [] }
   async serial(workspace, operation) { return this.writes.run(workspace, operation) }
   async serialGen(workspace, operation) { return this.genWrites.run(workspace, operation) }
   async paths(agent) { const workspace = await workspaceFor(agent); this.assertWorkspace(workspace); const root = await rootFor(workspace); return { workspace, signals: join(root, 'signals.json'), profile: join(root, 'topic-profile.json'), generations: join(root, 'topic-generations.json'), scriptGenerations: join(root, 'script-generations.json') } }
@@ -553,112 +595,186 @@ export class SpokenVideoContentStore {
   assertWorkspace(workspace) { if (this.workspacePath && workspace !== this.workspacePath) throw fail('能力包工作区不匹配。') }
   collectorOptions() { return { fetch: this.fetch, resolveHostname: this.resolveHostname, now: this.now } }
 
-  async sources(agent) { const { workspace, signals } = await this.paths(agent); return this.serial(workspace, async () => { const data = await readSignalFile(signals); if (pruneSignalData(data, this.now())) await writeJson(signals, data); return data.sources.map((item) => sourceSummary(item, data)) }) }
-  async sourceRuns(agent) { const { workspace, signals } = await this.paths(agent); return this.serial(workspace, async () => (await readSignalFile(signals)).runs.sort((a, b) => b.completedAt.localeCompare(a.completedAt)).slice(0, 100)) }
+  /**
+   * Persist a migration or retention cleanup that a read discovered. It takes
+   * the write queue, but only for one cheap read-modify-write: the collection
+   * no longer holds that queue during its network round trips.
+   */
+  repairSignals(workspace, signals) {
+    return this.serial(workspace, async () => {
+      const { data, dirty } = await readSignalFile(signals)
+      if (dirty || pruneSignalData(data, this.now())) await writeJson(signals, data)
+    })
+  }
+  async sources(agent) { const { workspace, signals } = await this.paths(agent); const { data, dirty } = await readSignalFile(signals); const pruned = pruneSignalData(data, this.now()); if (dirty || pruned) await this.repairSignals(workspace, signals); return data.sources.map((item) => sourceSummary(item, data)) }
+  async sourceRuns(agent) { const { workspace, signals } = await this.paths(agent); const { data, dirty } = await readSignalFile(signals); if (dirty) await this.repairSignals(workspace, signals); return data.runs.sort((a, b) => b.completedAt.localeCompare(a.completedAt)).slice(0, 100) }
 
   async setSourceEnabled(agent, request) {
     const input = object(request, '启停信号来源请求'); const { workspace, signals } = await this.paths(agent)
     return this.serial(workspace, async () => {
-      const data = await readSignalFile(signals); const current = data.sources.find((item) => item.id === sourceId(input.sourceId)); if (!current) throw fail('信号来源不存在。')
+      const { data } = await readSignalFile(signals); const current = data.sources.find((item) => item.id === sourceId(input.sourceId)); if (!current) throw fail('信号来源不存在。')
       current.enabled = bool(input.enabled, '来源启用状态'); current.updatedAt = this.now()
       await writeJson(signals, data); return sourceSummary(current, data)
     })
   }
 
+  /**
+   * Collect the selected sources.
+   *
+   * Fetching is the slow part and it happens outside the write queue, with a
+   * bounded number of sources in flight. Only the short merge of one landed
+   * source takes the queue, so a board read issued during a collection answers
+   * immediately with the previous snapshot plus every source that already
+   * landed, instead of waiting for the slowest feed.
+   */
   async collectWorkspace(workspace, sourceIds, reason) {
     const paths = await this.pathsForWorkspace(workspace)
-    return this.serial(workspace, async () => {
-      const data = await readSignalFile(paths.signals); const selected = sourceIds === undefined ? data.sources.filter(due).map((item) => item.id) : [...new Set(sourceIds.map((id) => sourceId(id)))]
-      if (selected.some((id) => !data.sources.some((item) => item.id === id))) throw fail('包含不存在的信号来源。')
-      const runs = []
-      for (const id of selected) {
-        const item = data.sources.find((source) => source.id === id); if (!item) continue
-        const startedAt = this.now(); let record
-        try {
-          let collected = await collectSignalSource(item, this.collectorOptions())
-          // A retained 304 snapshot is fresh material. If retention has already
-          // removed that snapshot, retry without validators so a bare 304 cannot
-          // masquerade as current data with nothing to use for topic generation.
-          if (collected.status === 'skipped' && !latestBatchForSource(data, item.id)) {
-            collected = await collectSignalSource({ ...item, cache: { etag: null, lastModified: null } }, this.collectorOptions())
-          }
-          // Deduplication belongs to a channel. A link appearing in two channels
-          // remains auditable in both snapshots, while the topic prompt later
-          // removes duplicate signal IDs across the selected latest batches.
-          const fingerprints = new Map(data.signals.filter((signal) => signal.sourceId === item.id).map((signal) => [signal.fingerprint, signal]))
-          const runId = randomUUID()
-          let addedCount = 0
-          let duplicateCount = 0
-          let batchSignalIds = []
-          if (collected.status === 'skipped') {
-            // A 304 response is a successful, fresh observation of the last
-            // materialized snapshot. Retain that snapshot as this run's batch.
-            batchSignalIds = [...(latestBatchForSource(data, item.id)?.signalIds || [])]
-            const byId = new Map(data.signals.map((signal) => [signal.id, signal]))
-            for (const signalId of batchSignalIds) {
-              const previous = byId.get(signalId)
-              if (previous) previous.lastSeenAt = collected.completedAt
-            }
-          } else {
-            for (const candidate of collected.fetched) {
-              const fingerprint = fingerprintSignal(candidate)
-              const existing = fingerprints.get(fingerprint)
-              if (existing) {
-                duplicateCount += 1
-                // Keep the durable identity and any user-applied state, but let
-                // the latest observation replace the source-provided payload.
-                // Otherwise a repeated URL would make a new batch display old
-                // titles, summaries, ranks, and scoring in topic generation.
-                Object.assign(existing, {
-                  title: candidate.title,
-                  summary: candidate.summary || '该来源未提供摘要。',
-                  url: candidate.url,
-                  publishedAt: candidate.publishedAt,
-                  capturedAt: collected.completedAt,
-                  rank: candidate.rank,
-                  hotValue: candidate.hotValue,
-                  tags: [...new Set([...item.tags, ...candidate.tags])].slice(0, 8),
-                  score: scoreSignal(candidate),
-                  platform: candidate.platform || platformForSource(item.id, item.kind),
-                  lastSeenAt: collected.completedAt,
-                })
-                batchSignalIds.push(existing.id)
-                continue
-              }
-              const next = signal({
-                id: randomUUID(), sourceId: item.id, title: candidate.title, summary: candidate.summary || '该来源未提供摘要。', url: candidate.url,
-                publishedAt: candidate.publishedAt, capturedAt: collected.completedAt, firstSeenAt: collected.completedAt, lastSeenAt: collected.completedAt,
-                rank: candidate.rank, hotValue: candidate.hotValue, tags: [...new Set([...item.tags, ...candidate.tags])].slice(0, 8),
-                score: scoreSignal(candidate), fingerprint, state: 'active', platform: candidate.platform || platformForSource(item.id, item.kind),
-              })
-              fingerprints.set(fingerprint, next)
-              data.signals.unshift(next)
-              batchSignalIds.push(next.id)
-              addedCount += 1
-            }
-          }
-          item.cache = { etag: collected.etag, lastModified: collected.lastModified }
-          item.health = { status: 'ready', lastAttemptAt: startedAt, lastSuccessAt: collected.completedAt, lastError: null, lastHttpStatus: collected.httpStatus, lastDurationMs: ms(startedAt, collected.completedAt), lastNewSignalCount: addedCount }
-          item.updatedAt = collected.completedAt
-          record = run({ id: runId, sourceId: item.id, reason, status: collected.status === 'skipped' ? 'skipped' : 'success', startedAt, completedAt: collected.completedAt, durationMs: ms(startedAt, collected.completedAt), httpStatus: collected.httpStatus, fetchedCount: collected.fetched.length, filteredCount: collected.filteredCount, addedCount, duplicateCount, message: collected.status === 'skipped' ? '来源内容未变化（HTTP 304）。' : `读取 ${collected.fetched.length} 条，新增 ${addedCount} 条，去重 ${duplicateCount} 条。` })
-          data.batches.unshift(batch({ id: randomUUID(), sourceId: item.id, runId, status: collected.status === 'skipped' ? 'unchanged' : 'success', completedAt: collected.completedAt, signalIds: [...new Set(batchSignalIds)] }))
-        } catch (error) {
-          const completedAt = this.now(); const message = error instanceof SignalAdapterError ? error.message : `采集失败：${String(error?.message || error).slice(0, 300)}`; item.health = { status: 'error', lastAttemptAt: startedAt, lastSuccessAt: item.health.lastSuccessAt, lastError: message, lastHttpStatus: null, lastDurationMs: ms(startedAt, completedAt), lastNewSignalCount: 0 }; item.updatedAt = completedAt
-          record = run({ id: randomUUID(), sourceId: item.id, reason, status: 'failed', startedAt, completedAt, durationMs: ms(startedAt, completedAt), httpStatus: null, fetchedCount: 0, filteredCount: 0, addedCount: 0, duplicateCount: 0, message })
-        }
-        data.runs.unshift(record); runs.push(record)
-      }
-      data.runs = data.runs.slice(0, 300)
-      data.batches = data.batches.slice(0, 1_000)
-      pruneSignalData(data, this.now())
-      await writeJson(paths.signals, data)
-      return runs
-    })
+    const { data } = await readSignalFile(paths.signals)
+    const selected = sourceIds === undefined ? data.sources.filter(due).map((item) => item.id) : [...new Set(sourceIds.map((id) => sourceId(id)))]
+    if (selected.some((id) => !data.sources.some((item) => item.id === id))) throw fail('包含不存在的信号来源。')
+    const targets = selected.map((id) => data.sources.find((item) => item.id === id))
+    return mapLimit(targets, this.signalConcurrency, (source) => this.collectSource(workspace, paths.signals, source, reason))
   }
-  async collectSources(agent, request) { const input = object(request ?? {}, '采集信号请求'); const { workspace, signals } = await this.paths(agent); const data = await this.serial(workspace, () => readSignalFile(signals)); const ids = input.sourceIds === undefined ? data.sources.filter((item) => item.enabled).map((item) => item.id) : strings(input.sourceIds, '采集来源', 20, 63); return this.collectWorkspace(workspace, ids, 'on-demand') }
+
+  /**
+   * One source's fetch and merge, shared by every caller that asks for it at
+   * the same time. The automatic tick and a manual click can overlap; sharing
+   * the job keeps one source from being fetched and recorded twice.
+   */
+  collectSource(workspace, signals, source, reason) {
+    const key = `${workspace}\u0000${source.id}`
+    const running = this.signalCollects.get(key)
+    if (running) return running
+    const task = this.collectSourceOnce(workspace, signals, source, reason)
+    this.signalCollects.set(key, task)
+    const settle = () => { if (this.signalCollects.get(key) === task) this.signalCollects.delete(key) }
+    task.then(settle, settle)
+    return task
+  }
+
+  /**
+   * Take one outbound slot. The per-call fan-out is bounded too, but the tick
+   * and a manual click can overlap, and this keeps the total in-flight fetch
+   * count at the configured limit no matter how many callers join.
+   */
+  async acquireSignalSlot() {
+    if (this.signalActive < this.signalConcurrency) { this.signalActive += 1; return }
+    await new Promise((resolve) => { this.signalWaiters.push(resolve) })
+  }
+  releaseSignalSlot() {
+    // Hand the slot to the next waiter instead of decrementing first: a fresh
+    // caller must not race the woken waiter into the same free slot.
+    const next = this.signalWaiters.shift()
+    if (next) { next(); return }
+    this.signalActive -= 1
+  }
+
+  async collectSourceOnce(workspace, signals, source, reason) {
+    await this.acquireSignalSlot()
+    const startedAt = this.now()
+    let outcome
+    try {
+      let collected = await collectSignalSource(source, this.collectorOptions())
+      // A retained 304 snapshot is fresh material. If retention has already
+      // removed that snapshot, retry without validators so a bare 304 cannot
+      // masquerade as current data with nothing to use for topic generation.
+      if (collected.status === 'skipped') {
+        const { data } = await readSignalFile(signals)
+        if (!latestBatchForSource(data, source.id)) collected = await collectSignalSource({ ...source, cache: { etag: null, lastModified: null } }, this.collectorOptions())
+      }
+      outcome = { collected }
+    } catch (error) { outcome = { error } } finally { this.releaseSignalSlot() }
+    return this.serial(workspace, () => this.mergeCollectedSource(signals, source, reason, startedAt, outcome))
+  }
+
+  /**
+   * Merge one fetch outcome into the pool and persist it. The file is re-read
+   * inside the queue, so sources that land together cannot overwrite each
+   * other and every write leaves a complete, parseable record.
+   */
+  async mergeCollectedSource(signals, source, reason, startedAt, outcome) {
+    const { data } = await readSignalFile(signals)
+    const item = data.sources.find((candidate) => candidate.id === source.id)
+    if (!item) throw fail('信号来源不存在。')
+    let record
+    try {
+      if (outcome.error) throw outcome.error
+      const collected = outcome.collected
+      // Deduplication belongs to a channel. A link appearing in two channels
+      // remains auditable in both snapshots, while the topic prompt later
+      // removes duplicate signal IDs across the selected latest batches.
+      const fingerprints = new Map(data.signals.filter((signal) => signal.sourceId === item.id).map((signal) => [signal.fingerprint, signal]))
+      const runId = randomUUID()
+      let addedCount = 0
+      let duplicateCount = 0
+      let batchSignalIds = []
+      if (collected.status === 'skipped') {
+        // A 304 response is a successful, fresh observation of the last
+        // materialized snapshot. Retain that snapshot as this run's batch.
+        batchSignalIds = [...(latestBatchForSource(data, item.id)?.signalIds || [])]
+        const byId = new Map(data.signals.map((signal) => [signal.id, signal]))
+        for (const signalId of batchSignalIds) {
+          const previous = byId.get(signalId)
+          if (previous) previous.lastSeenAt = collected.completedAt
+        }
+      } else {
+        for (const candidate of collected.fetched) {
+          const fingerprint = fingerprintSignal(candidate)
+          const existing = fingerprints.get(fingerprint)
+          if (existing) {
+            duplicateCount += 1
+            // Keep the durable identity and any user-applied state, but let
+            // the latest observation replace the source-provided payload.
+            // Otherwise a repeated URL would make a new batch display old
+            // titles, summaries, ranks, and scoring in topic generation.
+            Object.assign(existing, {
+              title: candidate.title,
+              summary: candidate.summary || '该来源未提供摘要。',
+              url: candidate.url,
+              publishedAt: candidate.publishedAt,
+              capturedAt: collected.completedAt,
+              rank: candidate.rank,
+              hotValue: candidate.hotValue,
+              tags: [...new Set([...item.tags, ...candidate.tags])].slice(0, 8),
+              score: scoreSignal(candidate),
+              platform: candidate.platform || platformForSource(item.id, item.kind),
+              lastSeenAt: collected.completedAt,
+            })
+            batchSignalIds.push(existing.id)
+            continue
+          }
+          const next = signal({
+            id: randomUUID(), sourceId: item.id, title: candidate.title, summary: candidate.summary || '该来源未提供摘要。', url: candidate.url,
+            publishedAt: candidate.publishedAt, capturedAt: collected.completedAt, firstSeenAt: collected.completedAt, lastSeenAt: collected.completedAt,
+            rank: candidate.rank, hotValue: candidate.hotValue, tags: [...new Set([...item.tags, ...candidate.tags])].slice(0, 8),
+            score: scoreSignal(candidate), fingerprint, state: 'active', platform: candidate.platform || platformForSource(item.id, item.kind),
+          })
+          fingerprints.set(fingerprint, next)
+          data.signals.unshift(next)
+          batchSignalIds.push(next.id)
+          addedCount += 1
+        }
+      }
+      item.cache = { etag: collected.etag, lastModified: collected.lastModified }
+      item.health = { status: 'ready', lastAttemptAt: startedAt, lastSuccessAt: collected.completedAt, lastError: null, lastHttpStatus: collected.httpStatus, lastDurationMs: ms(startedAt, collected.completedAt), lastNewSignalCount: addedCount }
+      item.updatedAt = collected.completedAt
+      record = run({ id: runId, sourceId: item.id, reason, status: collected.status === 'skipped' ? 'skipped' : 'success', startedAt, completedAt: collected.completedAt, durationMs: ms(startedAt, collected.completedAt), httpStatus: collected.httpStatus, fetchedCount: collected.fetched.length, filteredCount: collected.filteredCount, addedCount, duplicateCount, message: collected.status === 'skipped' ? '来源内容未变化（HTTP 304）。' : `读取 ${collected.fetched.length} 条，新增 ${addedCount} 条，去重 ${duplicateCount} 条。` })
+      data.batches.unshift(batch({ id: randomUUID(), sourceId: item.id, runId, status: collected.status === 'skipped' ? 'unchanged' : 'success', completedAt: collected.completedAt, signalIds: [...new Set(batchSignalIds)] }))
+    } catch (error) {
+      const completedAt = this.now(); const message = error instanceof SignalAdapterError ? error.message : `采集失败：${String(error?.message || error).slice(0, 300)}`; item.health = { status: 'error', lastAttemptAt: startedAt, lastSuccessAt: item.health.lastSuccessAt, lastError: message, lastHttpStatus: null, lastDurationMs: ms(startedAt, completedAt), lastNewSignalCount: 0 }; item.updatedAt = completedAt
+      record = run({ id: randomUUID(), sourceId: item.id, reason, status: 'failed', startedAt, completedAt, durationMs: ms(startedAt, completedAt), httpStatus: null, fetchedCount: 0, filteredCount: 0, addedCount: 0, duplicateCount: 0, message })
+    }
+    data.runs.unshift(record)
+    data.runs = data.runs.slice(0, 300)
+    data.batches = data.batches.slice(0, 1_000)
+    pruneSignalData(data, this.now())
+    await writeJson(signals, data)
+    return record
+  }
+  async collectSources(agent, request) { const input = object(request ?? {}, '采集信号请求'); const { workspace, signals } = await this.paths(agent); const { data } = await readSignalFile(signals); const ids = input.sourceIds === undefined ? data.sources.filter((item) => item.enabled).map((item) => item.id) : strings(input.sourceIds, '采集来源', 20, 63); return this.collectWorkspace(workspace, ids, 'on-demand') }
 
   async listSignals(agent, request) {
-    const input = object(request ?? {}, '读取信号请求'); const { workspace, signals } = await this.paths(agent); const data = await this.serial(workspace, async () => { const current = await readSignalFile(signals); if (pruneSignalData(current, this.now())) await writeJson(signals, current); return current }); const selected = input.sourceIds === undefined ? null : new Set(strings(input.sourceIds, '来源筛选', 20, 63)); const ids = input.ids === undefined ? null : new Set(strings(input.ids, '信号标识筛选', 60, 63)); const state = input.state === undefined || input.state === 'all' ? null : text(input.state, '信号状态筛选', 16); const platform = input.platform === undefined || input.platform === null ? null : text(input.platform, '信号平台筛选', 32); const query = input.query === undefined ? '' : String(input.query).trim().toLowerCase(); const limit = input.limit === undefined ? 500 : integer(input.limit, '信号读取上限', 1, 500)
+    const input = object(request ?? {}, '读取信号请求'); const { workspace, signals } = await this.paths(agent); const { data, dirty } = await readSignalFile(signals); const pruned = pruneSignalData(data, this.now()); if (dirty || pruned) await this.repairSignals(workspace, signals); const selected = input.sourceIds === undefined ? null : new Set(strings(input.sourceIds, '来源筛选', 20, 63)); const ids = input.ids === undefined ? null : new Set(strings(input.ids, '信号标识筛选', 60, 63)); const state = input.state === undefined || input.state === 'all' ? null : text(input.state, '信号状态筛选', 16); const platform = input.platform === undefined || input.platform === null ? null : text(input.platform, '信号平台筛选', 32); const query = input.query === undefined ? '' : String(input.query).trim().toLowerCase(); const limit = input.limit === undefined ? 500 : integer(input.limit, '信号读取上限', 1, 500)
     if (state && !SIGNAL_STATES.has(state)) throw fail('信号状态筛选无效。')
     // An explicit ids filter is an exact lookup (e.g. resolving a candidate's signal
     // references): it bypasses the time-ordered limit so referenced signals are never truncated away.
@@ -667,9 +783,15 @@ export class SpokenVideoContentStore {
   }
   async board(agent) {
     const { workspace, signals } = await this.paths(agent)
-    return this.serial(workspace, async () => { const data = await readSignalFile(signals); if (pruneSignalData(data, this.now())) await writeJson(signals, data); return buildBoard(data, new Date(this.now())) })
+    const { data, dirty } = await readSignalFile(signals)
+    const pruned = pruneSignalData(data, this.now())
+    if (dirty || pruned) await this.repairSignals(workspace, signals)
+    // Whether a collection is in flight belongs to the host, not to the page
+    // that started it: a remount or a second tab still needs to know that the
+    // board it just read is provisional.
+    return { ...buildBoard(data, new Date(this.now())), collecting: this.signalCollects.size > 0 }
   }
-  async setSignalState(agent, request) { const input = object(request, '更新信号状态请求'); const { workspace, signals } = await this.paths(agent); return this.serial(workspace, async () => { const data = await readSignalFile(signals); const item = data.signals.find((signal) => signal.id === uuid(input.signalId, '信号标识')); const state = text(input.state, '信号状态', 16); if (!item) throw fail('信号不存在。'); if (!SIGNAL_STATES.has(state)) throw fail('信号状态无效。'); item.state = state; await writeJson(signals, data); return item }) }
+  async setSignalState(agent, request) { const input = object(request, '更新信号状态请求'); const { workspace, signals } = await this.paths(agent); return this.serial(workspace, async () => { const { data } = await readSignalFile(signals); const item = data.signals.find((signal) => signal.id === uuid(input.signalId, '信号标识')); const state = text(input.state, '信号状态', 16); if (!item) throw fail('信号不存在。'); if (!SIGNAL_STATES.has(state)) throw fail('信号状态无效。'); item.state = state; await writeJson(signals, data); return item }) }
 
   /** Compatibility projection for the old singleton RPC. New callers use account-library RPCs. */
   async getProfile(agent) {
@@ -951,7 +1073,14 @@ export class SpokenVideoContentStore {
       projectId,
       expectedRevision: current.revision,
       stage: 'topic',
-      payload: { title: candidate.title, angle: candidate.angle || null, account: generation.account || null },
+      payload: {
+        title: candidate.title,
+        angle: candidate.angle || null,
+        contentCore: candidate.contentCore || null,
+        whyNow: candidate.whyNow || null,
+        takeaway: candidate.takeaway || null,
+        account: generation.account || null,
+      },
       idempotencyKey: `candidate-${candidate.id}-topic`,
     })
     return result.project
@@ -1023,8 +1152,9 @@ export class SpokenVideoContentStore {
 
   async prepareLatestTopicMaterial(workspace, signalsPath, input) {
     const readCurrent = async () => this.serial(workspace, async () => {
-      const data = await readSignalFile(signalsPath)
-      if (pruneSignalData(data, this.now())) await writeJson(signalsPath, data)
+      const { data, dirty } = await readSignalFile(signalsPath)
+      const pruned = pruneSignalData(data, this.now())
+      if (dirty || pruned) await writeJson(signalsPath, data)
       const sourceIds = selectedTopicSourceIds(data, input)
       if (!sourceIds.length) throw fail('没有可用的信号来源。')
       const unknown = sourceIds.filter((id) => !data.sources.some((item) => item.id === id))
@@ -1287,7 +1417,11 @@ export class SpokenVideoContentStore {
     const currentBody = input.mode === 'polish' ? (detail.artifacts?.script?.data?.body || '') : ''
     if (input.mode === 'polish' && !currentBody.trim()) throw fail('当前项目还没有已保存的口播稿，无法润色。')
     const account = snapshotAccount(topicData.account)
-    const prompt = buildScriptPrompt({ input, topic: topicData, signals: signalItems.slice(0, 30), profile: account, currentBody })
+    // The takeaway belongs to the topic, but a write can override it for one
+    // run without re-committing the topic (and invalidating a saved script).
+    const takeaway = input.takeaway
+      || (typeof topicData.takeaway === 'string' && topicData.takeaway.trim() ? topicData.takeaway.trim() : null)
+    const prompt = buildScriptPrompt({ input, topic: topicData, signals: signalItems.slice(0, 30), profile: account, currentBody, takeaway })
     const id = randomUUID(); const startedAt = this.now()
     const steps = buildScriptGenerationSteps()
     steps[0].status = 'done'; steps[0].detail = `选题已就位，信号依据 ${signalItems.length} 条`
@@ -1296,9 +1430,9 @@ export class SpokenVideoContentStore {
     const record = {
       id, startedAt, queuedAt: startedAt, status: 'queued', projectId: input.projectId, projectTitle: detail.title,
       mode: input.mode, tier: input.tier, instructions: input.instructions,
-      summary: summarizeScriptInput(input, detail), account, steps,
+      takeaway, summary: summarizeScriptInput(input, detail), account, steps,
       expectedRevision: detail.revision, scriptRevision: null, appliedAt: null,
-      sourceSnapshot: { topic: topicData, signals: signalItems.slice(0, 30), previousScript: currentBody, scriptRevision: detail.artifacts?.script?.revision || null },
+      sourceSnapshot: { topic: topicData, takeaway, signals: signalItems.slice(0, 30), previousScript: currentBody, scriptRevision: detail.artifacts?.script?.revision || null },
       dsh: dshTrace(), draft: null, quality: null, error: null, completedAt: null, elapsedMs: null,
     }
     // The durable write lock makes the project-level duplicate check safe for
@@ -1355,7 +1489,7 @@ export class SpokenVideoContentStore {
       report = analyzeScriptQuality({ title: normalized.draft.title || topicData?.title || '', body: normalized.draft.script, tier: input.tier, corpus })
     } catch (_) { /* quality is advisory; a failure must not fail the generation */ }
     await this.mutateScriptGeneration(workspace, generationsPath, id, (record) => {
-      record.steps[3].status = report ? 'done' : 'error'; record.steps[3].detail = report ? `质检 ${report.qualityScore} 分（${report.verdict}）` : '质检不可用'
+      record.steps[3].status = report ? 'done' : 'error'; record.steps[3].detail = report ? `质检 ${report.qualityScore} 分（${report.rewriteRequired ? '建议改写' : '通过'}）` : '质检不可用'
       // Keep the full deterministic report with its candidate so the client can
       // show the already-completed review without re-running it.
       record.quality = report
@@ -1446,7 +1580,7 @@ export class SpokenVideoContentStore {
     for (const candidate of this.workspacePath ? [this.workspacePath] : []) {
       let workspace; try { workspace = await realpath(candidate) } catch (_) { continue }
       const root = await rootFor(workspace, false); if (!root) continue
-      const signals = join(root, 'signals.json'); let sourceData; try { sourceData = await readSignalFile(signals) } catch (_) { continue }
+      const signals = join(root, 'signals.json'); let sourceData; try { sourceData = (await readSignalFile(signals)).data } catch (_) { continue }
       const dueIds = sourceData.sources.filter(due).map((item) => item.id); if (dueIds.length) await this.collectWorkspace(workspace, dueIds, 'automatic').catch(() => {})
     }
   }

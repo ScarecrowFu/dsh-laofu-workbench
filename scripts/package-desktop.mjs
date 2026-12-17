@@ -69,6 +69,7 @@ Environment:
   LWB_DESKTOP_TARGET_ARCH   same as --arch, and what the option sets
   ELECTRON_MIRROR           Electron download source; only probed when unset
   LWB_ELECTRON_MIRROR=off   keep the default release host without probing it
+  LWB_SKIP_REMOTION_BROWSER=1  do not prewarm the Remotion render browser in the payload
   DSH_DESKTOP_NPM_REGISTRY  same as --npm-registry, and what the option sets
 `
 
@@ -130,7 +131,11 @@ async function resolveInputs(values, manifest) {
   const electron = await electronVersion()
   const mirror = values['no-mirror-fallback']
     ? { mirror: process.env.ELECTRON_MIRROR?.trim() || undefined, source: 'no probe requested' }
-    : await resolveElectronMirror({ env: process.env, version: electron, probe: url => probeDownload(url) })
+    : await resolveElectronMirror({
+      env: process.env, version: electron, platform: targetPlatform, arch,
+      probe: url => probeDownload(url),
+      probeBinary: url => probeDownload(url),
+    })
   return { edition, arch, target, pack, buildNumber, electron, mirror, npmRegistry }
 }
 

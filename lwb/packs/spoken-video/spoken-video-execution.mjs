@@ -99,7 +99,9 @@ export async function executionDetail(context, request) {
   const result = { kind: request.kind, id: record.id, projectId: request.projectId || record.projectId || record.source?.projectId || null,
     title: record.projectTitle || record.source?.title || record.input?.name || title, moduleLabel: title,
     status: record.status, createdAt: record.createdAt || record.startedAt || record.completedAt,
-    completedAt: record.completedAt || null, record, sessions: sessions.filter((item) => item.childSessionId && item.parentSessionId).map(({ role, label, childSessionId, parentSessionId }) => ({ role, label, childSessionId, parentSessionId })), assets: [] }
+    // A script writer runs as a pack-owned root Session, so it has no parent:
+    // the transcript is still readable through the plain Session address.
+    completedAt: record.completedAt || null, record, sessions: sessions.filter((item) => item.childSessionId).map(({ role, label, childSessionId, parentSessionId }) => ({ role, label, childSessionId, parentSessionId: parentSessionId || null })), assets: [] }
   // Old publish tasks refer to immutable packaging artifacts, never to the project's current pointer.
   if (request.kind === 'publish' && !record.result && record.projectId) {
     try {
@@ -149,7 +151,9 @@ export async function executionAddress(context, request) {
   // The history reader only needs durable lineage. DSH 0.2.1 creates
   // `startActivation` children as continuable, while older `start` children
   // were one-shot; `unknown` skips the descriptor-mode equality check without
-  // weakening the parent/child authorization above.
+  // weakening the parent/child authorization above. A writer Session is a
+  // pack-owned root, so it is addressed directly instead of through a parent.
+  if (!session.parentSessionId) return { kind: 'session', sessionId: session.childSessionId }
   return { kind: 'subagent', parentSessionId: session.parentSessionId, childSessionId: session.childSessionId, mode: 'unknown' }
 }
 

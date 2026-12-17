@@ -5,7 +5,6 @@ import {
   SOURCE_KIND_OPTIONS,
   assertPublicHttpsUrl,
   dedupeCandidates,
-  parseAiDailyReport,
   parseBaiduHotList,
   parseBilibiliPopular,
   parseDouyinHotList,
@@ -81,17 +80,23 @@ test('structures Hacker News style feed descriptions into hotValue and clean sum
 })
 
 test('clamps oversized hot values to safe integers', () => {
-  const [item] = parseAiDailyReport({ items_by_platform: { douyin: [{ title: '超大热度', url: 'https://example.com/big', hot_value: 20260829120985508 }] } })
+  const [item] = parsePublicHotList({ code: 200, data: [{ title: '超大热度', link: 'https://example.com/big', hot: 20260829120985508 }] })
   assert.equal(item.hotValue, Number.MAX_SAFE_INTEGER)
 })
 
-test('keeps the platform dimension for board cards and AI daily imports', () => {
+test('keeps the platform dimension for the remaining public hot lists', () => {
   assert.equal(platformForSource('douyin-hot', 'douyin-hot'), '抖音')
   assert.equal(platformForSource('bilibili-popular', 'bilibili-popular'), 'B站')
   assert.equal(platformForSource('zhihu-hot', 'public-hot-list'), '知乎')
   assert.equal(platformForSource('weibo-hot', 'weibo-hot'), '微博')
   assert.equal(platformForSource('baidu', 'baidu-hot'), null)
-  const daily = parseAiDailyReport({ items_by_platform: { douyin: [{ title: '抖音信号', url: 'https://example.com/d1' }] }, trending_topics: [{ title: '趋势信号', platform: 'xiaohongshu' }] })
-  assert.equal(daily.find((item) => item.title === '抖音信号').platform, '抖音')
-  assert.equal(daily.find((item) => item.title === '趋势信号').platform, '小红书')
+})
+
+test('retires the AI content daily source together with its report kind', () => {
+  const sources = [...DEFAULT_SIGNAL_SOURCES]
+  assert.equal(sources.some((item) => item.id === 'ai-daily-import'), false)
+  assert.equal(sources.some((item) => item.kind === 'ai-daily-json'), false)
+  assert.equal(SOURCE_KIND_OPTIONS.some((item) => item.id === 'ai-daily-json'), false)
+  assert.equal(sources.length, 16)
+  assert.equal(new Set(sources.map((item) => item.id)).size, sources.length)
 })

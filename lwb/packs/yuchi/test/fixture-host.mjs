@@ -40,6 +40,17 @@ export async function createFixtureHost({ root, reply = scriptedReply }) {
   const live = (sessionId, cwd) => {
     const agent = {
       id: sessionId, session: { header: { cwd } },
+      // The public Model API, as DSH 0.2.2 exposes it: a recorded choice wins,
+      // otherwise the Agent's live options follow the deployment default. A pack
+      // Session names its own route here, because `agent/request` may no longer
+      // change provider or model.
+      model: (() => {
+        let recorded = null
+        return {
+          current: () => (recorded ? { ...recorded } : { provider: 'fixture', model: 'deterministic-test' }),
+          select: (selection) => { recorded = { ...selection } },
+        }
+      })(),
       // Turns run one after another, as an Agent's inbox does.
       pending: Promise.resolve(),
       whenIdle: async () => { await agent.pending },

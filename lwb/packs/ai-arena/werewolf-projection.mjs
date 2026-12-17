@@ -41,6 +41,11 @@ function snapshotOf(state, deaths = [], roles = null, narration = state.narratio
     phase: state.phase,
     hunterCause: state.hunterCause ?? null,
     day: state.day,
+    speechRound: state.speechRound || 1,
+    speechRounds: state.speechRounds || state.rules?.discussionRounds || 1,
+    wolfChatRound: state.wolfChatRound || 0,
+    wolfChatRounds: state.wolfChatRounds || state.rules?.wolfChatRounds || 0,
+    lastWordCause: state.lastWordCause ?? null,
     players: (state.players || []).map((player, index) => ({ seat: player.seat, role: roles?.[index] || player.role, alive: player.alive !== false })),
     narration: (narration || []).slice(-1),
     publicLog: (state.publicLog || []).slice(-1),
@@ -112,11 +117,23 @@ export function werewolfTimeline(match) {
      宁可走「只播发言、不画身份」的降级路径，也不画一份自相矛盾的舞台。 */
   if (seats !== seatCount) return timeline
   if (!Number.isInteger(match.config?.seed) || !WEREWOLF_PRESETS[seats]) return timeline
+  /* 规则档位取记录自己的 state.rules（新比赛 2 轮讨论 + 遗言），再退回 config；
+     1.1.0 的历史记录两者都没有，默认 1 轮讨论、无遗言，仍按旧脚本逐手重放。 */
+  const recorded = match.state?.rules
+  const rules = {
+    discussionRounds: Number.isInteger(recorded?.discussionRounds) ? recorded.discussionRounds
+      : Number.isInteger(match.config?.discussionRounds) ? match.config.discussionRounds : 1,
+    lastWords: recorded?.lastWords === true || match.config?.lastWords === true,
+    wolfChatRounds: Number.isInteger(recorded?.wolfChatRounds) ? recorded.wolfChatRounds
+      : Number.isInteger(match.config?.wolfChatRounds) ? match.config.wolfChatRounds : 0,
+  }
   let state
-  try { state = werewolf.create(match.config.seed, seats) } catch { return timeline }
+  try { state = werewolf.create(match.config.seed, seats, rules) } catch { return timeline }
   /* 画面上的身份取落盘那一份（replay/data.mjs 的席卡也是这么取的，两处同源）。 */
   const dealt = (match.state?.players || []).map(player => player.role)
   const opening = snapshotOf(state, [], dealt), steps = []
+  /* 新规则的狼队商议会在开局先说「先商议」，不再固定用旧版「选择今晚要击杀的玩家」。 */
+  timeline.host = werewolfHostLine({ narration: opening.narration })
   /* 已经画过的出局数：每一步的 `deaths` 是相对上一帧的增量，也就是这一步开场时主持人
      刚刚宣布完的那一批。 */
   let shown = 0
@@ -128,6 +145,12 @@ export function werewolfTimeline(match) {
        复投最后一票那一帧就把被放逐者画成出局，而主持人还在说「进入复投」；
        夜里被刀的人也在夜里就灰化，天亮宣布时才第一次被说出来。 */
     const phase = state.phase, hunterCause = state.hunterCause || null, day = state.day
+    const round = {
+      round: state.speechRound || 1,
+      rounds: state.speechRounds || rules.discussionRounds,
+      wolfRound: state.wolfChatRound || 0,
+      wolfRounds: state.wolfChatRounds || rules.wolfChatRounds || 0,
+    }
     const host = werewolfHostLine({ narration: state.narration })
     const deaths = state.deaths.slice(shown).map(death => death.seat)
     shown = state.deaths.length
@@ -136,8 +159,8 @@ export function werewolfTimeline(match) {
       n: move.moveNumber,
       seat: move.player + 1,
       phase,
-      label: werewolfPhaseLabel(phase, hunterCause),
-      scene: werewolfScene(phase, hunterCause),
+      label: werewolfPhaseLabel(phase, hunterCause, round),
+      scene: werewolfScene(phase, hunterCause, state.lastWordCause),
       day,
       alive: state.players.filter(player => player.alive).map(player => player.seat),
       deaths,
@@ -148,7 +171,7 @@ export function werewolfTimeline(match) {
       snapshot,
     })
     let after
-    try { after = werewolf.apply(state, move.action, move.player) } catch { return timeline }
+    try { after = werewolf.apply(state, move.action, move.player, { claim: move.claim }) } catch { return timeline }
     state = after
   }
   timeline.opening = opening

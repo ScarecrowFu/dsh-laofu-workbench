@@ -227,7 +227,7 @@ async function checkClientActivation(accountInitiallyReady, exerciseAccountContr
           assert.equal(purchase.orderStatusCalls, 1, 'a terminal order is polled once')
           await React.act(async () => { releaseGate(); await flush(); await flush() })
           assert.equal(purchase.statusReads, parkedReads + 1, 'the post-payment read is issued after the parked one settles')
-          assert.ok(container.textContent.includes('4200000'), 'the account shows the post-payment points, not the parked snapshot')
+          assert.ok(container.textContent.includes(Number(4200000).toLocaleString('zh-CN')), 'the account shows the post-payment points, not the parked snapshot')
           await runTimers()
           // Stated as a boolean: a failed DOM-node comparison would inspect the
           // whole jsdom tree and stall the runner instead of reporting the miss.

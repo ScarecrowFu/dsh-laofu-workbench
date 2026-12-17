@@ -85,7 +85,8 @@ npm run package:oneclick -- --community --release
 | `LWB_COMMERCIAL_PACK_DIR` | 只在该构建输入的能力包清单里出现 `${LWB_COMMERCIAL_PACK_DIR}` 时才读取（当前没有）。未设置时按 `../dsh-laofu-workbench-commercial`、`../laofu-commercial-pack` 顺序探测；显式设置的值不合法时直接失败，不会静默降级 |
 | `LWB_DESKTOP_BUILD_NUMBER` | 未设置时用本地日期 `YYYYMMDD`；环境里的 `GITHUB_RUN_NUMBER` 次之 |
 | `LWB_DESKTOP_TARGET_ARCH` / `--arch` | 未指定时跟随构建机；Windows 恒为 x64。macOS 的 `x64` 可在 Intel 上原生构建，也可在 Apple Silicon 上经 Rosetta 构建 |
-| `ELECTRON_MIRROR` | 未设置时先探测 `github.com`；不可达才切到 `https://cdn.npmmirror.com/binaries/electron/`（`LWB_ELECTRON_MIRROR=off` 可关掉探测） |
+| `ELECTRON_MIRROR` | 未设置时先探测 `github.com` 的 checksum 和真实 zip；不可达才依次尝试 `https://cdn.npmmirror.com/binaries/electron/`、`https://mirrors.huaweicloud.com/electron/`（`LWB_ELECTRON_MIRROR=off` 可关掉探测）。HTML 登录页或只有 checksum 的假可用不再算通过 |
+| `LWB_SKIP_REMOTION_BROWSER` | 设为 `1` 时不预热 Remotion 渲染浏览器。默认在 payload 安装后执行 `remotion browser ensure`，把约 94 MB 的 headless shell 打进安装包，首次渲染不再联网下载 |
 
 `--edition` 的默认值有两个入口：`scripts/package-desktop.mjs` 默认 `commercial`（官方发行），`lwb/desktop/package.mjs` 不带 `--edition` 时用清单默认 `community`。当前两个 edition 的包集相同，看不出差别；一旦分开，不写 `--edition` 的结果就取决于用了哪个入口。发布命令一律显式写 `--edition`。
 

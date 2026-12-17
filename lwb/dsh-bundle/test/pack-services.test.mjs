@@ -31,6 +31,22 @@ async function setup(t, options = {}) {
         },
         systemPrompt: { section: options => calls.push(['system.section', options]) },
       },
+      // The public Model API: a recorded choice wins, otherwise the Agent's live
+      // options do — and those follow the deployment default, exactly like DSH.
+      model: {
+        recorded: null,
+        current() {
+          if (this.recorded) return { ...this.recorded }
+          return { provider: selection.provider, model: selection.model,
+            ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }) }
+        },
+        select(next) {
+          const chosen = { provider: next.provider, model: next.model,
+            ...(next.reasoningEffort === undefined ? {} : { reasoningEffort: next.reasoningEffort }) }
+          this.recorded = chosen
+          calls.push(['agent.model.select', sessionId, chosen])
+        },
+      },
       id: sessionId,
       session: { header: { cwd } },
       whenIdle: async () => calls.push(['session.idle', sessionId]),
@@ -89,7 +105,18 @@ async function setup(t, options = {}) {
         const owned = await workspaces.visibility()
         assert.ok(owned.sessionIds.includes(options.sessionId), 'ownership must be durable before Agent publication')
         calls.push(['create', options])
-        const agent = { session: { header: { cwd: options.meta.cwd } } }
+        const agent = {
+          id: options.sessionId,
+          ctx: {
+            on: () => {},
+            tools: { restrict: (policy) => calls.push(['tools.restrict', policy]) },
+            systemPrompt: { section: (section) => calls.push(['system.section', section]) },
+          },
+          model: { select: (next) => calls.push(['agent.model.select', options.sessionId, next]) },
+          session: { header: { cwd: options.meta.cwd } },
+          followup: (message) => calls.push(['session.followup', message]),
+          whenIdle: async () => {},
+        }
         // The real setup Context deliberately does not inject `agent`.
         await options.setup({})
         return { agent, dispose: async () => calls.push(['dispose']) }
@@ -288,6 +315,18 @@ test('a withAgent caller can preserve a captured route and preset', async (t) =>
   const options = calls.find(([kind]) => kind === 'create')[1]
   assert.deepEqual(options.agentOptions, { provider: 'captured', model: 'captured-model', reasoningEffort: 'low' })
   assert.ok(calls.some(([kind, value]) => kind === 'preset' && value === 'captured-preset'))
+})
+
+test('a withAgent caller can install a complete system prompt and remove tools', async (t) => {
+  const { first, calls } = await setup(t)
+  await first.withAgent(() => {}, undefined, { policy: { system: '你是口播作者，没有任何工具。', tools: 'none' } })
+  assert.deepEqual(calls.find(([kind]) => kind === 'tools.restrict')[1], { allow: [] })
+  assert.ok(calls.some(([kind, value]) => kind === 'preset' && value === 'lwb-pack-no-tools'), 'a tool-less operation must not mount the standard coding preset')
+  const section = calls.find(([kind]) => kind === 'system.section')[1]
+  assert.equal(section.complete, true)
+  assert.equal(section.text(), '你是口播作者，没有任何工具。')
+  assert.ok(calls.some(([kind]) => kind === 'dispose'))
+  await assert.rejects(first.withAgent(() => {}, undefined, { policy: { system: '   ' } }), /系统提示词/u)
 })
 
 test('new pack sessions follow updated DSH defaults while each in-flight session keeps its snapshot', async (t) => {
@@ -630,20 +669,29 @@ test('settings share one writer per scope and cannot write after unload', async 
 })
 
 
-test('restricted persistent Sessions enforce per-request parameters without saving the global model', async t => {
+test('restricted persistent Sessions record their own route and enforce only per-request controls', async t => {
   const { first, calls, ctx } = await setup(t)
   const options = { provider: 'bailian', model: 'qwen', maxTokens: 4096, tools: 'none', system: '只下棋。{{literal}}' }
   const session = await first.sessions.create(options)
   const agent = ctx.agents.get(session.id)
   assert.equal(calls.find(([kind]) => kind === 'session.create')[1].agentPreset, 'lwb-pack-no-tools')
-  assert.equal(calls.some(([kind]) => kind === 'session.selectModel'), false)
+  assert.equal(calls.some(([kind]) => kind === 'session.selectModel'), false, 'a restricted Session never touches the ordinary chat default')
+  assert.deepEqual(calls.find(([kind]) => kind === 'agent.model.select')[2], { provider: 'bailian', model: 'qwen' },
+    'the route is recorded through the public Model API')
+  assert.deepEqual(agent.model.current(), { provider: 'bailian', model: 'qwen' })
   assert.deepEqual(calls.find(([kind]) => kind === 'tools.restrict')[1], { allow: [] })
   const section = calls.find(([kind]) => kind === 'system.section')[1]
   assert.equal(section.complete, true)
   assert.equal(section.interpolate, false)
   assert.equal(section.text(), options.system)
-  const request = () => agent.ctx.hooks.get('agent/request')({}, async () => ({ provider: 'other', model: 'default', reasoningEffort: 'high', maxTokens: 16, tools: [{ name: 'bash' }] }))
+  // A step is prepared on the recorded selection; the waterfall only sees that
+  // selection as its seed. DSH 0.2.2 rejects any listener that moves the route.
+  const request = (seed = { ...agent.model.current(), maxTokens: 16, tools: [{ name: 'bash' }] }) => agent.ctx.hooks.get('agent/request')({}, async () => seed)
   assert.deepEqual(await request(), { provider: 'bailian', model: 'qwen', maxTokens: 4096, tools: [] })
+  const prepared = agent.model.current()
+  const proposed = await request({ ...prepared, reasoningEffort: 'low', maxTokens: 16 })
+  assert.deepEqual([proposed.provider, proposed.model, proposed.reasoningEffort], [prepared.provider, prepared.model, 'low'],
+    'the hook is transparent to provider, model and reasoning effort')
   await session.dispose()
   assert.equal((await request()).tools.length, 0, 'facade disposal keeps the live Agent restricted')
   await first.sessions.resume(session.id, { ...options, maxTokens: 8192, reasoningEffort: 'low' })
@@ -667,6 +715,23 @@ test('restricted persistent Sessions enforce per-request parameters without savi
   assert.equal(preset.plugins[0].config[0].id, 'compaction-basic')
   assert.match(preset.plugins[0].config[0].name, /\/compaction-basic\/lib\/index\.js$/u)
   for (const maxTokens of [0, 127, 393217, 1.5, NaN]) await assert.rejects(first.sessions.create({ ...options, maxTokens }), /输出上限/)
+})
+
+test('a restricted Session holds its own route when the deployment default moves, and re-adoption moves it', async t => {
+  const { first, calls, ctx, setSelection } = await setup(t)
+  const session = await first.sessions.create({ provider: 'bailian', model: 'qwen', tools: 'none' })
+  const agent = ctx.agents.get(session.id)
+  // The operator switches the ordinary chat to another model: the deployment
+  // default moves, and a Session that recorded nothing would follow it — which is
+  // exactly the route that failed every ai-arena match with the guard's message.
+  setSelection({ provider: 'lwb', model: 'glm-5.4' })
+  assert.deepEqual(agent.model.current(), { provider: 'bailian', model: 'qwen' }, 'the recorded route does not follow the default')
+  // Reopening with another route is the pack's decision, and it reaches the
+  // Session through the same public API rather than through `agent/request`.
+  await first.sessions.resume(session.id, { provider: 'lwb', model: 'glm-5.4', tools: 'none' })
+  assert.deepEqual(agent.model.current(), { provider: 'lwb', model: 'glm-5.4' })
+  assert.equal(calls.filter(([kind]) => kind === 'agent.model.select').length, 2)
+  assert.equal(calls.some(([kind]) => kind === 'session.selectModel'), false)
 })
 
 test('a pack reads only the projection keys it asked for, and only from its own sessions', async (t) => {

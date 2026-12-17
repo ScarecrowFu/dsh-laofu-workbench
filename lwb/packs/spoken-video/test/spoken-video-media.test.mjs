@@ -166,10 +166,21 @@ async function withTestVoiceover(cwd, store, currentAgent, project, name, idempo
   })).project
 }
 
+async function writeTestBeatPlan(runDir) {
+  const file = join(runDir, 'inputs', 'beats.json')
+  const beats = await readFile(file, 'utf8').then((text) => JSON.parse(text)?.beats).catch(() => [])
+  if (!Array.isArray(beats) || beats.length < 2) return
+  const families = ['statement', 'comparison', 'mechanism', 'number', 'metaphor', 'verdict', 'interface', 'transformation']
+  const plan = { beats: beats.map((beat, index) => ({ beatId: beat.id, intent: `这一拍要让观众看见第 ${index + 1} 个视觉变化`, family: families[index % families.length] })) }
+  await writeFile(join(runDir, 'outputs', 'beat-plan.json'), JSON.stringify(plan))
+}
+
 async function fakeVideoCreator({ prompt, onDshStarted, onDshEvent }) {
   await onDshStarted({ childSessionId: 'creator-child-001', parentSessionId: 'video-parent-001' })
   await onDshEvent({ seq: 1, time: Date.now(), type: 'turn/start' })
-  await writeFile(join(agentWorkspaceFromPrompt(prompt), 'src', 'CreativeVideo.tsx'), testCreativeSource())
+  const runDir = agentWorkspaceFromPrompt(prompt)
+  await writeTestBeatPlan(runDir)
+  await writeFile(join(runDir, 'src', 'CreativeVideo.tsx'), testCreativeSource())
   await onDshEvent({ seq: 2, time: Date.now(), type: 'turn/end', data: { reason: { kind: 'completed' } } })
   return { childSessionId: 'creator-child-001', output: 'completed' }
 }
@@ -191,6 +202,8 @@ test('normalizes service configuration and rejects malformed generated subtitles
   const config = mediaServiceConfig({ LWB_SPOKEN_VIDEO_TTS_BASE_URL: 'http://127.0.0.1:8020/', LWB_SPOKEN_VIDEO_TTS_USER_ID: 'local-user' })
   assert.equal(config.baseUrl, 'http://127.0.0.1:8020')
   assert.equal(config.configured, true)
+  assert.equal(config.lwbTtsModel, 'qwen-audio-3.1-tts-plus')
+  assert.equal(mediaServiceConfig({ LWB_SPOKEN_VIDEO_LWB_TTS_MODEL: 'qwen-audio-3.1-tts-flash' }).lwbTtsModel, 'qwen-audio-3.1-tts-flash')
   assert.equal(mediaServiceConfig({ LWB_SPOKEN_VIDEO_TTS_OUTPUT_FORMAT: 'MP3' }).outputFormat, 'mp3')
   assert.equal(mediaServiceConfig({ LWB_SPOKEN_VIDEO_BAILIAN_ASR_WS_URL: 'wss://asr.example.com/realtime' }).bailianAsrWebSocketUrl, 'wss://asr.example.com/realtime')
   assert.throws(() => mediaServiceConfig({ LWB_SPOKEN_VIDEO_TTS_BASE_URL: 'file:///tmp/service' }), /CONFIG_INVALID/u)
@@ -461,6 +474,8 @@ test('submits the packaged Tiffy reference audio to LWB before generating voiceo
   assert.equal(finished.status, 'succeeded', finished.error)
   assert.equal(observed.upload, true)
   assert.equal(observed.submit.reference_audio_asset_id, 'asset_tiffy_reference')
+  // 模型随请求走，不吃 ATS 的部署默认值。
+  assert.equal(observed.submit.model, 'qwen-audio-3.1-tts-plus')
   // 带参考音频必须显式同意授权，否则服务端 400。
   assert.equal(observed.submit.consent_accepted, true)
   assert.equal(Object.hasOwn(observed.submit, 'voice_source'), false)
@@ -896,7 +911,7 @@ test('converts completed LWB subtitle segments into SRT without downloading the 
   assert.equal(requests.some((url) => url.includes('media.test')), false)
   const detail = await store.get(currentAgent, { projectId: project.id })
   assert.equal(detail.artifacts.subtitles.data.cueCount, 2)
-  assert.equal(detail.artifacts.subtitles.data.srt, '1\n00:00:00,000 --> 00:00:00,700\n第一句字幕。\n\n2\n00:00:01,300 --> 00:00:02,300\n第二句字幕。\n')
+  assert.equal(detail.artifacts.subtitles.data.srt, '1\n00:00:00,000 --> 00:00:00,700\n第一句字幕\n\n2\n00:00:01,300 --> 00:00:02,300\n第二句字幕\n')
 })
 
 test('enrols the packaged reference voice through the active Bailian endpoint and reuses it after restart', async (t) => {
@@ -971,7 +986,7 @@ test('enrols an uploaded reference audio before Bailian synthesis', async (t) =>
   execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=610:duration=0.4', '-ac', '1', '-ar', '16000', outputFile], { stdio: 'ignore' })
   const referenceAudio = await readFile(referenceFile)
   const outputAudio = await readFile(outputFile)
-  const observed = { enrollment: null, synthesis: null }
+  const observed = { enrollment: null, synthesis: null, enrollments: 0 }
   const host = new SpokenVideoMediaHost({
     projectsStore: new SpokenVideoProjectStore(),
     credentials: credentialStore({ DASHSCOPE_API_KEY: 'sk-bailian-uploaded-reference' }),
@@ -979,6 +994,7 @@ test('enrols an uploaded reference audio before Bailian synthesis', async (t) =>
     fetch: async (url, init = {}) => {
       const parsed = new URL(String(url))
       if (parsed.pathname === '/api/v1/services/audio/tts/customization') {
+        observed.enrollments += 1
         observed.enrollment = JSON.parse(init.body)
         return new Response(JSON.stringify({ output: { voice_id: 'uploaded-enrolled-voice' } }))
       }
@@ -1004,6 +1020,15 @@ test('enrols an uploaded reference audio before Bailian synthesis', async (t) =>
   assert.equal(observed.synthesis.model, 'qwen-audio-3.1-tts-plus')
   assert.equal(observed.synthesis.input.voice, 'uploaded-enrolled-voice')
   assert.equal(finished.result.voiceId, 'uploaded-enrolled-voice')
+
+  // 同一个入口在「我的参考音频」里再选一次：音频来自保存的条目，复刻结果直接复用。
+  const repeated = await host.startAudioTask(currentAgent, {
+    subtitleEnabled: false, title: '百炼已保存音频', text: '第二段测试。',
+    provider: 'bailian', voiceSource: 'library', referenceAudio: uploaded,
+  })
+  const repeatedFinished = await waitForAudioTask(host, currentAgent, repeated.id)
+  assert.equal(repeatedFinished.status, 'succeeded', repeatedFinished.error)
+  assert.equal(observed.enrollments, 1, '保存的参考音频不会重复复刻')
 })
 
 test('accepts Bailian WAVs with an unbounded RIFF size, retries incomplete segments, normalizes, and merges through ffmpeg', async (t) => {
@@ -1260,8 +1285,9 @@ test('uses the documented Bailian realtime ASR event flow to produce timestamped
   const detail = await store.get(currentAgent, { projectId: project.id })
   assert.match(detail.artifacts.subtitles.data.srt, /00:00:00,000 --> 00:00:00,250/u)
   assert.match(detail.artifacts.subtitles.data.srt, /00:00:00,238 --> 00:00:00,500/u)
-  assert.match(detail.artifacts.subtitles.data.srt, /这是已确认的口播稿，/u)
-  assert.match(detail.artifacts.subtitles.data.srt, /用于验证自动媒体产物。/u)
+  // 字幕文本去掉句末标点，按原句边界保留两条，而不是拼回一整句。
+  assert.match(detail.artifacts.subtitles.data.srt, /这是已确认的口播稿\n/u)
+  assert.match(detail.artifacts.subtitles.data.srt, /用于验证自动媒体产物\n/u)
   assert.doesNotMatch(detail.artifacts.subtitles.data.srt, /实时字幕测试/u)
 })
 
@@ -1638,7 +1664,7 @@ test('rejects overlong subtitles during deterministic QC before independent revi
   const started = await host.startVideoRender(currentAgent, { projectId: project.id, expectedRevision: project.revision, orientation: 'portrait', renderer: 'remotion' })
   const finished = await waitForOperation(host, currentAgent, project.id, started.id)
   assert.equal(finished.status, 'failed')
-  assert.match(finished.error, /字幕超过 44 字/u)
+  assert.match(finished.error, /超过 34 字|超过 18 字/u)
   assert.equal(finished.pipeline.technical.subtitles.longCueCount, 1)
   assert.equal(finished.pipeline.technical.subtitles.maxTextChars > 44, true)
   assert.equal(reviewerCalled, false)
@@ -2042,3 +2068,216 @@ test('scheduled project media appears in the audio feed with playback, subtitle 
 function lwbMediaHost({ lwbTestKey, ...options }) {
   return new SpokenVideoMediaHost({ ...options, account: lwbAccountFixture(options.fetch, lwbTestKey) })
 }
+
+test('accepts saved reference audio and account voices as voice sources', () => {
+  const id = 'a'.repeat(32)
+  const library = normalizeVoiceoverRequest({
+    provider: 'lwb',
+    voiceSource: 'library',
+    referenceAudio: { id, file: `voice-references/${id}.wav`, name: '声音.wav', mediaType: 'audio/wav' },
+  })
+  assert.equal(library.referenceAudio.name, '声音.wav')
+  assert.equal(library.voiceName, '声音.wav')
+
+  const profile = normalizeVoiceoverRequest({ provider: 'lwb', voiceSource: 'profile', voiceId: 'voice-1', voiceName: '老板声音' })
+  assert.equal(profile.voiceId, 'voice-1')
+  assert.equal(profile.referenceAudio, null)
+
+  assert.throws(() => normalizeVoiceoverRequest({ provider: 'bailian', voiceSource: 'profile', voiceId: 'voice-1' }), /仅适用于 LWB/u)
+  assert.throws(() => normalizeVoiceoverRequest({ provider: 'lwb', voiceSource: 'profile' }), /必须提供音色标识/u)
+  assert.throws(() => normalizeVoiceoverRequest({ provider: 'lwb', voiceSource: 'library' }), /请重新上传/u)
+  assert.throws(
+    () => normalizeVoiceoverRequest({ provider: 'lwb', voiceSource: 'profile', voiceId: 'voice-1', referenceAudio: { id, file: `voice-references/${id}.wav`, name: 'a.wav', mediaType: 'audio/wav' } }),
+    /不能再携带参考音频/u,
+  )
+})
+
+test('keeps uploaded reference audio in a reusable library and dedupes identical files', async (t) => {
+  const cwd = await workspace(t)
+  const source = join(cwd, 'voice.wav')
+  execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-ac', '1', '-ar', '16000', source], { stdio: 'ignore' })
+  const data = (await readFile(source)).toString('base64')
+  const currentAgent = agent(cwd)
+  const host = lwbMediaHost({
+    projectsStore: new SpokenVideoProjectStore(),
+    fetch: async () => { throw new Error('library operations must not touch the network') },
+  })
+
+  const first = await host.uploadVoiceReference(currentAgent, { name: '参考.wav', mediaType: 'audio/wav', data })
+  const again = await host.uploadVoiceReference(currentAgent, { name: '参考副本.wav', mediaType: 'audio/wav', data })
+  assert.equal(again.id, first.id, '同一段音频只保存一条')
+  assert.equal(again.reused, true)
+  let library = await host.listVoiceReferences(currentAgent)
+  assert.equal(library.entries.length, 1)
+  assert.equal(library.entries[0].name, '参考.wav')
+  assert.equal(library.entries[0].durationSeconds > 3, true)
+
+  const renamed = await host.renameVoiceReference(currentAgent, { id: first.id, name: '老板声音' })
+  assert.equal(renamed.name, '老板声音')
+  library = await host.listVoiceReferences(currentAgent)
+  assert.equal(library.entries[0].name, '老板声音')
+
+  await host.deleteVoiceReference(currentAgent, { id: first.id })
+  library = await host.listVoiceReferences(currentAgent)
+  assert.deepEqual(library.entries, [])
+  await assert.rejects(readFile(join(cwd, 'data', first.file)), { code: 'ENOENT' })
+})
+
+test('enrolls a saved reference once and reuses its voice id instead of uploading again', async (t) => {
+  const cwd = await workspace(t)
+  const store = new SpokenVideoProjectStore()
+  const currentAgent = agent(cwd)
+  const project = await projectWithApprovedScript(currentAgent, store)
+
+  const outputWav = join(cwd, 'tts.wav')
+  execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.5', '-ac', '1', '-ar', '16000', outputWav], { stdio: 'ignore' })
+  const outputAudio = await readFile(outputWav)
+  const reference = join(cwd, 'voice.wav')
+  execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=4', '-ac', '1', '-ar', '16000', reference], { stdio: 'ignore' })
+  const referenceData = (await readFile(reference)).toString('base64')
+
+  const observed = { voicePosts: 0, voiceGets: 0, uploads: 0, submits: [], deleted: [] }
+  let voiceExists = true
+  const host = lwbMediaHost({
+    projectsStore: store,
+    lwbTestKey: 'sk-voice-library',
+    connectionSettings: connectionSettings('lwb'),
+    fetch: async (url, init = {}) => {
+      const parsed = new URL(String(url))
+      if (parsed.pathname === '/api/v2/voices' && init.method === 'POST') {
+        observed.voicePosts += 1
+        const body = JSON.parse(init.body)
+        assert.equal(body.target_model, 'qwen-audio-3.1-tts-plus')
+        assert.equal(body.consent_accepted, true)
+        assert.equal(body.reference_audio_asset_id, 'asset_voice_reference')
+        return Response.json({ requestId: 'ats_req_voice', code: 'ok', message: '', data: { voice_id: 'voice-1', status: 'ready', display_name: body.display_name } })
+      }
+      if (parsed.pathname === '/api/v2/voices') {
+        observed.voiceGets += 1
+        const voices = voiceExists
+          ? [{ voice_id: 'voice-1', display_name: '老板声音', status: 'ready', mine: true, shared: false, model: 'qwen-audio-3.1-tts-plus' }]
+          : []
+        return Response.json({ requestId: 'ats_req_list', code: 'ok', message: '', data: { model: 'qwen-audio-3.1-tts-plus', quota: { used: 1, limit: 1000, userUsed: 1, userLimit: 10 }, voices } })
+      }
+      if (parsed.pathname === '/api/v2/voices/voice-1' && init.method === 'DELETE') {
+        observed.deleted.push('voice-1')
+        return Response.json({ requestId: 'ats_req_delete', code: 'ok', message: '', data: { id: '1' } })
+      }
+      if (parsed.pathname === '/api/v2/media/audio-uploads') {
+        observed.uploads += 1
+        return Response.json({ requestId: 'ats_req_upload', code: 'ok', message: '', data: { asset_id: 'asset_voice_reference', expires_at: new Date(Date.now() + 86_400_000).toISOString() } })
+      }
+      if (parsed.pathname === '/api/v2/audio/speech') {
+        observed.submits.push(JSON.parse(init.body))
+        return Response.json({ requestId: 'ats_req_tts', code: 'ok', message: '', data: { job_id: `tts_${observed.submits.length}`, status: 'processing', stage: 'synthesizing' } }, { status: 202 })
+      }
+      if (parsed.pathname.startsWith('/api/v2/jobs/')) {
+        return Response.json({ requestId: 'ats_req_job', code: 'ok', message: '', data: { status: 'completed', result: { audio_url: 'https://media.test/voice.wav' } } })
+      }
+      if (parsed.hostname === 'media.test') return new Response(outputAudio)
+      throw new Error(`unexpected request: ${url}`)
+    },
+  })
+
+  const entry = await host.uploadVoiceReference(currentAgent, { name: '老板声音.wav', mediaType: 'audio/wav', data: referenceData })
+  const created = await host.createLwbVoice(currentAgent, { id: entry.id, consent: true, name: '老板声音' })
+  assert.equal(created.voice.voiceId, 'voice-1')
+  assert.equal(created.existing, false)
+  const repeated = await host.createLwbVoice(currentAgent, { id: entry.id, consent: true })
+  assert.equal(repeated.existing, true, '同一条目同一模型不重复复刻')
+  assert.equal(observed.voicePosts, 1)
+  const library = await host.listVoiceReferences(currentAgent)
+  assert.equal(library.entries[0].voices['qwen-audio-3.1-tts-plus'].voiceId, 'voice-1')
+
+  const started = await host.startAudioTask(currentAgent, {
+    text: '这是已确认的口播稿，用于验证自动媒体产物。',
+    projectId: project.id,
+    expectedRevision: project.revision,
+    provider: 'lwb',
+    voiceSource: 'library',
+    referenceAudio: { id: entry.id, file: entry.file, name: entry.name, mediaType: entry.mediaType },
+    subtitleEnabled: false,
+  })
+  const finished = await waitForAudioTask(host, currentAgent, started.id)
+  assert.equal(finished.status, 'succeeded', finished.error)
+  const submit = observed.submits.at(-1)
+  assert.equal(submit.voice_id, 'voice-1', '本机音频已有账号音色时直接按 voice_id 合成')
+  assert.equal(Object.hasOwn(submit, 'reference_audio_asset_id'), false)
+  assert.equal(observed.uploads, 1, '复刻那一次上传是唯一一次')
+
+  // 音色在别的设备被删了：下一次任务退回参考音频，并顺手清掉本地绑定。
+  voiceExists = false
+  const current = await store.get(currentAgent, { projectId: project.id })
+  const second = await host.startAudioTask(currentAgent, {
+    text: '这是已确认的口播稿，用于验证自动媒体产物。',
+    projectId: current.id,
+    expectedRevision: current.revision,
+    provider: 'lwb',
+    voiceSource: 'library',
+    referenceAudio: { id: entry.id, file: entry.file, name: entry.name, mediaType: entry.mediaType },
+    subtitleEnabled: false,
+  })
+  const secondFinished = await waitForAudioTask(host, currentAgent, second.id)
+  assert.equal(secondFinished.status, 'succeeded', secondFinished.error)
+  const fallback = observed.submits.at(-1)
+  assert.equal(fallback.reference_audio_asset_id, 'asset_voice_reference')
+  const after = await host.listVoiceReferences(currentAgent)
+  assert.equal(after.entries[0].voices['qwen-audio-3.1-tts-plus'], undefined, '失效绑定被清掉')
+})
+
+test('answers unsupported instead of failing when the host cannot reach the voice library', async (t) => {
+  const cwd = await workspace(t)
+  const currentAgent = agent(cwd)
+  const scopeError = new Error('能力包请求了不允许的 LWB 服务路径。')
+  scopeError.code = 'LWB_ATS_SERVICE_SCOPE'
+  const host = new SpokenVideoMediaHost({
+    projectsStore: new SpokenVideoProjectStore(),
+    connectionSettings: connectionSettings('lwb'),
+    account: { status: async () => ({ configured: true, authenticated: true, userId: '7' }), open: async () => { throw scopeError } },
+    fetch: async () => { throw new Error('unsupported builds must not call out') },
+  })
+  const voices = await host.lwbVoices(currentAgent)
+  assert.equal(voices.supported, false)
+  assert.match(voices.reason, /不允许/u)
+})
+
+test('adopts reference audio that was written before the index existed', async (t) => {
+  const cwd = await workspace(t)
+  const directory = join(cwd, 'data', 'voice-references')
+  await mkdir(directory, { recursive: true })
+  const file = join(directory, `${'a'.repeat(32)}.wav`)
+  execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-ac', '1', '-ar', '16000', file], { stdio: 'ignore' })
+  const host = lwbMediaHost({ projectsStore: new SpokenVideoProjectStore() })
+  const library = await host.listVoiceReferences(agent(cwd))
+  assert.equal(library.entries.length, 1)
+  assert.match(library.entries[0].name, /^参考音频/u)
+  assert.equal(library.entries[0].durationSeconds > 3, true)
+  // Adopted once, then it is a normal indexed entry.
+  const again = await host.listVoiceReferences(agent(cwd))
+  assert.equal(again.entries.length, 1)
+})
+
+test('re-segments an existing project subtitle artifact into short cues', async (t) => {
+  const cwd = await workspace(t)
+  const store = new SpokenVideoProjectStore()
+  const currentAgent = agent(cwd)
+  let project = await projectWithApprovedScript(currentAgent, store)
+  project = await withTestVoiceover(cwd, store, currentAgent, project, 'resegment', 'resegment-voice-0001')
+  const withVoice = await store.get(currentAgent, { projectId: project.id })
+  const longSrt = '1\n00:00:00,000 --> 00:00:06,000\n先说为什么工具输出是上下文大户，你跟 agent 的对话本质上是一个不断变长的数组，每一轮模型看到的不是你最后那句话。\n\n2\n00:00:06,000 --> 00:00:09,000\n而是从头到尾的全部内容。\n'
+  await mkdir(join(cwd, 'data/projects', project.id, 'media/subtitles'), { recursive: true })
+  await writeFile(join(cwd, 'data/projects', project.id, 'media/subtitles/resegment-source.srt'), longSrt)
+  project = (await store.commitProduced(currentAgent, {
+    projectId: project.id, expectedRevision: withVoice.revision, stage: 'subtitles', idempotencyKey: 'resegment-subtitles-0001', source: 'spoken-video/asr',
+    payload: { mode: 'asr', sourceAudioFile: withVoice.artifacts.voiceover.data.audio.file, srtFile: 'media/subtitles/resegment-source.srt', srt: longSrt, cueCount: 2 },
+  })).project
+  const host = new SpokenVideoMediaHost({ projectsStore: store })
+  const result = await host.resegmentSubtitles(currentAgent, { projectId: project.id, expectedRevision: project.revision })
+  assert.equal(result.changed, true)
+  assert.ok(result.cueCount > 2, `expected more cues, got ${result.cueCount}`)
+  const detail = await store.get(currentAgent, { projectId: project.id })
+  assert.equal(detail.revision, project.revision + 1)
+  assert.equal(detail.artifacts.subtitles.data.cueCount, result.cueCount)
+  assert.doesNotMatch(detail.artifacts.subtitles.data.srt, /[，。！？；、：]\n/u)
+  assert.equal((await host.resegmentSubtitles(currentAgent, { projectId: project.id, expectedRevision: detail.revision })).changed, false)
+})

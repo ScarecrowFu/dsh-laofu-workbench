@@ -1,4 +1,4 @@
-import { FALLBACK_FAMILIES, matchFamily } from './models.mjs'
+import { FALLBACK_FAMILIES, familyOf, matchFamily } from './models.mjs'
 
 export const escapeHtml = value => String(value ?? '').replace(/[&<>"']/gu, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
 export const movesOf = match => (match.events || []).filter(event => event.type === 'move')
@@ -30,21 +30,42 @@ export function matchOutcome(match) {
 }
 export const ROLE_MARK = Object.freeze({ werewolf: '狼', seer: '预', witch: '巫', hunter: '猎', villager: '民' })
 export const ROLE_NAME = Object.freeze({ werewolf: '狼人', seer: '预言家', witch: '女巫', hunter: '猎人', villager: '村民' })
+/** 结构化声明的展示口径：观众/复盘一眼看到「谁自称什么、报了谁的结果」。 */
+export function claimLabel(claim) {
+  if (!claim) return ''
+  const role = ROLE_NAME[claim.role] || claim.role
+  const target = Number.isInteger(claim.target) ? `${claim.target} 号` : ''
+  if (claim.role === 'seer' && target) {
+    const result = claim.result === 'werewolf' ? '查杀' : claim.result === 'villager' ? '金水' : '查验'
+    return `自称预言家 · ${result} ${target}`
+  }
+  return `自称${role}`
+}
 /** 狼人杀每个阶段的中文名与所属场景。猎人开枪要按死因判断白天还是夜里。 */
 export const WEREWOLF_PHASE = Object.freeze({
   'night-wolf': { label: '狼人行动', scene: 'night', slot: '夜间' },
+  'night-wolf-chat': { label: '狼人商议', scene: 'night', slot: '夜间' },
   'night-seer': { label: '预言家查验', scene: 'night', slot: '夜间' },
   'night-witch': { label: '女巫用药', scene: 'night', slot: '夜间' },
   dawn: { label: '天亮了', scene: 'night', slot: '黎明' },
   'day-speech': { label: '白天发言', scene: 'day', slot: '白天' },
   'day-vote': { label: '投票放逐', scene: 'day', slot: '白天' },
+  'last-words': { label: '遗言', scene: 'day', slot: '遗言' },
   hunter: { label: '猎人开枪', scene: 'night', slot: '结算' },
   resolve: { label: '结算', scene: 'night', slot: '结算' },
   finished: { label: '终局', scene: 'day', slot: '终局' },
 })
 export const werewolfPhase = phase => WEREWOLF_PHASE[phase] || WEREWOLF_PHASE['night-wolf']
-export const werewolfScene = (phase, hunterCause) => phase === 'hunter' ? (hunterCause === 'vote' ? 'day' : 'night') : werewolfPhase(phase).scene
-export const werewolfPhaseLabel = (phase, hunterCause) => phase === 'hunter' ? '猎人开枪' : werewolfPhase(phase).label
+export const werewolfScene = (phase, hunterCause, lastWordCause) => phase === 'last-words'
+  ? (lastWordCause === 'vote' ? 'day' : 'night')
+  : phase === 'hunter' ? (hunterCause === 'vote' ? 'day' : 'night') : werewolfPhase(phase).scene
+export const werewolfPhaseLabel = (phase, hunterCause, { round = 1, rounds = 1, wolfRound = 1, wolfRounds = 1 } = {}) => {
+  if (phase === 'hunter') return '猎人开枪'
+  if (phase === 'last-words') return '遗言'
+  const label = werewolfPhase(phase).label
+  if (phase === 'night-wolf-chat' && wolfRounds > 1) return `${label} · 第 ${wolfRound}/${wolfRounds} 轮`
+  return phase === 'day-speech' && rounds > 1 ? `${label} · 第 ${round}/${rounds} 轮` : label
+}
 const WEREWOLF_SIDE = Object.freeze({ village: '好人阵营', wolf: '狼人阵营' })
 export const werewolfSideName = side => WEREWOLF_SIDE[side] || ''
 /** 身份 → 阵营。终局给胜方席位打金框、给席卡算「胜 / 负」都用这一处口径。 */
@@ -235,7 +256,8 @@ export const isCompactTurn = (gameId, layout) => layout === 'portrait' && COMPAC
     整局分配请用 `assignPortraits`，它在此基础上保证同家族多席不重复。 */
 export function portraitKey(player, seat = 0) {
   const matched = matchFamily(player)
-  if (matched) return matched
+  const character = player?.character || (matched ? familyOf(matched)?.character : null)
+  if (character) return character
   const slot = Number.isInteger(player?.id) ? player.id : seat
   return PORTRAIT_FILES[slot % PORTRAIT_FILES.length]
 }
@@ -262,9 +284,10 @@ const portraitVariant = (family, slot) => slot === 0 ? family : `${family}-${slo
 export function assignPortraits(players = []) {
   const ranked = new Map()
   players.forEach((player, seat) => {
-    const family = matchFamily(player)
-    if (!family) return
-    ranked.set(family, [...(ranked.get(family) || []), { seat, rank: portraitRank(player) }])
+    const matched = matchFamily(player)
+    const character = player?.character || (matched ? familyOf(matched)?.character : null)
+    if (!character) return
+    ranked.set(character, [...(ranked.get(character) || []), { seat, rank: portraitRank(player) }])
   })
   const slots = new Map()
   for (const list of ranked.values()) {
@@ -273,8 +296,9 @@ export function assignPortraits(players = []) {
   }
   const claimed = new Set(ranked.keys())
   return players.map((player, seat) => {
-    const family = matchFamily(player)
-    if (family) return portraitVariant(family, slots.get(seat))
+    const matched = matchFamily(player)
+    const character = player?.character || (matched ? familyOf(matched)?.character : null)
+    if (character) return portraitVariant(character, slots.get(seat))
     let index = (Number.isInteger(player?.id) ? player.id : seat) % PORTRAIT_FILES.length
     for (let step = 0; step < PORTRAIT_FILES.length && claimed.has(PORTRAIT_FILES[index]); step += 1) {
       index = (index + 1) % PORTRAIT_FILES.length
@@ -287,7 +311,12 @@ export function assignPortraits(players = []) {
 export function werewolfStage({ players = [], state = {}, active = null, speech = '' } = {}) {
   const phase = state.phase || 'night-wolf'
   const hunterCause = state.hunterCause || null
-  const scene = werewolfScene(phase, hunterCause)
+  const lastWordCause = state.lastWordCause || null
+  const speechRound = state.speechRound || 1
+  const speechRounds = state.speechRounds || state.rules?.discussionRounds || 1
+  const wolfChatRound = state.wolfChatRound || 0
+  const wolfChatRounds = state.wolfChatRounds || state.rules?.wolfChatRounds || 0
+  const scene = werewolfScene(phase, hunterCause, lastWordCause)
   const winnerSide = typeof state.winner === 'string' ? state.winner : null
   /* 一次整局分配，各席按同一份 players 顺序取图——逐席独立取图会让同家族多模型撞成同一张。 */
   const portraits = assignPortraits(players)
@@ -296,6 +325,10 @@ export function werewolfStage({ players = [], state = {}, active = null, speech 
   /* 票型与死因都取自这一步的公开局面：观战页往回拖画的是逐手快照，快照带什么就画什么。 */
   const voteBoard = werewolfVoteBoard(state)
   const causes = werewolfDeathCauses(state)
+  /* 遗言帧要强调「刚出局」：夜间死者已在 lastNightDeaths 里，白天被放逐者只在 lastVote
+     里；补进来后舞台的出局动效与逐手投影的 deaths 增量落在同一帧。 */
+  const deaths = [...(state.lastNightDeaths || [])]
+  if (phase === 'last-words' && state.lastWordCause === 'vote' && state.lastVote?.eliminated && !deaths.includes(state.lastVote.eliminated)) deaths.push(state.lastVote.eliminated)
   const seats = (state.players || []).map((seat, index) => {
     const alive = seat.alive !== false
     const winning = Boolean(winnerSide) && Boolean(seat.role) && werewolfSide(seat.role) === winnerSide
@@ -324,10 +357,11 @@ export function werewolfStage({ players = [], state = {}, active = null, speech 
   })
   return {
     scene, phase, day: state.day || 1,
-    phaseLabel: werewolfPhaseLabel(phase, hunterCause),
+    phaseLabel: werewolfPhaseLabel(phase, hunterCause, { round: speechRound, rounds: speechRounds, wolfRound: wolfChatRound, wolfRounds: wolfChatRounds }),
     slot: werewolfPhase(phase).slot,
     seats, seatCount: seats.length, columns: layout.columns, rows: layout.rows,
-    speech, deaths: [...(state.lastNightDeaths || [])],
+    speechRound, speechRounds, wolfChatRound, wolfChatRounds,
+    speech, deaths,
     winnerSide,
     result: state.winner ? state.terminalReason : '',
     voteBoard,
@@ -713,8 +747,8 @@ export const GAME_CARDS = Object.freeze({
   }),
   werewolf: Object.freeze({
     cover: 'werewolf', badge: '牌', note: '阵营获胜',
-    tagline: '标准局：2 狼、预言家、女巫、猎人、村民（8 人补 2 民，9 人补 1 狼 2 民）；隐藏身份，昼夜推进，主持人按规则播报。',
-    facts: Object.freeze(['隐藏身份', '狼人夜刀', '主持人播报']),
+    tagline: '标准局：2 狼、预言家、女巫、猎人、村民（8 人补 2 民，9 人补 1 狼 2 民）；两轮公开发言、票型史与遗言，主持人按规则播报。',
+    facts: Object.freeze(['隐藏身份', '2 轮讨论', '遗言', '票型史']),
   }),
 })
 /** 卡片口径：已知游戏读登记表，未知游戏用"人数 + 规则版本 + 首字海报"兜底。

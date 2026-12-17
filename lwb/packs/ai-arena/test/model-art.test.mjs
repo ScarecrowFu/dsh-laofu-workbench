@@ -14,7 +14,7 @@ import { readdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MODEL_PORTRAIT_VARIANTS } from '../presentation.mjs'
-import { FALLBACK_FAMILIES } from '../models.mjs'
+import { FALLBACK_FAMILIES, MODEL_FAMILIES } from '../models.mjs'
 import { MODEL_ART } from '../model-art.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -23,17 +23,18 @@ const ASSETS = join(HERE, '..', 'assets', 'models')
 const names = async tier => (await readdir(join(ASSETS, tier)))
   .filter(name => /\.(jpe?g|png|webp)$/iu.test(name)).map(name => name.replace(/\.[^.]+$/u, '')).sort()
 
-/** 家族家族（含 generic）与每家族的档位命名：`<家族>`、`<家族>-2` … `<家族>-N`、`<家族>-dead`。 */
-const families = ['chatgpt', 'claude', 'deepseek', 'doubao', 'kimi', 'mimo', 'minimax', 'qwen', 'zhipu', 'generic']
+/** 角色 key（含 generic）与每角色的档位命名：`<角色>`、`<角色>-2` … `<角色>-N`、`<角色>-N-dead`。 */
+const families = ['claude', 'deepseek', 'gpt', 'minimax', 'mimo', 'qwen', 'glm', 'kimi', 'doubao', 'gemini', 'grok', 'jev', 'llama', 'mistral', 'perplexity', 'seed', 'wenxin', 'generic']
 const living = families.flatMap(key => [
   key, ...Array.from({ length: MODEL_PORTRAIT_VARIANTS - 1 }, (_, index) => `${key}-${index + 2}`),
 ])
+const dead = living.map(key => `${key}-dead`)
 
 test('model-art.mjs 与 assets/models 保持同步（改了素材必须重新 arena:build）', async () => {
   assert.deepEqual(Object.keys(MODEL_ART.full).sort(), await names('full'))
   assert.deepEqual(Object.keys(MODEL_ART.bust).sort(), await names('bust'))
   /* full 覆盖全部（含出局档），bust 只覆盖在场档：出局档只服务狼人杀席卡，不需要胸像。 */
-  assert.deepEqual(Object.keys(MODEL_ART.full).sort(), [...living, ...families.map(key => `${key}-dead`)].sort())
+  assert.deepEqual(Object.keys(MODEL_ART.full).sort(), [...living, ...dead].sort())
   assert.deepEqual(Object.keys(MODEL_ART.bust).sort(), [...living].sort())
 })
 
@@ -64,4 +65,12 @@ print(bad)
 test('兜底轮转顺序与变体数常量都钉住：改顺序会让历史对局的形象整体错位', () => {
   assert.equal(MODEL_PORTRAIT_VARIANTS, 3)
   assert.deepEqual([...FALLBACK_FAMILIES], families)
+})
+
+test('每个模型家族都能找到自己的角色形象与 dead 档', () => {
+  for (const family of MODEL_FAMILIES) {
+    assert.ok(MODEL_ART.full[family.character], `${family.family} 缺少角色 ${family.character}`)
+    assert.ok(MODEL_ART.full[`${family.character}-dead`], `${family.character} 缺少 dead 档`)
+    assert.ok(MODEL_ART.bust[family.character], `${family.character} 缺少 bust 档`)
+  }
 })

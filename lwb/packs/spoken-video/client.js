@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
       { id: 'anmingyuan_v3.1', label: '安明远（男 · 清亮自然）' },
       { id: 'yuxiaoyun_v3.1', label: '于小云（女 · 元气亲切）' },
     ];
-    const SOURCES = { baidu: '百度热榜', toutiao: '今日头条', 'douyin-hot': '抖音热榜', 'bilibili-popular': 'B站热门内容', 'zhihu-hot': '知乎热榜', 'weibo-hot': '微博热搜', 'huggingface-papers': 'AI 论文日报 · Hugging Face', '36kr': '36氪', infoq: 'InfoQ', ithome: 'IT之家', geekpark: '极客公园', ifanr: '爱范儿', sspai: '少数派', juejin: '掘金', 'github-trending': 'GitHub Trending', 'hacker-news': 'Hacker News', 'ai-daily-import': 'AI 内容日报' };
+    const SOURCES = { baidu: '百度热榜', toutiao: '今日头条', 'douyin-hot': '抖音热榜', 'bilibili-popular': 'B站热门内容', 'zhihu-hot': '知乎热榜', 'weibo-hot': '微博热搜', 'huggingface-papers': 'AI 论文日报 · Hugging Face', '36kr': '36氪', infoq: 'InfoQ', ithome: 'IT之家', geekpark: '极客公园', ifanr: '爱范儿', sspai: '少数派', juejin: '掘金', 'github-trending': 'GitHub Trending', 'hacker-news': 'Hacker News' };
     const css = `
       .sv-page { display:grid; gap:18px; max-width:1420px; margin:0 auto; } .sv-page * { box-sizing:border-box; } .sv-top { display:flex; flex-wrap:wrap; justify-content:space-between; gap:14px; padding-bottom:14px; border-bottom:1px solid var(--lwb-line); } .sv-top h1,.sv-section h3,.sv-form h3 { margin:0; font-size:var(--lwb-text-section,18px); } .sv-top p,.sv-meta,.sv-item p { margin:5px 0 0; color:var(--lwb-muted); font-size:var(--lwb-text-base,14px); line-height:1.6; } .sv-section { display:grid; gap:11px; } .sv-section-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:9px; } .sv-section-head span { color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); } .sv-layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(270px,.85fr); gap:20px; align-items:start; } .sv-list { display:grid; gap:8px; } .sv-item,.sv-form,.sv-source { display:grid; gap:9px; padding:14px; border:1px solid var(--lwb-line); border-radius:9px; background:var(--lwb-surface); } .sv-item[data-active="true"] { border-color:var(--sv-select); background:var(--lwb-blue-soft); } .sv-item-head { display:flex; min-width:0; align-items:flex-start; justify-content:space-between; gap:9px; } .sv-item-title { overflow:hidden; font-size:var(--lwb-text-md,15px); font-weight:700; text-overflow:ellipsis; white-space:nowrap; } .sv-tag,.sv-stage { display:inline-flex; min-height:21px; flex:none; align-items:center; padding:0 7px; border-radius:5px; color:var(--lwb-blue); background:var(--lwb-blue-soft); font-size:var(--lwb-text-xs,12px); font-weight:700; white-space:nowrap; } .sv-stage { color:var(--lwb-green); background:var(--lwb-green-soft); } .sv-input,.sv-textarea,.sv-select { width:100%; border:1px solid var(--lwb-line); border-radius:6px; color:var(--lwb-ink); background:var(--lwb-surface); font:inherit; font-size:var(--lwb-text-base,14px); } .sv-input,.sv-select { height:36px; padding:0 10px; } .sv-textarea { min-height:114px; padding:9px; resize:vertical; line-height:1.6; } .sv-input:focus,.sv-textarea:focus,.sv-select:focus { border-color:var(--lwb-blue); outline:0; box-shadow:0 0 0 2px var(--lwb-blue-soft); } .sv-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; } .sv-error,.sv-note { margin:0; padding:10px 11px; border:1px solid var(--sv-err-line); border-radius:7px; color:var(--sv-err); background:var(--sv-err-soft); font-size:var(--lwb-text-sm,13px); line-height:1.55; } .sv-note { border-color:var(--sv-info-line); color:var(--sv-info); background:var(--sv-info-soft); } .sv-empty { padding:34px 12px; color:var(--lwb-muted); font-size:var(--lwb-text-base,14px); text-align:center; } .sv-source-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px; } .sv-source { min-height:155px; } .sv-source a,.sv-url { overflow:hidden; color:var(--lwb-blue); font-size:var(--lwb-text-sm,13px); text-overflow:ellipsis; white-space:nowrap; } .sv-checks { display:grid; gap:7px; } .sv-basis { display:grid; gap:7px; padding:11px; border:1px dashed var(--lwb-line); border-radius:8px; background:var(--lwb-surface); } .sv-basis .sv-item { padding:9px 11px; } .sv-basis-text { margin:0; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); line-height:1.55; white-space:pre-wrap; word-break:break-word; } .sv-warn-list { display:grid; gap:4px; margin:0; padding:9px 11px 9px 24px; border:1px solid var(--sv-warn-line); border-radius:7px; color:var(--sv-warn); background:var(--sv-warn-soft); font-size:var(--lwb-text-sm,13px); line-height:1.5; } .sv-form summary { cursor:pointer; color:var(--lwb-blue); font-size:var(--lwb-text-base,14px); } .sv-checks label,.sv-signal { display:flex; align-items:flex-start; gap:7px; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); line-height:1.5; } .sv-signal { padding:9px; border-bottom:1px solid var(--lwb-line); cursor:pointer; } .sv-signal:last-child { border-bottom:0; } .sv-signal input { margin-top:3px; } .sv-signal small { display:block; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); } .sv-toolbar,.sv-stat-grid,.sv-filter-grid { display:flex; flex-wrap:wrap; gap:8px; align-items:center; } .sv-stat { min-width:112px; padding:10px 12px; border:1px solid var(--lwb-line); border-radius:8px; background:var(--lwb-surface); } .sv-stat strong { display:block; color:var(--lwb-ink); font-size:var(--lwb-text-section,18px); } .sv-stat span { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); } .sv-filter-grid > * { flex:1 1 145px; } .sv-source-detail { margin:0; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); line-height:1.5; } .sv-status-error { color:var(--sv-err); background:var(--sv-err-soft); } .sv-status-disabled { color:var(--sv-mute); background:var(--sv-mute-soft); } .sv-status-manual { color:var(--sv-manual); background:var(--sv-manual-soft); } .sv-status-ready { color:var(--sv-ok); background:var(--sv-ok-soft); } .sv-inline-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .sv-inline-form .sv-wide { grid-column:1/-1; } .sv-run-list { max-height:360px; overflow:auto; } .sv-signal-shell { display:grid; gap:16px; } .sv-live-pill { display:inline-flex; flex:none; align-items:center; gap:8px; padding:6px 13px; border:1px solid rgba(62,207,142,.35); border-radius:999px; color:#8fe6bd; background:rgba(62,207,142,.12); font-size:var(--lwb-text-base,14px); } .sv-live-dot { width:8px; height:8px; border-radius:50%; background:#3ecf8e; animation:sv-pulse 1.8s ease-in-out infinite; } @keyframes sv-pulse { 0%,100% { opacity:1; } 50% { opacity:.3; } } body[data-ds-dark-theme] .sv-note { border-color:var(--sv-info-line); color:var(--sv-info); background:var(--sv-info-soft); } body[data-ds-dark-theme] .sv-error { border-color:var(--sv-err-line); color:var(--sv-err); background:var(--sv-err-soft); } body[data-ds-dark-theme] .sv-warn-list { border-color:var(--sv-warn-line); color:var(--sv-warn); background:var(--sv-warn-soft); } .sv-pipeline { display:grid; gap:13px; padding:16px 20px 18px; border:1px solid var(--lwb-line); border-radius:12px; background:var(--lwb-surface); } .sv-pipeline-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; } .sv-pipeline-head h3 { margin:0; font-size:var(--lwb-text-md,15px); } .sv-pipeline-track { display:flex; align-items:flex-start; overflow-x:auto; padding-bottom:2px; } .sv-pipeline-node { display:flex; flex:none; flex-direction:column; align-items:center; gap:6px; } .sv-pipeline-dot { display:flex; width:26px; height:26px; align-items:center; justify-content:center; border-radius:50%; font-size:var(--lwb-text-base,14px); font-weight:700; } .sv-pipeline-dot[data-state="done"] { background:var(--lwb-blue); color:#fff; } .sv-pipeline-dot[data-state="current"] { background:var(--lwb-green); color:#fff; box-shadow:0 0 0 4px var(--lwb-green-soft); } .sv-pipeline-dot[data-state="todo"] { border:1px solid var(--lwb-line); background:var(--lwb-surface); color:var(--lwb-muted); } .sv-pipeline-bar { flex:1 0 14px; height:2px; margin-top:12px; background:var(--lwb-line); } .sv-pipeline-bar[data-done="true"] { background:var(--lwb-blue); } .sv-pipeline-label { color:var(--lwb-muted); font-size:var(--lwb-text-base,14px); white-space:nowrap; } .sv-pipeline-node[data-state="done"] .sv-pipeline-label { color:var(--lwb-ink); } .sv-pipeline-node[data-state="current"] .sv-pipeline-label { color:var(--lwb-green); font-weight:700; } .sv-eyebrow { margin:0 0 7px; color:var(--sv-info); font-size:var(--lwb-text-xs,12px); font-weight:800; letter-spacing:.12em; } .sv-tabs { display:flex; gap:4px; border-bottom:1px solid var(--lwb-line); } .sv-tab { padding:9px 12px; border:0; border-bottom:2px solid transparent; color:var(--lwb-muted); background:transparent; cursor:pointer; font:inherit; font-size:var(--lwb-text-base,14px); font-weight:700; } .sv-tab[data-active="true"] { border-color:var(--lwb-blue); color:var(--lwb-blue); } .sv-dashboard { display:grid; grid-template-columns:minmax(0,1fr) 288px; gap:16px; align-items:start; } .sv-feed { display:grid; gap:10px; } .sv-feed-toolbar { display:grid; grid-template-columns:minmax(220px,1fr) 156px 135px; gap:8px; padding:12px; border:1px solid var(--lwb-line); border-radius:9px; background:var(--lwb-surface); } .sv-signal-card { display:grid; gap:8px; padding:15px 16px; border:1px solid var(--lwb-line); border-radius:9px; background:var(--lwb-surface); transition:border-color .15s ease,box-shadow .15s ease; } .sv-signal-card:hover { border-color:var(--sv-select); box-shadow:0 5px 18px rgba(36,87,127,.07); } .sv-signal-title { margin:0; color:var(--lwb-ink); font-size:var(--lwb-text-section,18px); line-height:1.45; } .sv-signal-summary { display:-webkit-box; overflow:hidden; margin:0; color:var(--lwb-muted); font-size:var(--lwb-text-base,14px); line-height:1.65; -webkit-box-orient:vertical; -webkit-line-clamp:2; } .sv-signal-foot { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:center; } .sv-kpi { display:flex; flex-wrap:wrap; gap:5px; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); } .sv-score { color:#3571a4; font-weight:800; } .sv-insight-panel { position:sticky; top:16px; display:grid; gap:12px; padding:15px; border:1px solid var(--lwb-line); border-radius:10px; background:var(--lwb-surface); } .sv-insight-panel h3 { margin:0; font-size:var(--lwb-text-md,15px); } .sv-family-list { display:grid; gap:5px; } .sv-family-row { display:flex; align-items:center; justify-content:space-between; width:100%; padding:7px 0; border:0; color:var(--lwb-ink); background:transparent; cursor:pointer; font:inherit; font-size:var(--lwb-text-sm,13px); text-align:left; } .sv-family-row[data-active="true"] { color:var(--lwb-blue); font-weight:800; } .sv-family-row small { color:var(--lwb-muted); } .sv-source-table { display:grid; gap:12px; } .sv-family-section { display:grid; gap:10px; padding:15px; border:1px solid var(--lwb-line); border-radius:10px; background:var(--lwb-surface); } .sv-source-compact-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(245px,1fr)); gap:8px; } .sv-source-compact { display:grid; gap:7px; padding:13px; border:1px solid var(--lwb-line); border-radius:8px; background:var(--lwb-surface); }  .sv-source-health { display:flex; flex-wrap:wrap; gap:5px; } .sv-drawer-backdrop { position:fixed; z-index:40; inset:0; border:0; background:rgba(24,39,52,.35); } .sv-drawer { position:fixed; z-index:41; top:0; right:0; bottom:0; width:min(560px,100vw); overflow:auto; padding:22px; border-left:1px solid var(--lwb-line); background:var(--lwb-surface); box-shadow:-16px 0 40px rgba(23,47,70,.18); } .sv-drawer-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:16px; } @media (max-width:900px) { .sv-dashboard { grid-template-columns:1fr; } .sv-insight-panel { position:static; } } @media (max-width:780px) {  } .sv-board { display:grid; gap:16px; } .sv-board-group { display:grid; gap:9px; } .sv-board-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:10px; } .sv-board-card { position:relative; display:grid; overflow:hidden; border:1px solid var(--lwb-line); border-radius:12px; background:var(--lwb-surface); transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease; } .sv-board-card:hover { transform:translateY(-3px); border-color:var(--sv-select); box-shadow:0 8px 22px rgba(24,60,104,.1); } .sv-board-card::before { content:''; height:3px; background:linear-gradient(90deg,var(--lwb-blue),var(--lwb-green)); opacity:.55; transition:opacity .18s ease; } .sv-board-card:hover::before { opacity:1; } .sv-board-card[data-health="error"]::before { background:var(--sv-err-dot); opacity:1; } .sv-board-card[data-health="manual"]::before { background:linear-gradient(90deg,var(--sv-manual),#b98ae0); } .sv-board-card-main { display:grid; gap:7px; width:100%; padding:14px; border:0; background:transparent; cursor:pointer; font:inherit; text-align:left; } .sv-board-card-main:hover { background:var(--lwb-blue-soft); } .sv-board-card-main strong { font-size:var(--lwb-text-md,15px); } .sv-board-today { margin:0; color:var(--lwb-blue); font-size:var(--lwb-text-sm,13px); font-weight:700; } .sv-board-meta { margin:0; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); } .sv-board-preview { display:grid; gap:4px; margin:2px 0 0; padding:0; list-style:none; } .sv-board-preview li { overflow:hidden; color:var(--lwb-ink); font-size:var(--lwb-text-sm,13px); line-height:1.5; text-overflow:ellipsis; white-space:nowrap; } .sv-board-preview li small { color:var(--lwb-muted); } .sv-board-card-foot { display:flex; justify-content:flex-end; padding:0 10px 10px; } .sv-drawer-section { margin:14px 0 8px; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); font-weight:700; } .sv-drawer-list { display:grid; gap:8px; } .sv-split { display:grid; grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr); gap:20px; align-items:start; } .sv-badge { display:inline-flex; min-height:22px; align-items:center; padding:0 8px; border-radius:99px; border:1px solid var(--lwb-line); background:var(--lwb-surface); color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); cursor:pointer; } .sv-badge[data-on="true"] { border-color:var(--sv-select); background:var(--lwb-blue-soft); color:var(--lwb-blue); } .sv-badge-row { display:flex; flex-wrap:wrap; gap:6px; } .sv-step { display:flex; gap:10px; align-items:flex-start; padding:7px 0; border-bottom:1px dashed var(--lwb-line); } .sv-step:last-child { border-bottom:0; } .sv-dot { width:10px; height:10px; border-radius:50%; flex:none; margin-top:5px; background:var(--lwb-line); } .sv-dot[data-state="running"] { background:var(--sv-dot-warn); } .sv-dot[data-state="done"] { background:var(--sv-dot-ok); } .sv-dot[data-state="error"] { background:var(--sv-err-dot); } .sv-cand { border:1px solid var(--lwb-line); border-radius:8px; padding:11px 13px; cursor:pointer; background:var(--lwb-surface); } .sv-cand[data-sel="true"] { border:2px solid var(--sv-select); background:var(--lwb-blue-soft); } .sv-cand h4 { margin:0 0 4px; font-size:var(--lwb-text-md,15px); } .sv-cand p { margin:3px 0 0; color:var(--lwb-muted); font-size:var(--lwb-text-base,14px); line-height:1.5; } .sv-genhead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; } .sv-chips { display:flex; flex-wrap:wrap; gap:6px; }
     `;
@@ -524,6 +524,22 @@ window.__ModuleLoader__.load({
       .sv-video-task-detail span { white-space:nowrap; }
       .sv-video-task .sv-video-stage { margin:0; padding:8px; border-radius:8px; }
       .sv-video-task .sv-video-stage video { max-height:360px; }
+      .sv-video-progress { display:grid; gap:8px; padding:10px 11px; border:1px solid var(--lwb-line); border-radius:8px; background:var(--lwb-page); }
+      .sv-video-progress-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px 12px; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.5; }
+      .sv-video-progress-head strong { color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
+      .sv-video-stage-track { display:flex; flex-wrap:wrap; gap:5px; }
+      .sv-video-stage-chip { display:inline-flex; align-items:center; gap:5px; min-height:24px; padding:0 8px; border:1px solid var(--lwb-line); border-radius:99px; color:var(--lwb-muted); background:var(--lwb-surface); font-size:var(--lwb-text-xs,12px); white-space:nowrap; }
+      .sv-video-stage-chip[data-state="done"] { border-color:var(--sv-ok); color:var(--sv-ok); background:var(--sv-ok-soft); }
+      .sv-video-stage-chip[data-state="current"] { border-color:var(--sv-dot-warn); color:var(--sv-dot-warn); background:var(--sv-warn-soft); font-weight:700; }
+      .sv-video-stage-chip[data-state="error"] { border-color:var(--sv-err-dot); color:var(--sv-err); background:var(--sv-err-soft); }
+      .sv-video-stage-chip small { color:inherit; opacity:.8; }
+      .sv-video-progress-bar { display:grid; gap:4px; }
+      .sv-video-progress-bar i { display:block; height:6px; border-radius:99px; background:var(--lwb-line); overflow:hidden; }
+      .sv-video-progress-bar i::after { content:''; display:block; width:var(--sv-progress,0%); height:100%; border-radius:inherit; background:var(--lwb-blue); transition:width .3s ease; }
+      .sv-video-progress-bar span,.sv-video-progress-note { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); line-height:1.5; }
+      .sv-video-error-detail { border-top:1px dashed var(--lwb-line); padding-top:7px; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); }
+      .sv-video-error-detail summary { cursor:pointer; color:var(--lwb-blue); }
+      .sv-video-error-detail pre { max-height:180px; overflow:auto; margin:6px 0 0; padding:8px; border-radius:6px; background:var(--lwb-page); white-space:pre-wrap; overflow-wrap:anywhere; }
       .sv-video-media-drawer { display:grid; gap:12px; padding-top:14px; }
       body[data-ds-dark-theme] .sv-video-source-item:hover,body[data-ds-dark-theme] .sv-video-source-item[data-active="true"] { border-color:var(--sv-ok-line); background:rgba(22,134,95,.12); }
       @media (max-width:780px) { .sv-video-workbench { grid-template-columns:minmax(0,1fr); grid-template-areas:'sources' 'tasks'; } }
@@ -973,7 +989,6 @@ window.__ModuleLoader__.load({
     function done(detail, stage) { return Boolean(detail?.artifacts?.[stage]); }
     function formatTime(value) { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '尚未执行'; }
     const FAMILY_ORDER = ['公共热点', '内容平台', '科技与商业', '开发者社区', 'AI / 开源'];
-    const FRESH_LABEL = { fresh: '新鲜', recent: '较新', stale: '过期', none: '今日暂无数据' };
     function formatHot(value) { if (!value) return ''; if (value >= 100000000) return `${(value / 100000000).toFixed(1)}亿`; if (value >= 10000) return `${(value / 10000).toFixed(1)}万`; return String(value); }
     function relativeTime(value) {
       if (!value) return '尚未采集';
@@ -1127,7 +1142,7 @@ window.__ModuleLoader__.load({
       return [selectedId, setSelectedId];
     }
 
-    const PLATFORM_GLYPHS = { '抖音': ['#171B26', '抖'], 'B站': ['#FB7299', 'B'], '公众号': ['#07C160', '公'], '小红书': ['#FF2442', '红'], '视频号': ['#FA9D3B', '视'], '微博': ['#E6162D', '微'], '知乎': ['#0084FF', '知'] };
+    const PLATFORM_GLYPHS = { '抖音': ['#171B26', '抖'], 'B站': ['#FB7299', 'B'], '微博': ['#E6162D', '微'], '知乎': ['#0084FF', '知'] };
     function glyphFor(item, fallbackName) {
       const platform = item?.platform || null;
       const known = platform && PLATFORM_GLYPHS[platform];
@@ -1484,7 +1499,7 @@ window.__ModuleLoader__.load({
       const draft = record.draft;
       const subtitle = record.subtitle?.current || (record.type === 'subtitles' ? record.result?.artifact?.data || record.result : null);
       return h('div', { className: 'sv-ex-results' },
-        record.candidates?.map((item, index) => h('article', { key: item.id || index, className: 'sv-ex-candidate' }, h('div', { className: 'sv-ex-message-head' }, h('span', { className: 'sv-ex-number' }, String(index + 1).padStart(2, '0')), index === 0 ? h('span', { className: 'sv-tag' }, '推荐选题') : null, h('span', { className: 'sv-meta' }, item.selection?.state === 'selected' ? '已加入待写稿' : '候选')), h('h3', null, item.title), h(ExecutionText, { text: item.contentCore }), h('p', { className: 'sv-meta' }, item.angle), item.whyNow ? h('p', { className: 'sv-ex-why' }, `为什么现在做 · ${item.whyNow}`) : null, h(ExecutionData, { label: '引用信号', value: (record.materialSnapshot || []).filter((signal) => item.signalIds?.includes(signal.id)) }))),
+        record.candidates?.map((item, index) => h('article', { key: item.id || index, className: 'sv-ex-candidate' }, h('div', { className: 'sv-ex-message-head' }, h('span', { className: 'sv-ex-number' }, String(index + 1).padStart(2, '0')), index === 0 ? h('span', { className: 'sv-tag' }, '推荐选题') : null, h('span', { className: 'sv-meta' }, item.selection?.state === 'selected' ? '已加入待写稿' : '候选')), h('h3', null, item.title), h(ExecutionText, { text: item.contentCore }), item.takeaway ? h('p', { className: 'sv-ex-why' }, `带走一句话 · ${item.takeaway}`) : null, h('p', { className: 'sv-meta' }, item.angle), item.whyNow ? h('p', { className: 'sv-ex-why' }, `为什么现在做 · ${item.whyNow}`) : null, h(ExecutionData, { label: '引用信号', value: (record.materialSnapshot || []).filter((signal) => item.signalIds?.includes(signal.id)) }))),
         draft ? h('article', { className: 'sv-ex-paper' }, h('span', { className: 'sv-ex-kicker' }, record.appliedAt ? `已保存 · 稿件版本 ${record.scriptRevision || '—'}` : '本次生成稿件'), h('h3', null, draft.title || detail.title), h(ExecutionText, { text: draft.script }), h(ExecutionData, { label: '核实提示与生成说明', value: Object.fromEntries(Object.entries(draft).filter(([key]) => !['script', 'title', 'suggestedTitle'].includes(key))) })) : null,
         packageResult ? h('article', { className: 'sv-ex-paper' }, h('h3', null, packageResult.content?.title || '发布资料'), h(ExecutionText, { text: packageResult.content?.copy }), h(ExecutionFields, { label: '描述与标签', value: packageResult.content }), h(ExecutionData, { label: '封面提示词', value: packageResult.prompts })) : null,
         record.suggestion ? h(ExecutionFields, { label: '账号定位建议', value: { ...record.suggestion.suggestion, summary: record.suggestion.summary } }) : null,
@@ -1581,33 +1596,95 @@ window.__ModuleLoader__.load({
         h(ExecutionPortal),
       );
     }
+    // A menu switch unmounts the page while the host keeps working. Keeping the
+    // last snapshot, the in-flight collection marker and the refresh flag at
+    // module scope lets a returning page render immediately instead of showing
+    // a blank "reading" state until the slowest read finishes; a collection
+    // that is still running stays visible and refreshes the snapshot as every
+    // source lands.
+    const signalStores = new Map()
+    const EMPTY_SIGNAL_STATE = Object.freeze({ board: null, sources: null, runs: null, loadedAt: 0, collecting: null, remoteCollecting: false, refreshing: false })
+    function signalStore(packId) {
+      const existing = signalStores.get(packId)
+      if (existing) return existing
+      const listeners = new Set()
+      const store = {
+        state: EMPTY_SIGNAL_STATE,
+        // Shared by every mount: an older read that resolves after a newer one
+        // must not put a stale board back on screen.
+        seq: 0,
+        subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+        snapshot() { return store.state },
+        update(patch) { store.state = { ...store.state, ...patch }; for (const listener of [...listeners]) listener() },
+      }
+      signalStores.set(packId, store)
+      return store
+    }
+    function signalServiceLabel(state) {
+      if (state.collecting || state.remoteCollecting) return '正在采集…'
+      if (!state.board) return '正在读取信号板…'
+      if (state.refreshing) return '正在刷新…'
+      return '采集服务待命'
+    }
+    function signalCollectLabel(state, totals) {
+      if (state.collecting === 'collect-all' || (!state.collecting && state.remoteCollecting)) return '正在采集…'
+      if (!state.board) return '读取中…'
+      const count = totals?.collectableSources
+      return Number.isSafeInteger(count) ? `采集 ${count} 个来源` : '采集来源'
+    }
     function SignalsPage({ packId, openConversation }) {
-      const [board, setBoard] = React.useState(null)
-      const [sources, setSources] = React.useState([])
-      const [runs, setRuns] = React.useState([])
+      const store = packId ? signalStore(packId) : null
+      const subscribe = React.useCallback((listener) => (store ? store.subscribe(listener) : () => {}), [store])
+      const readSnapshot = React.useCallback(() => (store ? store.snapshot() : EMPTY_SIGNAL_STATE), [store])
+      const state = React.useSyncExternalStore(subscribe, readSnapshot, readSnapshot)
+      const board = state.board
+      const sources = state.sources || []
+      const runs = state.runs || []
+      const collecting = state.collecting
+      const remoteCollecting = Boolean(state.remoteCollecting)
       const [view, setView] = React.useState('board')
       const [adminTab, setAdminTab] = React.useState('sources')
       const [drawer, setDrawer] = React.useState(null)
       const [busy, setBusy] = React.useState(null)
       const [error, setError] = React.useState(null)
       const [confirmNode, ask] = useSvConfirm()
+      const working = Boolean(busy) || Boolean(collecting) || remoteCollecting
 
       const refresh = React.useCallback(async () => {
-        if (!packId) return
+        if (!packId || !store) return
+        store.seq += 1
+        const seq = store.seq
+        store.update({ refreshing: true })
         try {
           const [nextBoard, nextSources, nextRuns] = await Promise.all([
             remote(packId, 'board'),
             remote(packId, 'sources'),
             remote(packId, 'sourceRuns'),
           ])
-          setBoard(nextBoard)
-          setSources(nextSources)
-          setRuns(nextRuns)
+          // A newer refresh owns the state; an older in-flight read must not
+          // overwrite it with a snapshot taken before the latest collection
+          // write landed.
+          if (seq !== store.seq) return
+          store.update({ board: nextBoard, sources: nextSources, runs: nextRuns, loadedAt: Date.now(), refreshing: false, remoteCollecting: Boolean(nextBoard.collecting) })
           setError(null)
-        } catch (cause) { setError(cause.message) }
-      }, [packId])
+        } catch (cause) {
+          if (seq !== store.seq) return
+          store.update({ refreshing: false, remoteCollecting: false })
+          setError(cause.message)
+        }
+      }, [packId, store])
 
       React.useEffect(() => { void refresh() }, [refresh])
+
+      // A collection lands its sources one at a time. Poll while one is running
+      // so a page remounted mid-collect shows the progress instead of a
+      // snapshot frozen at the moment it returned. The host's own flag covers
+      // a reload or another tab, where this page never saw the collection start.
+      React.useEffect(() => {
+        if (!collecting && !remoteCollecting) return undefined
+        const timer = setInterval(() => { void refresh() }, 2000)
+        return () => clearInterval(timer)
+      }, [collecting, remoteCollecting, refresh])
 
       if (!packId) return h(NeedPack, { openConversation })
 
@@ -1616,11 +1693,19 @@ window.__ModuleLoader__.load({
         setBusy(marker)
         try { await remote(packId, method, request); await refresh() } catch (cause) { setError(cause.message) } finally { setBusy(null) }
       }
-      const collect = (ids, marker) => { void invoke('collectSources', { ...(ids ? { sourceIds: ids } : {}) }, marker) }
+      const collect = async (ids, marker) => {
+        if (!store || collecting || remoteCollecting) return
+        setError(null)
+        store.update({ collecting: marker })
+        try { await remote(packId, 'collectSources', { ...(ids ? { sourceIds: ids } : {}) }) } catch (cause) { setError(cause.message) } finally {
+          store.update({ collecting: null })
+          await refresh()
+        }
+      }
       const openSignalDrawer = (spec) => setDrawer({ kind: 'signals', ...spec })
 
       const totals = board?.totals
-      const boardSources = (board?.sources || []).filter((card) => card.id !== 'ai-daily-import')
+      const boardSources = board?.sources || []
       const families = [...new Set([...FAMILY_ORDER, ...boardSources.map((card) => card.family)])].filter((family) => boardSources.some((card) => card.family === family))
       const boardStatus = (card) => {
         if (!card.enabled) return ['已停用', 'sv-status-disabled']
@@ -1639,23 +1724,7 @@ window.__ModuleLoader__.load({
             card.lastError ? h('p', { className: 'sv-source-detail', style: { color: 'var(--sv-err)' } }, card.lastError) : h('p', { className: 'sv-board-meta' }, `${card.previewScope === 'today' ? '今日 Top' : '最近信号'} · 最近采集 ${relativeTime(card.lastAttemptAt || card.lastSuccessAt)}`),
             previewList(card),
           ),
-          h('div', { className: 'sv-board-card-foot' }, h('button', { type: 'button', className: 'lwb-plain-button', disabled: Boolean(busy), onClick: () => ask({ title: '立即采集', copy: `从「${card.name}」立即采集一次？不影响自动采集计划。`, confirm: '采集', onConfirm: () => collect([card.id], `collect:${card.id}`) }) }, busy === `collect:${card.id}` ? '采集中…' : '采集')),
-        )
-      }
-      const platformCard = (card) => {
-        const freshClass = { fresh: 'sv-status-ready', recent: 'sv-status-manual', stale: 'sv-status-disabled', none: 'sv-status-disabled' }[card.freshness] || 'sv-status-disabled'
-        return h('article', { key: card.platform, className: 'sv-board-card', 'data-empty': card.totalCount ? undefined : 'true' },
-          card.totalCount
-            ? h('button', { type: 'button', className: 'sv-board-card-main', onClick: () => openSignalDrawer({ sourceId: 'ai-daily-import', platform: card.platform, name: `AI 内容日报 · ${card.platform}` }) },
-              h('div', { className: 'sv-item-head' }, h('strong', null, `AI 内容日报 · ${card.platform}`), h('span', { className: `sv-tag ${freshClass}` }, FRESH_LABEL[card.freshness] || card.freshness)),
-              h('p', { className: 'sv-board-today' }, `今日新增 ${card.todayCount} · 累计 ${card.totalCount}`),
-              h('p', { className: 'sv-board-meta' }, `最近更新 ${relativeTime(card.lastImportedAt)}`),
-              previewList(card),
-            )
-            : h('div', { className: 'sv-board-card-main' },
-              h('div', { className: 'sv-item-head' }, h('strong', null, `AI 内容日报 · ${card.platform}`), h('span', { className: `sv-tag ${freshClass}` }, FRESH_LABEL[card.freshness] || card.freshness)),
-              h('p', { className: 'sv-board-meta' }, '今日暂无数据 · 采集服务每 60 分钟自动拉取'),
-            ),
+          h('div', { className: 'sv-board-card-foot' }, h('button', { type: 'button', className: 'lwb-plain-button', disabled: working, onClick: () => ask({ title: '立即采集', copy: `从「${card.name}」立即采集一次？不影响自动采集计划。`, confirm: '采集', onConfirm: () => collect([card.id], `collect:${card.id}`) }) }, collecting === `collect:${card.id}` ? '采集中…' : '采集')),
         )
       }
       const boardView = board && h('section', { className: 'sv-board' },
@@ -1663,23 +1732,18 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sv-section-head' }, h('h3', null, family), h('span', null, `${boardSources.filter((card) => card.family === family).length} 个来源 · 自动采集`)),
           h('div', { className: 'sv-board-grid' }, boardSources.filter((card) => card.family === family).map(sourceCard)),
         )),
-        h('section', { className: 'sv-board-group' },
-          h('div', { className: 'sv-section-head' }, h('h3', null, 'AI 内容日报'), h('span', null, `报告导入 · 覆盖 ${board.aiDaily.platforms.length} 个平台 · 每 60 分钟自动拉取`)),
-          h('div', { className: 'sv-board-grid' }, board.aiDaily.platforms.map(platformCard)),
-        ),
       )
 
       const renderSourceCard = (source) => {
         const [status, statusClass] = sourceStatus(source)
-        const isDaily = source.id === 'ai-daily-import'
         return h('article', { key: source.id, className: 'sv-source-compact' },
           h('div', { className: 'sv-item-head' }, h('strong', null, source.name), h('span', { className: `sv-tag ${statusClass}` }, status)),
-          h('p', { className: 'sv-source-detail' }, isDaily ? '报告导入 · 覆盖：抖音 / B站 / 公众号 / 小红书 / 视频号' : `${source.enabled ? `每 ${source.intervalMinutes} 分钟自动采集` : '已停用'}`),
+          h('p', { className: 'sv-source-detail' }, source.enabled ? `每 ${source.intervalMinutes} 分钟自动采集` : '已停用'),
           h('p', { className: 'sv-source-detail' }, sourceActivity(source)),
           source.health?.lastError && h('p', { className: 'sv-source-detail', style: { color: 'var(--sv-err)' } }, source.health.lastError),
           h('div', { className: 'sv-actions' },
-            h('button', { type: 'button', className: 'lwb-plain-button', disabled: Boolean(busy), onClick: () => ask({ title: '立即采集', copy: `从「${source.name}」立即采集一次？不影响自动采集计划。`, confirm: '采集', onConfirm: () => collect([source.id], `collect:${source.id}`) }) }, busy === `collect:${source.id}` ? '采集中…' : '采集'),
-            h('button', { type: 'button', className: 'lwb-plain-button', disabled: Boolean(busy), onClick: () => ask({ title: source.enabled ? '停用来源' : '启用来源', copy: `${source.enabled ? '停用' : '启用'}「${source.name}」的自动采集？`, confirm: source.enabled ? '停用' : '启用', danger: source.enabled, onConfirm: () => { void invoke('setSourceEnabled', { sourceId: source.id, enabled: !source.enabled }, `toggle:${source.id}`) } }) }, source.enabled ? '停用' : '启用'),
+            h('button', { type: 'button', className: 'lwb-plain-button', disabled: working, onClick: () => ask({ title: '立即采集', copy: `从「${source.name}」立即采集一次？不影响自动采集计划。`, confirm: '采集', onConfirm: () => collect([source.id], `collect:${source.id}`) }) }, collecting === `collect:${source.id}` ? '采集中…' : '采集'),
+            h('button', { type: 'button', className: 'lwb-plain-button', disabled: working, onClick: () => ask({ title: source.enabled ? '停用来源' : '启用来源', copy: `${source.enabled ? '停用' : '启用'}「${source.name}」的自动采集？`, confirm: source.enabled ? '停用' : '启用', danger: source.enabled, onConfirm: () => { void invoke('setSourceEnabled', { sourceId: source.id, enabled: !source.enabled }, `toggle:${source.id}`) } }) }, source.enabled ? '停用' : '启用'),
           ),
         )
       }
@@ -1720,16 +1784,16 @@ window.__ModuleLoader__.load({
           h('p', { className: 'sv-cmd-kicker' }, h('span', { className: 'sv-module-dot', style: { background: '#3b82f6' } }), '内容情报'),
           h('h2', null, '信号板'),
         ),
-        h('span', { className: 'sv-live-pill' }, h('span', { className: 'sv-live-dot' }), busy ? '正在采集…' : '采集服务待命'),
+        h('span', { className: 'sv-live-pill' }, h('span', { className: 'sv-live-dot' }), signalServiceLabel(state)),
         h('span', { className: 'sv-cmd-sep' }),
         h('div', { className: 'sv-cmd-stats' },
           h('div', { className: 'sv-cmd-stat' }, h('span', null, '今日新增'), h('strong', { 'data-tone': 'brand' }, totals?.todayNew ?? '—')),
-          h('div', { className: 'sv-cmd-stat' }, h('span', null, '已采集来源'), h('strong', null, `${totals?.collectedToday ?? 0}/${totals?.collectableSources ?? 0}`)),
+          h('div', { className: 'sv-cmd-stat' }, h('span', null, '已采集来源'), h('strong', null, totals ? `${totals.collectedToday ?? 0}/${totals.collectableSources ?? 0}` : '—')),
           h('div', { className: 'sv-cmd-stat' }, h('span', null, '异常来源'), h('strong', { 'data-tone': totals?.errorSources ? 'alert' : 'ok' }, totals?.errorSources ?? '—')),
           h('div', { className: 'sv-cmd-stat' }, h('span', null, '最近采集'), h('strong', { 'data-tone': 'time' }, totals ? relativeTime(totals.lastCollectAt) : '—')),
         ),
         h('div', { className: 'sv-cmd-actions' },
-          h('button', { type: 'button', className: 'lwb-primary-button', disabled: Boolean(busy), onClick: () => ask({ title: '全量采集', copy: `立即采集全部 ${totals?.collectableSources ?? 0} 个来源？可能需要数十秒。`, confirm: '采集', onConfirm: () => collect(null, 'collect-all') }) }, busy === 'collect-all' ? '正在采集…' : `采集 ${totals?.collectableSources ?? 0} 个来源`),
+          h('button', { type: 'button', className: 'lwb-primary-button', disabled: working || !board, onClick: () => ask({ title: '全量采集', copy: `立即采集全部 ${totals?.collectableSources ?? 0} 个来源？可能需要数十秒。`, confirm: '采集', onConfirm: () => collect(null, 'collect-all') }) }, signalCollectLabel(state, totals)),
           h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setView(view === 'board' ? 'admin' : 'board') }, view === 'board' ? '来源管理' : '返回信号板'),
         ),
       )
@@ -1737,16 +1801,24 @@ window.__ModuleLoader__.load({
       const drawerView = drawer && h(React.Fragment, null,
         h('button', { type: 'button', className: 'sv-drawer-backdrop', 'aria-label': '关闭面板', onClick: closeDrawer }),
         h('aside', { className: 'sv-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': drawer.name },
-          h(SignalDrawerBody, { packId, sources, spec: drawer, today: board?.today, busy, onClose: closeDrawer, onCollect: (ids) => collect(ids, `collect:${ids[0]}`), onChanged: () => { void refresh() }, ask }),
+          h(SignalDrawerBody, { packId, sources, spec: drawer, today: board?.today, busy: working, onClose: closeDrawer, onCollect: (ids) => collect(ids, `collect:${ids[0]}`), onChanged: () => { void refresh() }, ask }),
         ),
       )
 
+      const boardFallback = error
+        ? h('div', { className: 'sv-empty' },
+          h('p', null, `信号板读取失败：${error}`),
+          h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => { void refresh() } }, '重新读取'))
+        : h('div', { className: 'sv-empty' }, '正在读取信号板…')
+
       return h(PackFrame, { packId, openConversation, className: 'sv-signal-shell', intro: false, hero: cmdBar },
         board && totals.todayNew === 0 && view === 'board' && h('p', { className: 'sv-note' }, '今天暂无新信号，卡片展示最近一次采集的信号；可点击“采集”获取最新内容。'),
-        h(Notice, { error }),
+        h(Notice, { error: board ? error : null }),
         h('nav', { className: 'sv-tabs', 'aria-label': '信号工作台视图' }, [['board', '信号板'], ['admin', '来源管理']].map(([id, label]) => h('button', { key: id, type: 'button', className: 'sv-tab', 'data-active': view === id ? 'true' : 'false', onClick: () => setView(id) }, label))),
-        view === 'board' && (boardView || h('div', { className: 'sv-empty' }, '正在读取信号板…')),
-        view === 'admin' && adminView,
+        view === 'board' && (boardView || boardFallback),
+        view === 'admin' && (state.sources ? adminView : error
+          ? h('div', { className: 'sv-empty' }, h('p', null, `来源读取失败：${error}`), h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => { void refresh() } }, '重新读取'))
+          : h('div', { className: 'sv-empty' }, '正在读取来源…')),
         drawerView,
         confirmNode,
       )
@@ -1940,7 +2012,7 @@ window.__ModuleLoader__.load({
       );
     }
     const TOPIC_HISTORY_PAGE_SIZE = 6;
-    function emptyTopicForm() { return { angle: '', offSources: new Set(), offPlatforms: new Set(), excluded: new Set() }; }
+    function emptyTopicForm() { return { angle: '', offSources: new Set(), excluded: new Set() }; }
     function sourceDotColor(name) {
       const hash = String(name || '').split('').reduce((sum, char) => (sum * 31 + char.codePointAt(0)) >>> 0, 11);
       return `hsl(${hash % 360}, 62%, 52%)`;
@@ -1992,20 +2064,13 @@ window.__ModuleLoader__.load({
       const activeAccounts = accountLibrary.accounts.filter((item) => item.status === 'active');
       const form = formsByTab[activeTab] || emptyTopicForm();
       const patchForm = (fn) => setFormsByTab((prev) => ({ ...prev, [activeTab]: fn(prev[activeTab] || emptyTopicForm()) }));
-      const publicCards = (board?.sources || []).filter((card) => card.id !== 'ai-daily-import');
-      const platformCards = board?.aiDaily?.platforms || [];
+      const publicCards = board?.sources || [];
       const allPublicIds = publicCards.map((card) => card.id);
       const selectedPublic = allPublicIds.filter((id) => !form.offSources.has(id));
-      const selectedPlatforms = platformCards.map((card) => card.platform).filter((name) => !form.offPlatforms.has(name));
-      const aiDailyOn = selectedPlatforms.length > 0;
-      const allPlatformsSelected = platformCards.length > 0 && selectedPlatforms.length === platformCards.length;
-      const selectedCount = selectedPublic.length + selectedPlatforms.length;
-      const submitSourceIds = [...selectedPublic, ...(aiDailyOn ? ['ai-daily-import'] : [])];
+      const selectedCount = selectedPublic.length;
+      const submitSourceIds = selectedPublic;
       const activeAccount = activeAccounts.find((item) => item.id === activeTab) || null;
-      const selectedSourceNames = [
-        ...publicCards.filter((card) => !form.offSources.has(card.id)).map((card) => card.name),
-        ...(aiDailyOn ? [`AI 内容日报 · ${allPlatformsSelected ? '全部平台' : selectedPlatforms.join('、')}`] : []),
-      ];
+      const selectedSourceNames = publicCards.filter((card) => !form.offSources.has(card.id)).map((card) => card.name);
       const selectedCandidatesOf = (record) => (record.candidates || []).filter((candidate) => candidate.selection?.state === 'selected');
       const queuedCandidateCount = history.reduce((count, record) => count + selectedCandidatesOf(record).length, 0);
       const terminalTasks = history.filter((item) => item.status !== 'queued' && item.status !== 'running');
@@ -2026,9 +2091,8 @@ window.__ModuleLoader__.load({
       }, [historyPage, historyPageCount]);
 
       const toggleSource = (id) => { if (launching) return; patchForm((current) => { const offSources = new Set(current.offSources); if (offSources.has(id)) offSources.delete(id); else offSources.add(id); return { ...current, offSources }; }); };
-      const togglePlatform = (name) => { if (launching) return; patchForm((current) => { const offPlatforms = new Set(current.offPlatforms); if (offPlatforms.has(name)) offPlatforms.delete(name); else offPlatforms.add(name); return { ...current, offPlatforms }; }); };
-      const selectAllSources = () => { if (launching) return; patchForm((current) => ({ ...current, offSources: new Set(), offPlatforms: new Set() })); };
-      const clearSources = () => { if (launching) return; patchForm((current) => ({ ...current, offSources: new Set(allPublicIds), offPlatforms: new Set(platformCards.map((card) => card.platform)) })); };
+      const selectAllSources = () => { if (launching) return; patchForm((current) => ({ ...current, offSources: new Set() })); };
+      const clearSources = () => { if (launching) return; patchForm((current) => ({ ...current, offSources: new Set(allPublicIds) })); };
       const toggleExclude = (signalId) => patchForm((current) => { const excluded = new Set(current.excluded); if (excluded.has(signalId)) excluded.delete(signalId); else excluded.add(signalId); return { ...current, excluded }; });
       const clearExcluded = () => patchForm((current) => ({ ...current, excluded: new Set() }));
 
@@ -2036,7 +2100,6 @@ window.__ModuleLoader__.load({
           angle: form.angle.trim() || undefined,
           accountId: activeTab === GENERAL_TAB ? undefined : activeTab,
           sourceIds: submitSourceIds.length ? submitSourceIds : undefined,
-          platforms: aiDailyOn && !allPlatformsSelected ? selectedPlatforms : undefined,
           excludeSignalIds: form.excluded.size ? [...form.excluded] : undefined,
         });
       const launch = async (payload) => {
@@ -2063,8 +2126,21 @@ window.__ModuleLoader__.load({
       };
       const regenerate = (record) => {
         if (launching) return;
+        const known = new Set(sources.map((item) => item.id));
+        const input = record.input || {};
+        const sourceIds = Array.isArray(input.sourceIds) ? input.sourceIds.filter((id) => known.has(id)) : [];
+        const dropped = Array.isArray(input.sourceIds) ? input.sourceIds.length - sourceIds.length : 0;
+        // An old task may point at a channel this build no longer has. Replaying
+        // it verbatim would fail in the host, so drop the retired ids and keep
+        // the rest of the frozen configuration; with nothing left, say so.
+        if (Array.isArray(input.sourceIds) && input.sourceIds.length && !sourceIds.length) {
+          setError('该任务引用的渠道已下线，无法按原配置重新生成。请新建选题任务。');
+          return;
+        }
+        const payload = { ...input, ...(Array.isArray(input.sourceIds) ? { sourceIds } : {}) };
+        delete payload.platforms;
         const accountLabel = record.account?.name ? `账号「${record.account.name}」` : '通用（无账号定位）';
-        confirmLaunch(record.input || {}, `将按该任务的冻结配置重新生成：${accountLabel}`);
+        confirmLaunch(payload, `将按该任务的冻结配置重新生成：${accountLabel}${dropped ? `（已跳过 ${dropped} 个已下线的渠道）` : ''}`);
         setOpenCand(null);
       };
       const toggleCandidateSelection = async (record, candidate) => {
@@ -2079,7 +2155,6 @@ window.__ModuleLoader__.load({
       };
 
       const openSourceDrawer = (card) => setDrawer({ kind: 'signals', sourceId: card.id, platform: null, name: card.name });
-      const openPlatformDrawer = (card) => setDrawer({ kind: 'signals', sourceId: 'ai-daily-import', platform: card.platform, name: `AI 内容日报 · ${card.platform}` });
       const openCandidate = (record) => { setOpenCand(record.id); };
 
       const tabs = h(AccountTabs, { accountLibrary, activeTab, onChange: setActiveTab, label: '按账号定位选择选题范围' });
@@ -2100,20 +2175,6 @@ window.__ModuleLoader__.load({
           ),
         );
       };
-      const platformCard = (card) => {
-        const on = !form.offPlatforms.has(card.platform);
-        const glyph = PLATFORM_GLYPHS[card.platform];
-        return h('div', { key: card.platform, className: 'sv-tp-src', 'data-on': on ? 'true' : 'false' },
-          h('div', { className: 'sv-tp-src-head' },
-            h('button', { type: 'button', className: 'sv-tp-src-check', disabled: launching, 'aria-pressed': on, 'aria-label': `${on ? '取消' : '选择'}${card.platform}`, onClick: () => togglePlatform(card.platform) }, h('i', null)),
-            h('button', { type: 'button', className: 'sv-tp-src-main', onClick: () => openPlatformDrawer(card) },
-              h('span', { className: 'sv-tp-src-titlerow' }, h('span', { className: 'sv-tp-src-dot', style: { background: glyph ? glyph[0] : sourceDotColor(card.platform) } }), h('span', { className: 'sv-tp-src-name' }, card.platform)),
-              h('span', { className: 'sv-tp-src-meta' }, `最新 ${relativeTime(card.lastImportedAt)} · 今日 ${card.todayCount}`),
-            ),
-          ),
-        );
-      };
-
       const configCard = h('section', { className: 'sv-form' },
         h('div', { className: 'sv-section-head' }, h('h3', null, '新建选题任务'), h('span', null, activeAccount ? activeAccount.name : '通用 · 无账号定位')),
         tabs,
@@ -2129,10 +2190,6 @@ window.__ModuleLoader__.load({
         ),
         h('p', { className: 'sv-tp-acct-note' }, '勾选决定哪些渠道的最新采集进入本轮。启动时会先补采当天缺失的渠道；补采失败的渠道会跳过，不阻塞本轮选题。点渠道名可查看信号，并排除单条。'),
         publicCards.length ? h('div', { className: 'sv-tp-srcgrid' }, publicCards.map(sourceCard)) : h('p', { className: 'sv-note' }, '正在读取信号源…'),
-        platformCards.length ? h(React.Fragment, null,
-          h('label', { className: 'sv-meta' }, 'AI 内容日报（报告导入 · 按平台）'),
-          h('div', { className: 'sv-tp-srcgrid' }, platformCards.map(platformCard)),
-        ) : null,
         form.excluded.size ? h('div', { className: 'sv-tp-exclbar' }, h('span', null, `已在抽屉中排除 ${form.excluded.size} 条信号，本次生成不参与。`), h('button', { type: 'button', disabled: launching, onClick: clearExcluded }, '清空排除')) : null,
         h('div', { className: 'sv-actions' },
           h('button', { type: 'button', className: 'lwb-primary-button', disabled: launching || selectedCount === 0, onClick: generate }, launching ? '正在创建任务…' : '生成选题'),
@@ -2228,6 +2285,7 @@ window.__ModuleLoader__.load({
               ),
               h('p', { className: 'sv-tp-cand-meta' }, [candidate.videoForm, candidate.angle, `依据 ${candidate.signalIds.length} 条信号`].filter(Boolean).join(' · ')),
               candidate.contentCore ? h('p', { className: 'sv-tp-cand-core' }, candidate.contentCore) : null,
+              candidate.takeaway ? h('p', { className: 'sv-tp-cand-core' }, `带走一句话：${candidate.takeaway}`) : null,
               candidate.whyNow ? h('p', { className: 'sv-tp-cand-why' }, `为什么现在做：${candidate.whyNow}`) : null,
               candidate.selection?.error ? h('p', { className: 'sv-error' }, candidate.selection.error) : null,
             );
@@ -2263,11 +2321,12 @@ window.__ModuleLoader__.load({
       );
     }
     const ARCHIVED_TAB = '__archived__';
-    function emptyScriptForm() { return { tier: 'medium', instructions: '', targetId: null }; }
+    function emptyScriptForm() { return { tier: 'medium', instructions: '', takeaway: '', targetId: null }; }
     const SCRIPT_STATE_LABEL = { none: '未写稿', draft: '已保存', approved: '已保存' };
     const TIER_OPTIONS = [['short', '短篇', '300-999 字'], ['medium', '中篇', '1000-2499 字'], ['long', '长篇', '2500 字以上']];
     const TIER_LABEL = { short: '短篇', medium: '中篇', long: '长篇' };
     const TIER_SHORT = { short: '短', medium: '中', long: '长' };
+    const TEMPLATE_PATTERN_LABEL = { 'future-conditional': '将来条件句', cta: '关注/下期引导', 'summary-open': '总结段' };
     function scriptDurationLabel(text) {
       const spoken = Array.from(String(text || '').replace(/[\s\p{P}\p{S}]/gu, '')).length;
       const secs = Math.round(spoken / 4.1);
@@ -2428,7 +2487,7 @@ window.__ModuleLoader__.load({
       const canOpenMore = topics.length > 0;
 
       const selectTab = (tab) => { setActiveTab(tab); setOpenMore(false); };
-      const selectTarget = (topic) => patchForm((current) => ({ ...current, targetId: topic.projectId }));
+      const selectTarget = (topic) => patchForm((current) => ({ ...current, targetId: topic.projectId, takeaway: topic.takeaway || '' }));
       const resetDrawer = () => { setOpenProject(null); setDrawerMode('read'); setScriptModal(null); };
       const openDraft = (projectId) => {
         const open = () => { setOpenProject(projectId); setOpenMore(false); setDrawerMode('edit'); setScriptModal(null); };
@@ -2450,11 +2509,11 @@ window.__ModuleLoader__.load({
         requestAnimationFrame(() => { drawerScrollRef.current?.scrollTo({ top: 0 }); });
       };
 
-      const startGeneration = async ({ projectId, mode, tier, instructions }) => {
+      const startGeneration = async ({ projectId, mode, tier, instructions, takeaway }) => {
         if (!projectId || busy || projectIsRunning(projectId)) return false;
         setBusy(true); setError(null);
         try {
-          await remote(packId, 'startScriptGeneration', { projectId, mode, tier, instructions: instructions || undefined });
+          await remote(packId, 'startScriptGeneration', { projectId, mode, tier, instructions: instructions || undefined, takeaway: takeaway || undefined });
           await loadHistory();
           await Promise.all([refresh(), openProject ? reload() : Promise.resolve()]);
           return true;
@@ -2467,12 +2526,12 @@ window.__ModuleLoader__.load({
         const project = projects.find((item) => item.id === payload.projectId);
         ask({
           title,
-          copy: `将为「${topic?.title || project?.title || '当前选题'}」启动${payload.mode === 'polish' ? '润色' : '写稿'}任务，篇幅为${TIER_LABEL[payload.tier] || payload.tier}。${payload.instructions ? `额外要求：${payload.instructions}。` : ''}生成完成后会自动保存稿件，可直接进入配音。`,
+          copy: `将为「${topic?.title || project?.title || '当前选题'}」启动${payload.mode === 'polish' ? '润色' : '写稿'}任务，篇幅为${TIER_LABEL[payload.tier] || payload.tier}。${payload.takeaway ? `本期带走一句话：${payload.takeaway}。` : ''}${payload.instructions ? `额外要求：${payload.instructions}。` : ''}生成完成后会自动保存稿件，可直接进入配音。`,
           confirm: '启动任务',
           onConfirm: () => { void startGeneration(payload); },
         });
       };
-      const generateNew = () => confirmGeneration({ projectId: form.targetId, mode: 'new', tier: form.tier, instructions: form.instructions.trim() });
+      const generateNew = () => confirmGeneration({ projectId: form.targetId, mode: 'new', tier: form.tier, instructions: form.instructions.trim(), takeaway: (form.takeaway || '').trim() });
       // Polish needs a durable source body. Pending editor changes are saved
       // automatically so users never need a separate save action.
       const startPolish = async () => {
@@ -2532,6 +2591,7 @@ window.__ModuleLoader__.load({
           archived ? h('span', { className: 'sv-sc-archived' }, `已归档 · ${topic.account?.name || ''}`) : null,
         ),
         h('p', { className: 'sv-tp-cand-meta' }, [topic.angle ? `角度：${topic.angle}` : '角度：未填写', `信号 ${topic.signalCount} 条`, topic.scriptChars ? `已存稿 ${topic.scriptChars} 字` : null, relativeTime(topic.updatedAt)].filter(Boolean).join(' · ')),
+        topic.takeaway ? h('p', { className: 'sv-tp-cand-core' }, `带走：${topic.takeaway}`) : null,
         topic.scriptState !== 'none' ? h('div', null, h('button', { type: 'button', className: 'sv-sc-open', onClick: (event) => { event.stopPropagation(); openDraft(topic.projectId); } }, '打开稿件 →')) : null,
       );
       const taskCard = (record) => {
@@ -2571,6 +2631,8 @@ window.__ModuleLoader__.load({
             hiddenInTab > 0 ? h('button', { type: 'button', className: 'sv-sc-more', onClick: () => setOpenMore(true) }, `还有 ${hiddenInTab} 个 · 查看更多`) : null,
           )
         : h('div', { className: topics.length ? 'sv-empty' : 'sv-empty-cta' }, topics.length ? '当前账号 Tab 暂无可写稿选题，可点「查看更多」浏览其他账号或已归档选题。' : h(React.Fragment, null, h('p', null, '还没有可写稿选题。'), h('p', null, '先到「选题」页生成候选并确认选题，确认后的选题会自动出现在这里。')));
+      const selectedTopic = topics.find((topic) => topic.projectId === form.targetId) || null;
+      const selectedTakeaway = selectedTopic?.takeaway || '';
 
       const configCard = h('section', { className: 'sv-form' },
         h('div', { className: 'sv-section-head' }, h('h3', null, '新建写稿任务'), h('span', null, `当前 Tab · ${tabName}`)),
@@ -2581,6 +2643,8 @@ window.__ModuleLoader__.load({
           h('span', null, `${tabTopics.length} 个`, canOpenMore ? h('button', { type: 'button', className: 'sv-tp-acct-link', style: { marginLeft: '8px' }, onClick: () => setOpenMore(true) }, '查看更多') : null),
         ),
         topicArea,
+        h('label', { className: 'sv-meta' }, '这一期必须带走的一句话（可选）'),
+        h('textarea', { className: 'sv-textarea', style: { minHeight: '56px' }, value: form.takeaway, maxLength: 200, placeholder: selectedTakeaway ? `留空则用选题里的：${selectedTakeaway}` : '一句判断，不要口号；结尾要落到它', disabled: projectIsRunning(form.targetId), onChange: (event) => patchForm((current) => ({ ...current, takeaway: event.target.value })) }),
         h('label', { className: 'sv-meta' }, '篇幅'),
         h('div', { className: 'sv-sc-seg' }, TIER_OPTIONS.map(([value, name, range]) => h('button', { key: value, type: 'button', 'data-on': form.tier === value ? 'true' : 'false', disabled: projectIsRunning(form.targetId), onClick: () => patchForm((current) => ({ ...current, tier: value })) }, h('strong', null, name), h('span', null, range)))),
         h('label', { className: 'sv-meta' }, '额外要求（可选，≤500 字）'),
@@ -2635,24 +2699,27 @@ window.__ModuleLoader__.load({
       };
       const qualityPanel = (quality, source, empty) => h('div', { className: 'sv-sc-report' },
         quality?.checks ? h(React.Fragment, null,
-          h('div', { className: 'sv-qa-score' }, h('strong', null, String(quality.qualityScore)), h('em', null, '质检分'), h('span', { className: `sv-tag ${quality.verdict === 'pass' ? 'sv-stage' : 'sv-status-error'}` }, quality.verdict === 'pass' ? '通过' : '建议改写')),
+          h('div', { className: 'sv-qa-score' }, h('strong', null, String(quality.qualityScore)), h('em', null, '质检分'), h('span', { className: `sv-tag ${quality.rewriteRequired ? 'sv-status-error' : 'sv-stage'}` }, quality.rewriteRequired ? '建议改写' : '通过')),
           h('p', { className: 'sv-meta' }, source === 'automatic' ? 'AI 稿件保存完成时已自动质检。' : '根据当前正文重新完成质检。'),
           h('p', { className: 'sv-meta' }, `正文 ${quality.checks.length.scriptChars} 字（${quality.checks.length.lengthTier} 档） · 段落 ${quality.checks.structure.paragraphCount} · 预估口播 ${quality.checks.length.estimatedDurationSeconds}s`),
           h('p', { className: 'sv-meta' }, `对比已有稿件 ${quality.checks.similarity.comparedRecords} 篇 · 原创风险 ${originalityLabel(quality.originalityRisk)}`),
+          quality.checks.templates ? h('p', { className: 'sv-meta' }, `句式模板 ${quality.checks.templates.templateHits} 处 · ${quality.checks.templates.closing.patterns.length ? `结尾命中「${quality.checks.templates.closing.patterns.map((item) => TEMPLATE_PATTERN_LABEL[item] || item).join(' / ')}」` : '结尾未命中套路'}`) : null,
+          quality.checks.similarity?.closingSimilarity ? h('p', { className: 'sv-meta' }, `结尾重叠最高 ${(quality.checks.similarity.closingSimilarity.max * 100).toFixed(0)}% · 最长相同 ${quality.checks.similarity.closingSimilarity.maxLength} 字`) : null,
           (quality.checks.similarity.topMatches || []).slice(0, 3).map((match, index) => h('p', { key: index, className: 'sv-meta' }, `· ${match.title || '未命名稿件'}：全文重叠 ${(match.ngramJaccard * 100).toFixed(0)}%，最长相同片段 ${match.longestCommonSubstring.length} 字`)),
           quality.recommendations?.length ? h('ul', { className: 'sv-warn-list' }, quality.recommendations.slice(0, 6).map((item, index) => h('li', { key: index }, item))) : h('p', { className: 'sv-note' }, '无改进建议。'),
         ) : quality ? h(React.Fragment, null,
-          h('div', { className: 'sv-qa-score' }, h('strong', null, String(quality.qualityScore)), h('em', null, '质检分'), h('span', { className: `sv-tag ${quality.verdict === 'pass' ? 'sv-stage' : 'sv-status-error'}` }, quality.verdict === 'pass' ? '通过' : '建议改写')),
+          h('div', { className: 'sv-qa-score' }, h('strong', null, String(quality.qualityScore)), h('em', null, '质检分'), h('span', { className: `sv-tag ${quality.rewriteRequired ? 'sv-status-error' : 'sv-stage'}` }, quality.rewriteRequired ? '建议改写' : '通过')),
           h('p', { className: 'sv-sc-report-empty' }, '这是旧记录保留的自动质检摘要；完整明细需对当前正文重新质检。'),
         ) : h('p', { className: 'sv-sc-report-empty' }, empty),
       );
-      const reportPanel = qualityPanel(visibleReport, visibleReportSource, report ? '正文已变更，现有报告不再对应当前稿件。请重新质检。' : '尚未质检。质检会检查长度节奏、段落结构、口播表达与已有稿件相似度。');
+      const reportPanel = qualityPanel(visibleReport, visibleReportSource, report ? '正文已变更，现有报告不再对应当前稿件。请重新质检。' : '尚未质检。质检会检查长度节奏、段落结构、口播表达、句式模板、结尾相似度与已有稿件相似度。');
       const contextContent = h(React.Fragment, null,
         h('section', { className: 'sv-sc-modal-section' },
           h('h5', null, '创作背景'),
           h('div', { className: 'sv-sc-modal-grid' },
             h('div', { className: 'sv-sc-modal-fact' }, h('span', null, '账号'), h('p', null, account?.name || '通用写稿')),
             h('div', { className: 'sv-sc-modal-fact' }, h('span', null, '选题角度'), h('p', null, topicData?.angle || '未填写')),
+            topicData?.takeaway ? h('div', { className: 'sv-sc-modal-fact' }, h('span', null, '带走一句话'), h('p', null, topicData.takeaway)) : null,
             account?.positioning ? h('div', { className: 'sv-sc-modal-fact' }, h('span', null, '账号定位'), h('p', null, account.positioning)) : null,
             account?.audience ? h('div', { className: 'sv-sc-modal-fact' }, h('span', null, '目标受众'), h('p', null, account.audience)) : null,
             account?.pillars?.length ? h('div', { className: 'sv-sc-modal-fact' }, h('span', null, '内容方向'), h('p', null, account.pillars.join('、'))) : null,
@@ -2864,21 +2931,18 @@ window.__ModuleLoader__.load({
     const AS_ITEM_STATUS = { running: '进行中', completed: '已完成', failed: '失败', cancelled: '已停止' };
     const AS_STAGE_TONE = { done: 'sv-stage', failed: 'sv-status-error', running: '', skipped: 'sv-status-disabled' };
     function emptyScheduleForm() {
-      return { name: '', days: new Set([1, 2, 3, 4, 5]), time: '21:00', angle: '', offSources: new Set(), offPlatforms: new Set(), excluded: new Set(), depth: 'packaging', perRunLimit: 1, orientation: 'landscape', scriptTier: 'medium', subtitleEnabled: true, visualBrief: '' };
+      return { name: '', days: new Set([1, 2, 3, 4, 5]), time: '21:00', angle: '', offSources: new Set(), excluded: new Set(), depth: 'packaging', perRunLimit: 1, orientation: 'landscape', scriptTier: 'medium', subtitleEnabled: true, visualBrief: '' };
     }
     /** Rehydrate a per-tab form from a stored task so editing reuses the create form. */
     function scheduleFormOf(schedule, board) {
-      const publicIds = (board?.sources || []).filter((card) => card.id !== 'ai-daily-import').map((card) => card.id);
-      const platformNames = (board?.aiDaily?.platforms || []).map((card) => card.platform);
+      const publicIds = (board?.sources || []).map((card) => card.id);
       const chosen = new Set(schedule.sources?.sourceIds || []);
-      const chosenPlatforms = new Set(schedule.sources?.platforms || []);
       return {
         name: schedule.name || '',
         days: new Set(schedule.days?.length ? schedule.days : [1, 2, 3, 4, 5]),
         time: schedule.time || '21:00',
         angle: schedule.angle || '',
         offSources: new Set(publicIds.filter((id) => !chosen.has(id))),
-        offPlatforms: new Set(platformNames.filter((name) => !chosenPlatforms.has(name))),
         excluded: new Set(schedule.sources?.excludeSignalIds || []),
         depth: schedule.depth || 'packaging',
         perRunLimit: schedule.perRunLimit || 1,
@@ -3053,14 +3117,11 @@ window.__ModuleLoader__.load({
       const patchForm = (fn) => setFormsByTab((prev) => ({ ...prev, [activeTab]: fn(prev[activeTab] || emptyScheduleForm()) }));
       const editing = editingId ? schedules.find((item) => item.id === editingId) || null : null;
 
-      const publicCards = (board?.sources || []).filter((card) => card.id !== 'ai-daily-import');
-      const platformCards = board?.aiDaily?.platforms || [];
+      const publicCards = board?.sources || [];
       const allPublicIds = publicCards.map((card) => card.id);
       const selectedPublic = allPublicIds.filter((id) => !form.offSources.has(id));
-      const selectedPlatforms = platformCards.map((card) => card.platform).filter((name) => !form.offPlatforms.has(name));
-      const allPlatformsSelected = platformCards.length > 0 && selectedPlatforms.length === platformCards.length;
-      const selectedCount = selectedPublic.length + selectedPlatforms.length;
-      const submitSourceIds = [...selectedPublic, ...(selectedPlatforms.length ? ['ai-daily-import'] : [])];
+      const selectedCount = selectedPublic.length;
+      const submitSourceIds = selectedPublic;
       const sortedDays = [...form.days].sort((a, b) => a - b);
       // A topic-only round needs no media chain, so only depth blockers apply.
       const blockersFor = (depth) => (runtime?.blockers || []).filter((item) => (depth === 'topic' || depth === 'script' ? item.depth === 'topic' : true));
@@ -3075,8 +3136,6 @@ window.__ModuleLoader__.load({
         angle: form.angle.trim() || null,
         sources: {
           sourceIds: submitSourceIds,
-          // All platforms selected is the same as no platform filter.
-          platforms: selectedPlatforms.length && !allPlatformsSelected ? selectedPlatforms : [],
           excludeSignalIds: [...form.excluded],
         },
         depth: form.depth,
@@ -3139,9 +3198,8 @@ window.__ModuleLoader__.load({
       const toggleDay = (day) => { if (busy) return; patchForm((current) => { const days = new Set(current.days); if (days.has(day)) days.delete(day); else days.add(day); return { ...current, days }; }); };
       const setDays = (list) => { if (busy) return; patchForm((current) => ({ ...current, days: new Set(list) })); };
       const toggleSource = (id) => { if (busy) return; patchForm((current) => { const offSources = new Set(current.offSources); if (offSources.has(id)) offSources.delete(id); else offSources.add(id); return { ...current, offSources }; }); };
-      const togglePlatform = (name) => { if (busy) return; patchForm((current) => { const offPlatforms = new Set(current.offPlatforms); if (offPlatforms.has(name)) offPlatforms.delete(name); else offPlatforms.add(name); return { ...current, offPlatforms }; }); };
-      const selectAllSources = () => { if (busy) return; patchForm((current) => ({ ...current, offSources: new Set(), offPlatforms: new Set() })); };
-      const clearSources = () => { if (busy) return; patchForm((current) => ({ ...current, offSources: new Set(allPublicIds), offPlatforms: new Set(platformCards.map((card) => card.platform)) })); };
+      const selectAllSources = () => { if (busy) return; patchForm((current) => ({ ...current, offSources: new Set() })); };
+      const clearSources = () => { if (busy) return; patchForm((current) => ({ ...current, offSources: new Set(allPublicIds) })); };
       const toggleExclude = (signalId) => patchForm((current) => { const excluded = new Set(current.excluded); if (excluded.has(signalId)) excluded.delete(signalId); else excluded.add(signalId); return { ...current, excluded }; });
       const clearExcluded = () => patchForm((current) => ({ ...current, excluded: new Set() }));
 
@@ -3159,20 +3217,6 @@ window.__ModuleLoader__.load({
           ),
         );
       };
-      const platformCard = (card) => {
-        const on = !form.offPlatforms.has(card.platform);
-        const glyph = PLATFORM_GLYPHS[card.platform];
-        return h('div', { key: card.platform, className: 'sv-tp-src', 'data-on': on ? 'true' : 'false' },
-          h('div', { className: 'sv-tp-src-head' },
-            h('button', { type: 'button', className: 'sv-tp-src-check', disabled: Boolean(busy), 'aria-pressed': on, 'aria-label': `${on ? '取消' : '选择'}${card.platform}`, onClick: () => togglePlatform(card.platform) }, h('i', null)),
-            h('button', { type: 'button', className: 'sv-tp-src-main', onClick: () => setSignalDrawer({ kind: 'signals', sourceId: 'ai-daily-import', platform: card.platform, name: `AI 内容日报 · ${card.platform}` }) },
-              h('span', { className: 'sv-tp-src-titlerow' }, h('span', { className: 'sv-tp-src-dot', style: { background: glyph ? glyph[0] : sourceDotColor(card.platform) } }), h('span', { className: 'sv-tp-src-name' }, card.platform)),
-              h('span', { className: 'sv-tp-src-meta' }, `最新 ${relativeTime(card.lastImportedAt)} · 今日 ${card.todayCount}`),
-            ),
-          ),
-        );
-      };
-
       const runtimeBlockers = blockersFor(form.depth);
       const configCard = h('section', { className: 'sv-form' },
         h('div', { className: 'sv-section-head' },
@@ -3214,10 +3258,6 @@ window.__ModuleLoader__.load({
         ),
         h('p', { className: 'sv-tp-acct-note' }, '与选题页同一套渠道卡。执行时会先补采当天缺失的渠道；点渠道名可查看信号并排除单条。'),
         publicCards.length ? h('div', { className: 'sv-tp-srcgrid' }, publicCards.map(sourceCard)) : h('p', { className: 'sv-note' }, '正在读取信号源…'),
-        platformCards.length ? h(React.Fragment, null,
-          h('span', { className: 'sv-as-label' }, 'AI 内容日报（报告导入 · 按平台）'),
-          h('div', { className: 'sv-tp-srcgrid' }, platformCards.map(platformCard)),
-        ) : null,
         form.excluded.size ? h('div', { className: 'sv-tp-exclbar' }, h('span', null, `已排除 ${form.excluded.size} 条信号，本任务每次执行都不参与。`), h('button', { type: 'button', disabled: Boolean(busy), onClick: clearExcluded }, '清空排除')) : null,
         h('div', { className: 'sv-as-field' },
           h('span', { className: 'sv-as-label' }, '自动化深度（每轮跑到哪一步就停）'),
@@ -3335,7 +3375,56 @@ window.__ModuleLoader__.load({
         ? 'LWB 账户积分不足，请充值后重试，或切换到百炼 BYOK。'
         : value;
     }
-    function videoPhaseLabel(phase) { return ({ preparing: '正在准备制作空间', directing: 'AI 视觉导演创作中', preflight: '正在检查 Remotion 工程', rendering: '正在渲染成片', 'technical-qc': '正在执行技术质检', 'editorial-review': '独立审片中', committing: '正在提交成片', completed: '已完成', failed: '失败' })[phase] || null; }
+    function videoPhaseLabel(phase) { return ({ preparing: '正在准备制作空间', directing: 'AI 视觉导演创作中', preflight: '正在检查 Remotion 工程', rendering: '正在渲染成片', 'technical-qc': '正在执行技术质检', 'editorial-review': '独立审片中', 'editorial-repair': '正在按审片意见修复', committing: '正在提交成片', completed: '已完成', failed: '失败' })[phase] || null; }
+    const VIDEO_STAGE_SEQUENCE = ['preparing', 'directing', 'preflight', 'rendering', 'technical-qc', 'editorial-review', 'editorial-repair', 'committing'];
+    const VIDEO_STAGE_LABELS = { preparing: '准备', directing: '创作', preflight: '预检', rendering: '渲染', 'technical-qc': '质检', 'editorial-review': '审片', 'editorial-repair': '修复', committing: '提交' };
+    function formatElapsed(ms) {
+      const seconds = Math.max(0, Math.round(Number(ms) / 1000));
+      if (seconds < 60) return `${seconds} 秒`;
+      const minutes = Math.floor(seconds / 60), rest = seconds % 60;
+      return rest ? `${minutes} 分 ${rest} 秒` : `${minutes} 分`;
+    }
+    /**
+     * The live part of a video task card.
+     *
+     * It deliberately separates "used" (always a fact) from "estimated"
+     * (a baseline). The old card only had the phase name, so a 20-minute visual
+     * creation and a 1-minute render looked identical.
+     */
+    function VideoTaskProgress({ progress }) {
+      if (!progress) return null;
+      const stageById = new Map((progress.stages || []).map((stage) => [stage.id, stage]));
+      const visible = VIDEO_STAGE_SEQUENCE.filter((id) => stageById.has(id) || id === progress.phase);
+      const stateOf = (id) => {
+        const stage = stageById.get(id);
+        if (!stage) return 'todo';
+        if (stage.status === 'failed') return 'error';
+        if (stage.status === 'succeeded') return 'done';
+        if (stage.status === 'running' || id === progress.phase) return 'current';
+        return 'todo';
+      };
+      const review = progress.review;
+      const render = progress.render;
+      const remaining = progress.estimate?.remainingMs;
+      const overrun = Number(progress.estimate?.expectedTotalMs) > 0 && Number(progress.elapsedMs) > Number(progress.estimate.expectedTotalMs);
+      return h('div', { className: 'sv-video-progress', role: 'group', 'aria-label': '视频制作进度' },
+        h('div', { className: 'sv-video-progress-head' },
+          h('strong', null, videoPhaseLabel(progress.phase) || '制作中'),
+          h('span', null, `已用时 ${formatElapsed(progress.elapsedMs)}${progress.status === 'running' ? remaining > 0 ? ` · 预计还需约 ${formatElapsed(remaining)}` : overrun ? ' · 已超过参考时长' : '' : ''}`)),
+        visible.length ? h('div', { className: 'sv-video-stage-track' }, visible.map((id) => {
+          const stage = stageById.get(id);
+          const state = stateOf(id);
+          return h('span', { key: id, className: 'sv-video-stage-chip', 'data-state': state, title: stage?.elapsedMs != null ? `本阶段已用 ${formatElapsed(stage.elapsedMs)}` : undefined },
+            (stage?.label || VIDEO_STAGE_LABELS[id] || id),
+            stage?.attempt > 1 ? h('small', null, `×${stage.attempt}`) : null);
+        })) : null,
+        render?.total ? h('div', { className: 'sv-video-progress-bar' },
+          h('i', { style: { '--sv-progress': `${render.percent || 0}%` }, 'aria-hidden': 'true' }),
+          h('span', null, `${render.stage === 'encode' ? '编码' : '渲染'} ${render.done || 0}/${render.total} 帧 · ${render.percent || 0}%`)) : null,
+        review ? h('p', { className: 'sv-video-progress-note' }, `审片第 ${review.round}/${review.total} 轮${review.lastScore != null ? ` · 上一轮 ${review.lastScore} 分` : ''}${review.lastPassed === false ? ' · 未通过，正在定向修复' : review.lastPassed === true ? ' · 已通过' : ''}`) : null,
+        progress.activity?.label ? h('p', { className: 'sv-video-progress-note' }, `当前：${progress.activity.label}${progress.activity.detail ? `（${progress.activity.detail}）` : ''}`) : null,
+      );
+    }
     function mediaDataUrl(media) { return media?.data && media?.mediaType ? `data:${media.mediaType};base64,${media.data}` : null; }
     function downloadBase64(media, filename) {
       if (!media?.data) return;
@@ -3796,9 +3885,17 @@ window.__ModuleLoader__.load({
       const [text, setText] = React.useState('');
       const [source, setSource] = React.useState(null);
       const [voiceSource, setVoiceSource] = React.useState('system');
-      const [voiceReference, setVoiceReference] = React.useState(null);
+      // Saved reference audio (A) and the account's enrolled voices (B). The two
+      // lists are different things on purpose: a file can be reused on either
+      // channel, while an account voice only exists on the LWB channel.
+      const [voiceLibrary, setVoiceLibrary] = React.useState({ entries: [], limit: 50 });
+      const [voiceEntryId, setVoiceEntryId] = React.useState(null);
+      const [accountVoices, setAccountVoices] = React.useState({ supported: false, voices: [], quota: null, model: null, reason: null });
+      const [profileVoiceId, setProfileVoiceId] = React.useState(null);
+      const [voiceConsent, setVoiceConsent] = React.useState(false);
       const [voicePresetId, setVoicePresetId] = React.useState(BAILIAN_PRESET_VOICES[0].id);
       const [voiceUploading, setVoiceUploading] = React.useState(false);
+      const [voiceBusy, setVoiceBusy] = React.useState(null);
       const [rate, setRate] = React.useState(1);
       const [volume, setVolume] = React.useState(1);
       const [subtitleEnabled, setSubtitleEnabled] = React.useState(true);
@@ -3827,6 +3924,35 @@ window.__ModuleLoader__.load({
         catch (cause) { setError(cause.message); return null; }
       }, [setError]);
       React.useEffect(() => { void refreshService(); }, [refreshService, account.user?.id, account.phase, account.catalog, account.serviceError, account.error]);
+      const refreshVoiceLibrary = React.useCallback(async () => {
+        if (!packId) return;
+        try {
+          const next = await remote(packId, 'listVoiceReferences');
+          setVoiceLibrary(next);
+          setVoiceEntryId((current) => next.entries.some((entry) => entry.id === current) ? current : (next.entries[next.entries.length - 1]?.id || null));
+        } catch (cause) { setError(cause.message); }
+      }, [packId, setError]);
+      /** Account voices are optional: an older host (or a signed-out account) answers supported:false. */
+      const refreshAccountVoices = React.useCallback(async () => {
+        try {
+          const next = await remoteStatic('lwbVoices');
+          setAccountVoices(next);
+          setProfileVoiceId((current) => (next.voices || []).some((voice) => voice.voiceId === current)
+            ? current
+            : (next.voices || []).find((voice) => voice.mine && !voice.libraryEntryId && voice.status === 'ready')?.voiceId || null);
+        } catch (cause) {
+          setAccountVoices({ supported: false, voices: [], quota: null, model: null, reason: cause.message });
+        }
+      }, []);
+      React.useEffect(() => { void refreshVoiceLibrary(); }, [refreshVoiceLibrary]);
+      React.useEffect(() => { if (provider === 'lwb') void refreshAccountVoices(); }, [provider, account.user?.id, refreshAccountVoices]);
+      // An account voice only exists on the LWB channel; switching to Bailian (or a
+      // host without the voice library) falls back to a saved/local reference.
+      React.useEffect(() => {
+        setVoiceSource((current) => current === 'profile' && !(provider === 'lwb' && accountVoices.supported)
+          ? ((voiceLibrary.entries || []).length ? 'library' : 'system')
+          : current);
+      }, [provider, accountVoices.supported, voiceLibrary.entries.length]);
       React.useEffect(() => {
         if (!packId) return;
         void remote(packId, 'listAccounts').then((next) => {
@@ -3876,7 +4002,18 @@ window.__ModuleLoader__.load({
       const providerId = provider || null;
       const selectedProvider = providerId ? service?.providers?.[providerId] : null;
       const providerName = providerId === 'bailian' ? '百炼' : providerId === 'lwb' ? 'LWB 账号' : '尚未配置';
-      const referenceVoiceReady = voiceSource === 'upload' ? Boolean(voiceReference) : selectedProvider?.referenceVoiceConfigured;
+      const libraryEntries = voiceLibrary.entries || [];
+      const selectedEntry = libraryEntries.find((entry) => entry.id === voiceEntryId) || null;
+      const myVoices = (accountVoices.voices || []).filter((voice) => voice.mine);
+      const profileVoices = myVoices.filter((voice) => !voice.libraryEntryId);
+      const selectedProfile = profileVoices.find((voice) => voice.voiceId === profileVoiceId) || null;
+      const entryBinding = selectedEntry && accountVoices.model ? (selectedEntry.voices || {})[accountVoices.model] || null : null;
+      const voiceQuota = accountVoices.quota || null;
+      const referenceVoiceReady = voiceSource === 'library'
+        ? Boolean(selectedEntry) && !voiceUploading
+        : voiceSource === 'profile'
+          ? Boolean(selectedProfile && selectedProfile.status === 'ready')
+          : selectedProvider?.referenceVoiceConfigured;
       const presetVoiceReady = voiceSource !== 'preset' || (providerId === 'bailian' && Boolean(voicePresetId));
       const canGenerate = Boolean(providerId && selectedProvider?.credential?.configured && selectedProvider?.configured && referenceVoiceReady && presetVoiceReady);
       const discardsCut = replacesFinishedCut(projects, source);
@@ -3899,7 +4036,7 @@ window.__ModuleLoader__.load({
         if (!canGenerate || !text.trim()) return;
         setSubmitting('voiceover');
         try {
-          await remote(packId, 'startAudioTask', { text, subtitleEnabled, ...(source?.projectId ? { sourceProjectId: source.projectId } : { title: source?.title || '手动输入文稿' }), provider: providerId, voiceSource, ...(voiceSource === 'upload' ? { referenceAudio: voiceReference, voiceName: voiceReference.name } : {}), ...(voiceSource === 'preset' ? { voiceId: voicePresetId, voiceName: BAILIAN_PRESET_VOICES.find((voice) => voice.id === voicePresetId)?.label || voicePresetId } : {}), rate: Number(rate), volume: Number(volume) });
+          await remote(packId, 'startAudioTask', { text, subtitleEnabled, ...(source?.projectId ? { sourceProjectId: source.projectId } : { title: source?.title || '手动输入文稿' }), provider: providerId, voiceSource, ...(voiceSource === 'library' ? { referenceAudio: { id: selectedEntry.id, file: selectedEntry.file, name: selectedEntry.name, mediaType: selectedEntry.mediaType }, voiceName: selectedEntry.name } : {}), ...(voiceSource === 'profile' ? { voiceId: selectedProfile.voiceId, voiceName: selectedProfile.displayName } : {}), ...(voiceSource === 'preset' ? { voiceId: voicePresetId, voiceName: BAILIAN_PRESET_VOICES.find((voice) => voice.id === voicePresetId)?.label || voicePresetId } : {}), rate: Number(rate), volume: Number(volume) });
           await taskFeed.refresh(); setError(null);
         } catch (cause) { setError(cause.message); } finally { setSubmitting(null); }
       };
@@ -3925,8 +4062,52 @@ window.__ModuleLoader__.load({
           }
           const data = await base64FromAudioFile(file);
           const uploaded = await remote(packId, 'uploadVoiceReference', { name: file.name, mediaType: file.type, data });
-          setVoiceReference(uploaded); setVoiceSource('upload'); setError(null);
+          await refreshVoiceLibrary();
+          setVoiceEntryId(uploaded.id); setVoiceSource('library'); setError(null);
         } catch (cause) { setError(cause.message); } finally { setVoiceUploading(false); }
+      };
+      /** Enroll the selected saved reference as an LWB account voice (one-time). */
+      const saveAccountVoice = async () => {
+        if (!selectedEntry || voiceBusy) return;
+        setVoiceBusy('save');
+        try {
+          await remote(packId, 'createLwbVoice', { id: selectedEntry.id, consent: voiceConsent, name: selectedEntry.name });
+          await Promise.all([refreshVoiceLibrary(), refreshAccountVoices()]);
+          setVoiceConsent(false); setError(null);
+        } catch (cause) { setError(cause.message); } finally { setVoiceBusy(null); }
+      };
+      const removeAccountVoice = (voice) => {
+        if (!voice || voiceBusy) return;
+        ask({
+          title: '删除账号音色',
+          copy: `「${voice.displayName}」会从 LWB 账号里删除并释放一个音色名额；已生成过的配音不受影响。`,
+          confirm: '删除音色', danger: true,
+          onConfirm: () => { void (async () => {
+            setVoiceBusy(`delete:${voice.voiceId}`);
+            try { await remote(packId, 'deleteLwbVoice', { voiceId: voice.voiceId }); await Promise.all([refreshVoiceLibrary(), refreshAccountVoices()]); setError(null); }
+            catch (cause) { setError(cause.message); } finally { setVoiceBusy(null); }
+          })(); },
+        });
+      };
+      const removeVoiceEntry = (entry) => {
+        if (!entry || voiceBusy) return;
+        const bound = Object.values(entry.voices || {}).some((binding) => binding && binding.voiceId);
+        ask({
+          title: '删除参考音频',
+          copy: bound
+            ? `「${entry.name}」和它在 LWB 账号里复刻的音色都会删除；已生成过的配音不受影响。`
+            : `「${entry.name}」会从本机删除；已生成过的配音不受影响。`,
+          confirm: '删除', danger: true,
+          onConfirm: () => { void (async () => {
+            setVoiceBusy(`delete-entry:${entry.id}`);
+            try {
+              const removed = await remote(packId, 'deleteVoiceReference', { id: entry.id });
+              await Promise.all([refreshVoiceLibrary(), refreshAccountVoices()]);
+              setError(removed?.voiceErrors ? `本机音频已删除，但有 ${removed.voiceErrors} 个账号音色没能删除，可在「我的账号音色」里重试。` : null);
+            }
+            catch (cause) { setError(cause.message); } finally { setVoiceBusy(null); }
+          })(); },
+        });
       };
       const startSubtitles = async (task) => {
         if (!canGenerate) return;
@@ -3995,25 +4176,45 @@ window.__ModuleLoader__.load({
         h('label', { className: 'sv-media-field' }, h('span', null, '文本内容'), h('textarea', { ref: textRef, className: 'sv-textarea sv-audio-script', value: text, maxLength: 60000, placeholder: '输入或粘贴需要配音的口播文稿', onChange: (event) => setText(event.target.value), onInput: (event) => { event.currentTarget.style.height = 'auto'; event.currentTarget.style.height = `${Math.max(event.currentTarget.scrollHeight, 136)}px`; } })),
         h('p', { className: 'sv-meta' }, `${charCount(text)} 字 · 预计口播 ${scriptDurationLabel(text)}`),
         h('label', { className: 'sv-media-field' }, h('span', null, '配音服务'), providerControl),
-        h('label', { className: 'sv-media-field' }, h('span', null, '音色'), h('select', { className: 'sv-select', value: voiceSource, onChange: (event) => setVoiceSource(event.target.value) }, h('option', { value: 'system' }, 'Tiffy - 自信（系统默认）'), h('option', { value: 'preset' }, '百炼预置音色'), h('option', { value: 'upload' }, '上传自己的参考音频'))),
+        h('label', { className: 'sv-media-field' }, h('span', null, '音色'), h('select', { className: 'sv-select', value: voiceSource, onChange: (event) => setVoiceSource(event.target.value) },
+          h('option', { value: 'system' }, 'Tiffy - 自信（系统默认）'),
+          providerId === 'lwb' && accountVoices.supported ? h('option', { value: 'profile' }, '我的账号音色') : null,
+          h('option', { value: 'library' }, '我的参考音频'),
+          h('option', { value: 'preset' }, '百炼预置音色'))),
         voiceSource === 'preset' ? h('div', { className: 'sv-voice-upload' },
           h('label', { className: 'sv-media-field' }, h('span', null, '预置音色'), h('select', { className: 'sv-select', value: voicePresetId, onChange: (event) => setVoicePresetId(event.target.value) }, BAILIAN_PRESET_VOICES.map((voice) => h('option', { key: voice.id, value: voice.id }, voice.label)))),
           h('p', { className: providerId === 'bailian' ? 'sv-note' : 'sv-error' }, providerId === 'bailian'
             ? '预置音色由百炼提供，将按所选渠道的账户计费。'
             : '预置音色仅适用于百炼渠道，请在上方「配音服务」中切换到百炼。'),
         ) : null,
-        voiceSource === 'upload' ? h('div', { className: 'sv-voice-upload' },
+        voiceSource === 'profile' ? h('div', { className: 'sv-voice-upload' },
+          h('label', { className: 'sv-media-field' }, h('span', null, '账号音色'), h('select', { className: 'sv-select', value: profileVoiceId || '', onChange: (event) => setProfileVoiceId(event.target.value || null) },
+            profileVoices.length
+              ? profileVoices.map((voice) => h('option', { key: voice.voiceId, value: voice.voiceId, disabled: voice.status !== 'ready' }, `${voice.displayName}${voice.status === 'ready' ? '' : voice.status === 'deploying' ? ' · 审核中' : voice.status === 'failed' ? ' · 不可用' : ` · ${voice.status}`}`))
+              : h('option', { value: '' }, '还没有账号音色'))),
+          voiceQuota ? h('p', { className: 'sv-note' }, `账号音色 ${voiceQuota.userUsed ?? 0}/${voiceQuota.userLimit ?? 10}；平台总额 ${voiceQuota.used ?? 0}/${voiceQuota.limit ?? 1000}。`) : null,
+          selectedProfile ? h('div', { className: 'sv-voice-upload-row' },
+            h('button', { type: 'button', className: 'lwb-plain-button', disabled: Boolean(voiceBusy), onClick: () => removeAccountVoice(selectedProfile) }, voiceBusy === `delete:${selectedProfile.voiceId}` ? '正在删除…' : '删除这个音色')) : null,
+          profileVoices.length ? null : h('p', { className: 'sv-note' }, '在「我的参考音频」里上传一次并保存为账号音色，之后换电脑也能直接选用，不再上传音频。'),
+        ) : null,
+        voiceSource === 'library' ? h('div', { className: 'sv-voice-upload' },
           h('input', { ref: voiceFileInputRef, type: 'file', accept: 'audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/ogg,.mp3,.wav,.m4a,.ogg', tabIndex: -1, style: { display: 'none' }, onChange: (event) => { void uploadVoiceReference(event); } }),
+          h('label', { className: 'sv-media-field' }, h('span', null, '已保存的参考音频'), h('select', { className: 'sv-select', value: voiceEntryId || '', onChange: (event) => setVoiceEntryId(event.target.value || null) },
+            libraryEntries.length
+              ? libraryEntries.map((entry) => h('option', { key: entry.id, value: entry.id }, `${entry.name} · ${formatMediaDuration(entry.durationSeconds)}`))
+              : h('option', { value: '' }, '还没有保存的参考音频'))),
           h('div', { className: 'sv-voice-upload-row' },
-            h('p', { className: 'sv-voice-upload-file' }, voiceReference ? h(React.Fragment, null, voiceReference.name, h('span', null, ` · ${formatMediaBytes(voiceReference.bytes)} · ${formatMediaDuration(voiceReference.durationSeconds)}`)) : '尚未选择参考音频'),
-            h('button', { type: 'button', className: 'lwb-plain-button', disabled: voiceUploading || Boolean(submitting), onClick: () => voiceFileInputRef.current?.click?.() }, voiceUploading ? '正在上传…' : voiceReference ? '更换音频' : '选择音频'),
-            voiceReference ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: voiceUploading || Boolean(submitting), onClick: () => setVoiceReference(null) }, '移除') : null,
-          ),
+            h('button', { type: 'button', className: 'lwb-plain-button', disabled: voiceUploading || Boolean(submitting), onClick: () => voiceFileInputRef.current?.click?.() }, voiceUploading ? '正在上传…' : '上传新音频'),
+            selectedEntry ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: Boolean(voiceBusy), onClick: () => removeVoiceEntry(selectedEntry) }, voiceBusy === `delete-entry:${selectedEntry.id}` ? '正在删除…' : '删除') : null),
+          selectedEntry && entryBinding && providerId === 'lwb' ? h('p', { className: 'sv-note' }, `已绑定账号音色（${entryBinding.status === 'ready' ? '可用' : entryBinding.status === 'deploying' ? '审核中' : entryBinding.status || '未知'}）：LWB 渠道会直接用它合成，不再上传音频。`) : null,
+          providerId === 'lwb' && accountVoices.supported && selectedEntry && !entryBinding ? h('div', { className: 'sv-voice-save' },
+            h('label', { className: 'sv-audio-subtitle-option' }, h('input', { type: 'checkbox', checked: voiceConsent, onChange: (event) => setVoiceConsent(event.target.checked) }), h('span', null, h('strong', null, '保存为账号音色'), h('small', null, '只保存本人声音或已获授权的录音；保存一次后可跨设备复用，不用再上传音频。'))),
+            h('button', { type: 'button', className: 'lwb-plain-button', disabled: !voiceConsent || Boolean(voiceBusy) || voiceUploading, onClick: () => { void saveAccountVoice(); } }, voiceBusy === 'save' ? '正在保存…' : '保存为我的音色')) : null,
           h('p', { className: 'sv-note' }, `支持 MP3、WAV、M4A 和 OGG，最大 ${formatMediaBytes(service?.voiceReferenceMaxBytes || 20 * 1024 * 1024)}。时长需 ${service?.voiceReferenceMinSeconds || 3}–${service?.voiceReferenceMaxSeconds || 29} 秒（超过会被截断），请上传只包含目标人声、没有背景音乐的清晰录音。`),
         ) : null,
         h('div', { className: 'sv-audio-parameters' }, h('label', { className: 'sv-media-field' }, h('span', null, '语速'), h('input', { className: 'sv-input', type: 'number', min: '0.5', max: '2', step: '0.05', value: rate, onChange: (event) => setRate(event.target.value) })), h('label', { className: 'sv-media-field' }, h('span', null, '音量'), h('input', { className: 'sv-input', type: 'number', min: '0', max: '2', step: '0.05', value: volume, onChange: (event) => setVolume(event.target.value) }))),
         h('label', { className: 'sv-audio-subtitle-option' }, h('input', { type: 'checkbox', checked: subtitleEnabled, onChange: (event) => setSubtitleEnabled(event.target.checked) }), h('span', null, h('strong', null, '同时生成字幕'), h('small', null, '配音完成后自动对齐字幕；字幕失败不影响音频，可单独重试。'))),
-        h('div', { className: 'sv-actions' }, h('button', { type: 'button', className: 'lwb-primary-button', disabled: Boolean(submitting) || voiceUploading || !canGenerate || !text.trim(), onClick: () => ask({ title: '生成配音', copy: `将使用${providerName}和${voiceSource === 'upload' ? `参考音频「${voiceReference?.name || ''}」` : voiceSource === 'preset' ? `预置音色「${BAILIAN_PRESET_VOICES.find((voice) => voice.id === voicePresetId)?.label || voicePresetId}」` : '系统默认音色'}为「${source?.title || '手动输入文稿'}」创建新的配音任务${subtitleEnabled ? '，并在配音完成后自动生成字幕' : ''}，提交后会调用远端服务。${discardsCut ? '该项目已有成片：新配音同步到项目后，视频、质检和发布资料都会作废，成片会从「发布」中移除，需要重新制作视频并通过质检。' : ''}`, confirm: discardsCut ? '仍然生成' : '确认生成', danger: discardsCut, onConfirm: () => { void createAudioTask(); } }) }, submitting === 'voiceover' ? '正在提交…' : subtitleEnabled ? '生成配音和字幕' : '生成配音')),
+        h('div', { className: 'sv-actions' }, h('button', { type: 'button', className: 'lwb-primary-button', disabled: Boolean(submitting) || voiceUploading || !canGenerate || !text.trim(), onClick: () => ask({ title: '生成配音', copy: `将使用${providerName}和${voiceSource === 'library' ? `参考音频「${selectedEntry?.name || ''}」` : voiceSource === 'profile' ? `账号音色「${selectedProfile?.displayName || ''}」` : voiceSource === 'preset' ? `预置音色「${BAILIAN_PRESET_VOICES.find((voice) => voice.id === voicePresetId)?.label || voicePresetId}」` : '系统默认音色'}为「${source?.title || '手动输入文稿'}」创建新的配音任务${subtitleEnabled ? '，并在配音完成后自动生成字幕' : ''}，提交后会调用远端服务。${discardsCut ? '该项目已有成片：新配音同步到项目后，视频、质检和发布资料都会作废，成片会从「发布」中移除，需要重新制作视频并通过质检。' : ''}`, confirm: discardsCut ? '仍然生成' : '确认生成', danger: discardsCut, onConfirm: () => { void createAudioTask(); } }) }, submitting === 'voiceover' ? '正在提交…' : subtitleEnabled ? '生成配音和字幕' : '生成配音')),
       );
       const taskCard = (task) => {
         const subtitle = task.subtitle || { status: 'idle' };
@@ -4115,6 +4316,21 @@ window.__ModuleLoader__.load({
           await taskFeed.refresh(); setError(null);
         } catch (cause) { setError(cause.message); } finally { setSubmitting(null); }
       };
+      const resegmentSubtitles = (source) => {
+        if (!source || submitting) return;
+        ask({
+          title: '重新分段字幕',
+          copy: `将把「${source.title}」当前字幕按句意重切成短句（每行不超过 18 字、最多两行、读完约 2–3 秒），并生成新的字幕版本。已有视频任务不受影响，需要重新制作视频。`,
+          confirm: '重新分段',
+          onConfirm: () => { void (async () => {
+            setSubmitting(`resegment:${source.id}`);
+            try {
+              await remote(packId, 'resegmentSubtitles', { projectId: source.id, expectedRevision: source.revision });
+              await refresh(); await reload(); setError(null);
+            } catch (cause) { setError(cause.message); } finally { setSubmitting(null); }
+          })(); },
+        });
+      };
       const uploadVideoBgm = async (event) => {
         const file = event.target.files?.[0] || null;
         event.target.value = '';
@@ -4146,10 +4362,14 @@ window.__ModuleLoader__.load({
         const qcPassed = taskQc?.status === 'succeeded' && taskQc.result?.technical?.passed === true && (task.result?.qc ? taskQc.result?.review?.passed === true : true);
         const liveStatus = task.status === 'running' ? videoPhaseLabel(task.phase) || mediaStatusLabel(task.status) : mediaStatusLabel(task.status);
         const statusClass = task.status === 'failed' ? 'sv-status-error' : task.status === 'succeeded' ? 'sv-stage' : 'sv-status-manual';
+        const progress = task.progress || null;
+        const elapsed = progress?.elapsedMs ? ` · 已用时 ${formatElapsed(progress.elapsedMs)}` : '';
         return h('article', { key: task.id, className: 'sv-video-task', 'data-status': task.status },
-          h('div', { className: 'sv-video-task-head' }, h('div', null, h('p', { className: 'sv-video-task-title' }, task.projectTitle), h('p', { className: 'sv-video-task-meta' }, `${formatTime(task.createdAt)} · 稿件版本 ${task.expectedRevision} · ${task.input?.orientation === 'portrait' ? '竖屏' : '横屏'} · ${task.input?.subtitleEnabled === false ? '不含字幕' : '含字幕'} · ${task.input?.backgroundMusic ? `BGM：${task.input.backgroundMusic.name}` : '无 BGM'}`)), h('span', { className: `sv-tag ${statusClass}` }, liveStatus)),
+          h('div', { className: 'sv-video-task-head' }, h('div', null, h('p', { className: 'sv-video-task-title' }, task.projectTitle), h('p', { className: 'sv-video-task-meta' }, `${formatTime(task.createdAt)}${elapsed} · 稿件版本 ${task.expectedRevision} · ${task.input?.orientation === 'portrait' ? '竖屏' : '横屏'} · ${task.input?.subtitleEnabled === false ? '不含字幕' : '含字幕'} · ${task.input?.backgroundMusic ? `BGM：${task.input.backgroundMusic.name}` : '无 BGM'}`)), h('span', { className: `sv-tag ${statusClass}` }, liveStatus)),
+          progress && (task.status === 'running' || task.status === 'failed') ? h(VideoTaskProgress, { progress }) : null,
           task.status === 'succeeded' && task.result?.video ? h(React.Fragment, null, h(VideoTaskMediaPreview, { packId, task, stage: 'video', setError }), h('div', { className: 'sv-video-task-detail' }, h('span', null, `${task.result.video.width || '?'}x${task.result.video.height || '?'} · ${task.result.video.fps || '?'}fps`), h('span', null, `时长 ${formatMediaDuration(task.result.video.durationSeconds)}`), h('span', null, formatMediaBytes(task.result.video.bytes)))) : null,
           task.error ? h('p', { className: 'sv-error' }, mediaErrorText(task.error)) : null,
+          task.errorDetail ? h('details', { className: 'sv-video-error-detail' }, h('summary', null, '技术详情'), h('pre', null, task.errorDetail)) : null,
           h('div', { className: 'sv-actions' }, task.source?.script?.body ? h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setScriptDrawer(task) }, '查看稿件') : null, task.source?.voiceover?.audio || task.source?.subtitles || task.input?.backgroundMusic ? h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setMediaDrawer(task) }, '查看配音/字幕/BGM') : null, h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setSummaryDrawer(task) }, '执行详情'), task.status === 'failed' ? h('button', { type: 'button', className: 'lwb-primary-button', disabled: submitting === task.projectId, onClick: () => retryTask(task) }, submitting === task.projectId ? '正在提交…' : '重试') : null, qcPassed ? h('span', { className: 'sv-meta' }, task.result?.qc ? '技术质检与独立审片通过' : '技术质检通过') : null),
         );
       };
@@ -4174,7 +4394,7 @@ window.__ModuleLoader__.load({
             ),
           ),
           h('textarea', { className: 'sv-textarea', value: visualBrief, maxLength: 6000, placeholder: '可选：补充视觉风格、表现重点或必须避开的表达；留空由 AI 视觉导演自主决定', onChange: (event) => setVisualBrief(event.target.value) }),
-          h('div', { className: 'sv-actions' }, h('button', { type: 'button', className: 'lwb-primary-button', disabled: submitting === detail.id || bgmUploading || !hasRequiredSource, onClick: () => ask({ title: '创建视频任务', copy: `将为「${detail.title}」启动 DSH 视觉导演，制作${orientation === 'landscape' ? '横屏 16:9' : '竖屏 9:16'} Remotion 成片。任务会冻结当前稿件、配音${subtitleEnabled ? '、字幕' : ''}${backgroundMusic ? `和 BGM「${backgroundMusic.name}」` : ''}，并在技术质检后交给独立 DSH 会话审片；任一环节不通过都会直接失败。`, confirm: '确认创建', onConfirm: () => { void createVideoTask(); } }) }, submitting === detail.id ? '正在提交…' : '生成视频')),
+          h('div', { className: 'sv-actions' }, done(detail, 'subtitles') ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: Boolean(submitting) || bgmUploading, onClick: () => resegmentSubtitles(detail) }, submitting === `resegment:${detail.id}` ? '正在重新分段…' : '重新分段字幕') : null, h('button', { type: 'button', className: 'lwb-primary-button', disabled: submitting === detail.id || bgmUploading || !hasRequiredSource, onClick: () => ask({ title: '创建视频任务', copy: `将为「${detail.title}」启动 DSH 视觉导演，制作${orientation === 'landscape' ? '横屏 16:9' : '竖屏 9:16'} Remotion 成片。任务会冻结当前稿件、配音${subtitleEnabled ? '、字幕' : ''}${backgroundMusic ? `和 BGM「${backgroundMusic.name}」` : ''}，并在技术质检后交给独立 DSH 会话审片；任一环节不通过都会直接失败。`, confirm: '确认创建', onConfirm: () => { void createVideoTask(); } }) }, submitting === detail.id ? '正在提交…' : '生成视频')),
         ) : null,
       );
       const taskPanel = h('section', { className: 'sv-section sv-video-task-list' }, h('div', { className: 'sv-section-head' }, h('h3', null, '视频制作任务'), h('span', { role: 'status', 'aria-live': 'polite' }, taskFeed.anyRunning ? '任务执行中' : `共 ${taskFeed.total} 条`)), h('div', { className: 'sv-video-task-tools' }, h('input', { className: 'sv-input', value: taskQuery, maxLength: 160, placeholder: '搜索稿件标题、稿件内容或制作说明', onChange: (event) => setTaskQuery(event.target.value) }), h('div', { className: 'sv-filter-chips' }, taskFilters.map((filter) => h('button', { key: filter.id, type: 'button', className: 'sv-filter-chip', 'data-on': taskFilter === filter.id ? 'true' : 'false', onClick: () => setTaskFilter(filter.id) }, `${filter.label} ${filter.count}`)))), taskFeed.items.length ? h('div', { className: 'sv-list' }, taskFeed.items.map(taskCard)) : h('div', { className: 'sv-empty' }, taskFeed.loading ? '正在读取视频任务…' : '尚无视频制作任务。请在左侧选择完成配音的稿件后创建。'), h('div', { className: 'sv-audio-pagebar' }, h('span', { className: 'sv-meta' }, `第 ${taskPage + 1}/${taskPages} 页 · 共 ${taskFeed.total} 条`), h('span', { className: 'sv-actions' }, h('button', { type: 'button', className: 'lwb-plain-button', 'aria-label': '上一页', disabled: taskPage === 0, onClick: () => setTaskPage((current) => Math.max(0, current - 1)) }, '上一页'), h('button', { type: 'button', className: 'lwb-plain-button', 'aria-label': '下一页', disabled: taskPage + 1 >= taskPages, onClick: () => setTaskPage((current) => current + 1) }, '下一页'))));

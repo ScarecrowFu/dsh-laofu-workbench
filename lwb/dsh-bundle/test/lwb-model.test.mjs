@@ -3,12 +3,9 @@ import test from 'node:test'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { LwbModelAdapter, lwbProfile } from '../dsh-adapter/lwb-model.mjs'
-import { LWB_REQUEST_OUTPUT_TOKENS } from '../dsh-adapter/pi-ai-defaults.mjs'
+import { LWB_FALLBACK_OUTPUT_TOKENS } from '../dsh-adapter/pi-ai-defaults.mjs'
 import { Config } from '@deepseek-ai/dsh-llm-pi-ai'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
-
-/** What one request asks for when the caller names no cap: LWB's billing cap. */
-const OUTPUT_CAP = LWB_REQUEST_OUTPUT_TOKENS
+import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 
 test('LWB delegates real SSE and tool calls to the official adapter with managed credentials', async t => {
   const requests = []
@@ -27,12 +24,12 @@ test('LWB delegates real SSE and tool calls to the official adapter with managed
   const adapter = new LwbModelAdapter(client, { get() {} })
   const advertised = (await adapter.listModels())[0]
   assert.equal(advertised.name, 'DeepSeek V4.1 Flash')
-  // The catalog's own capability is advertised unchanged; only the request default is capped.
+  // The catalog's own capability is advertised unchanged; ATS owns the request budget.
   assert.equal(advertised.maxOutputTokens, 393216)
-  assert.equal(advertised.defaultMaxTokens, 32768)
+  assert.equal(advertised.defaultMaxTokens, undefined)
   const prepared = await adapter.prepareCall('lwb', 'deepseek-v4.1-flash')
   assert.equal(prepared.model.maxOutputTokens, 393216)
-  assert.equal(prepared.model.defaultMaxTokens, 32768)
+  assert.equal(prepared.model.defaultMaxTokens, undefined)
   const options = { provider: 'lwb', model: 'deepseek-v4.1-flash', messages: [createUserMessage({ content: [{ type: 'text', text: '测试' }], source: { kind: 'plugin', plugin: 'test' } })] }
   const textChunks = []; for await (const chunk of prepared.stream(options)) textChunks.push(chunk)
   assert.ok(JSON.stringify(textChunks).includes('你好'), JSON.stringify(textChunks))
@@ -44,16 +41,16 @@ test('LWB delegates real SSE and tool calls to the official adapter with managed
   assert.equal(requests[0].path, '/api/v2/chat/completions')
   assert.equal(requests[0].key, 'Bearer local-test-key')
   assert.equal(requests[0].body.model, 'deepseek-v4.1-flash')
-  // ATS freezes points against the requested cap, so the request must always name one.
-  assert.equal(requests[0].body.max_tokens, 32768)
-  assert.equal(requests[1].body.max_tokens, 32768)
+  // ATS fills the request budget; the client must not declare max_tokens.
+  assert.equal('max_tokens' in requests[0].body, false)
+  assert.equal('max_tokens' in requests[1].body, false)
   assert.equal(requests[1].body.tools[0].function.name, 'lookup')
   client.generation++
   await assert.rejects(async () => { for await (const _ of prepared.stream(options)) {} }, /账号已变更/)
   assert.equal(requests.length, 2)
 })
 
-test('LWB caps only the per-request output budget and honours an explicit caller cap', async t => {
+test('LWB leaves the output budget to ATS and honours an explicit caller cap', async t => {
   const requests = []
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const data of req) raw += data
@@ -73,14 +70,14 @@ test('LWB caps only the per-request output budget and honours an explicit caller
   const adapter = new LwbModelAdapter(client, { get() {} })
   const message = createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'plugin', plugin: 'test' } })
   const byId = new Map((await adapter.listModels()).map(model => [model.id, model]))
-  // The advertised capability stays the official ceiling; only the request default is bounded.
+  // The advertised capability stays the official ceiling; ATS owns the request budget.
   assert.equal(byId.get('kimi-k3').maxOutputTokens, 1048576)
-  assert.equal(byId.get('kimi-k3').defaultMaxTokens, OUTPUT_CAP)
-  // A model whose own capability is below the interactive cap keeps its smaller value.
+  assert.equal(byId.get('kimi-k3').defaultMaxTokens, undefined)
   assert.equal(byId.get('low-cap').maxOutputTokens, 20000)
-  assert.equal(byId.get('low-cap').defaultMaxTokens, 20000)
-  // An unstated capability falls back rather than sending no cap at all.
-  assert.equal(byId.get('no-cap').maxOutputTokens, OUTPUT_CAP)
+  assert.equal(byId.get('low-cap').defaultMaxTokens, undefined)
+  // An unstated capability falls back to the catalog fallback, not a request cap.
+  assert.equal(byId.get('no-cap').maxOutputTokens, LWB_FALLBACK_OUTPUT_TOKENS)
+  assert.equal(byId.get('no-cap').defaultMaxTokens, undefined)
   for (const id of ['kimi-k3', 'low-cap', 'no-cap']) {
     const prepared = await adapter.prepareCall('lwb', id)
     for await (const _ of prepared.stream({ provider: 'lwb', model: id, messages: [message] })) {}
@@ -88,9 +85,9 @@ test('LWB caps only the per-request output budget and honours an explicit caller
   const explicit = await adapter.prepareCall('lwb', 'kimi-k3')
   for await (const _ of explicit.stream({ provider: 'lwb', model: 'kimi-k3', messages: [message], maxTokens: 131072 })) {}
   assert.deepEqual(requests.map(body => [body.model, body.max_tokens]), [
-    ['kimi-k3', OUTPUT_CAP],
-    ['low-cap', 20000],
-    ['no-cap', OUTPUT_CAP],
+    ['kimi-k3', undefined],
+    ['low-cap', undefined],
+    ['no-cap', undefined],
     ['kimi-k3', 131072],
   ])
 })
@@ -114,15 +111,89 @@ test('the LWB profile restates no default the provider schema already owns', () 
   // stream idle deadline at 90s while upstream had already moved to 300s, and the
   // image budgets were 4.8x/10x looser than official.
   const official = Config({ providers: { lwb: {} } }).providers.get().lwb
-  const profile = lwbProfile({ baseURL: 'https://example.invalid/api/v2', modelId: 'm', maxTokens: 4096, piProvider: { id: 'lwb' } })
+  const profile = lwbProfile({ baseURL: 'https://example.invalid/api/v2', modelMaxTokens: 4096, piProvider: { id: 'lwb' } })
   for (const key of ['streamIdleTimeoutMs', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes']) {
     assert.equal(profile[key], official[key], `${key} 必须跟随已安装的 llm-pi-ai 默认值`)
   }
-  // Two scalars LWB overrides on purpose, and the only ones this test permits to differ:
-  // the billing cap (ATS freezes points against it) and the retry budget.
-  assert.equal(profile.defaultMaxTokens, LWB_REQUEST_OUTPUT_TOKENS)
-  assert.equal(profile.defaultMaxTokens, 32768)
+  // The request budget is ATS's; the retry budget is the only request control
+  // LWB still overrides here.
+  assert.equal(profile.defaultMaxTokens, 4096, 'the profile only carries a catalog fallback')
+  assert.equal(profile.configuredMaxTokens.size, 0, 'DSH must not inject a request cap')
   assert.equal(profile.retryPolicy.maxRetries, 2)
   assert.equal(profile.baseURL, 'https://example.invalid/api/v2', 'runtime handles stay ours')
   assert.ok(profile.configuredMaxTokens instanceof Map, 'Maps are merged after the schema, which rejects them')
+})
+
+test('LWB normalizes a tool-only assistant turn to an empty content string', async t => {
+  // The production shape: the model spent a turn on reasoning + one tool call,
+  // produced no visible text, and the next request replayed that assistant
+  // message with `content: null`. ATS rejected the whole request with
+  // `400 messages[n].content must be a string or a non-empty array`.
+  const requests = []
+  const server = createServer(async (req, res) => {
+    let raw = ''; for await (const data of req) raw += data
+    requests.push(JSON.parse(raw))
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write(`data: ${JSON.stringify({ id: 'm', object: 'chat.completion.chunk', created: 1, model: 'deepseek-v4.1-flash', choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: null }] })}\n\n`)
+    res.write(`data: ${JSON.stringify({ id: 'm', object: 'chat.completion.chunk', created: 1, model: 'deepseek-v4.1-flash', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`)
+    res.end('data: [DONE]\n\n')
+  })
+  server.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => { server.closeAllConnections(); server.close() })
+  const entry = { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', available: true, supportsTools: true, supportsVision: true, contextWindow: 1000000, maxOutputTokens: 393216 }
+  const client = { baseUrl: `http://127.0.0.1:${server.address().port}`, generation: 0, serviceAbort: new AbortController(), catalog: async () => ({ models: [entry] }), readSession: async () => ({ user: { id: '7' } }), assertGeneration() {}, serviceCredential: async () => ({ apiKey: 'k' }), changed() {} }
+  const adapter = new LwbModelAdapter(client, { get() {} })
+  const user = createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'plugin', plugin: 'test' } })
+  const assistant = createAssistantMessage({
+    content: [
+      { type: 'reasoning', text: 'plan' },
+      { type: 'tool-call', id: 'call-1', name: 'lookup', arguments: '{"q":"test"}' },
+    ],
+    source: {
+      provider: 'lwb',
+      model: 'deepseek-v4.1-flash',
+      replayState: {
+        kind: 'pi-ai',
+        version: 2,
+        api: 'openai-completions',
+        provider: 'lwb',
+        model: 'deepseek-v4.1-flash',
+        stopReason: 'toolUse',
+        blocks: [{ type: 'reasoning', thinkingSignature: 'reasoning_content' }, { type: 'tool-call' }],
+      },
+    },
+  })
+  const toolResult = createToolResultMessage({ callId: 'call-1', content: [{ type: 'text', text: 'ok' }], isError: false })
+  const prepared = await adapter.prepareCall('lwb', 'deepseek-v4.1-flash')
+  for await (const _ of prepared.stream({ provider: 'lwb', model: 'deepseek-v4.1-flash', messages: [user, assistant, toolResult] })) {}
+
+  assert.equal(requests.length, 1)
+  const sentAssistant = requests[0].messages.find(message => message.role === 'assistant')
+  assert.equal(sentAssistant.content, '', 'tool-only content is sent as an empty string')
+  assert.equal(sentAssistant.tool_calls[0].function.name, 'lookup', 'the tool call itself is preserved')
+})
+
+test('a gateway-timeout finish chunk becomes a non-retryable provider error', async t => {
+  // ATS closes its own 60-minute timer with `finish_reason: "upstream_error"`
+  // so a bare EOF is not mistaken for a retryable transport drop. Verify the
+  // client turns that terminal chunk into PI_AI_ERROR, which the LWB retry
+  // policy does not retry.
+  const server = createServer(async (req, res) => {
+    for await (const _ of req) { /* drain */ }
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write(`data: ${JSON.stringify({ id: 'm', object: 'chat.completion.chunk', created: 1, model: 'deepseek-v4.1-flash', choices: [{ index: 0, delta: { role: 'assistant', content: 'partial' }, finish_reason: null }] })}\n\n`)
+    res.write(`data: ${JSON.stringify({ id: 'm', object: 'chat.completion.chunk', created: 1, model: 'deepseek-v4.1-flash', choices: [{ index: 0, delta: {}, finish_reason: 'upstream_error' }] })}\n\n`)
+    res.end('data: [DONE]\n\n')
+  })
+  server.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => { server.closeAllConnections(); server.close() })
+  const entry = { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', available: true, supportsTools: true, supportsVision: true, contextWindow: 1000000, maxOutputTokens: 393216 }
+  const client = { baseUrl: `http://127.0.0.1:${server.address().port}`, generation: 0, serviceAbort: new AbortController(), catalog: async () => ({ models: [entry] }), readSession: async () => ({ user: { id: '7' } }), assertGeneration() {}, serviceCredential: async () => ({ apiKey: 'k' }), changed() {} }
+  const adapter = new LwbModelAdapter(client, { get() {} })
+  const prepared = await adapter.prepareCall('lwb', 'deepseek-v4.1-flash')
+  const chunks = []
+  for await (const chunk of prepared.stream({ provider: 'lwb', model: 'deepseek-v4.1-flash', messages: [createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'plugin', plugin: 'test' } })] })) chunks.push(chunk)
+  const finish = chunks.find(chunk => chunk.type === 'finish')
+  assert.equal(finish.reason.kind, 'error')
+  assert.equal(finish.reason.failure.code, 'PI_AI_ERROR')
+  assert.match(finish.reason.failure.message, /upstream_error/u)
+  assert.equal(adapter.providerRetryPolicy().retryableCodes.includes('PI_AI_ERROR'), false, 'a gateway timeout is not retried')
 })

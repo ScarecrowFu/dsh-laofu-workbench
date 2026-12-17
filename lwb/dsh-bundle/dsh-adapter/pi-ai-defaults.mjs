@@ -13,10 +13,11 @@ import { Config } from '@deepseek-ai/dsh-llm-pi-ai'
  * when the upstream one changes; resolving an empty profile through the exported
  * schema keeps that promise for us.
  *
- * The output cap is the exception: it is a product decision, not an upstream
- * default. ATS freezes points against the cap a request declares, and docs/40
- * promises a fixed 32,768 per request. Upstream raised its own default to
- * 128,000 in 0.2.2, so inheriting it would silently quadruple every freeze.
+ * The output cap is no longer a client decision. ATS fills a 131,072 default
+ * when a request declares none, clamps it to the model ceiling and the remaining
+ * context, and freezes points against a 32,768 base budget before settling
+ * actual usage. LWB only keeps a fallback for a catalog entry that omits
+ * `maxOutputTokens`; it must not declare a request default of its own.
  *
  * `Config` is the only public seam carrying these defaults:
  * `DEFAULT_STREAM_IDLE_TIMEOUT_MS` and `resolveProfiles` are not exported from
@@ -24,14 +25,14 @@ import { Config } from '@deepseek-ai/dsh-llm-pi-ai'
  */
 
 /**
- * The per-request output cap LWB always declares, in tokens.
+ * The output capability used only when the ATS catalog omits `maxOutputTokens`.
  *
- * Kept at the 0.2.1 value deliberately: ATS reserves points against the
- * declared cap, so this number is billing policy. Callers that need a longer
- * turn pass an explicit `maxTokens`; the ATS catalog still advertises each
- * model's real capability.
+ * This is a model ceiling, not a request budget: ATS now owns the request
+ * default (131,072) and its reservation. Exporting a fallback keeps a
+ * half-populated catalog from advertising a smaller capability than the model
+ * actually has.
  */
-export const LWB_REQUEST_OUTPUT_TOKENS = 32_768
+export const LWB_FALLBACK_OUTPUT_TOKENS = 131_072
 
 /** A schemastery Dict resolves to an accessor object whose `get()` returns the entries. */
 function providerProfiles(config) {

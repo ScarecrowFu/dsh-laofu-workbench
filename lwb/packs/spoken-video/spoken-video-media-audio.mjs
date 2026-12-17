@@ -179,10 +179,10 @@ export function reviewTimestamps(durationSeconds) {
   return [...new Set(factors.map((factor) => Math.min(end, Math.max(0, duration * factor)).toFixed(3)))].map(Number)
 }
 
-export async function extractVideoReviewFrames(videoPath, outputDir, durationSeconds, signal) {
+/** Extract one frame per timestamp. Shared by review frames and per-beat checks. */
+export async function extractFramesAt(videoPath, outputDir, timestamps, signal, prefix = 'frame') {
   await mkdir(outputDir, { recursive: true, mode: 0o700 })
-  const timestamps = reviewTimestamps(durationSeconds)
-  const frameFiles = timestamps.map((_, index) => join(outputDir, `frame-${String(index + 1).padStart(2, '0')}.png`))
+  const frameFiles = timestamps.map((_, index) => join(outputDir, `${prefix}-${String(index + 1).padStart(2, '0')}.png`))
   const results = await Promise.allSettled(frameFiles.map(async (file, index) => {
     try {
       await execFileAsync('ffmpeg', ['-v', 'error', '-y', '-ss', String(timestamps[index]), '-i', videoPath, '-frames:v', '1', file], { signal, maxBuffer: 1024 * 1024 * 4 })
@@ -195,6 +195,10 @@ export async function extractVideoReviewFrames(videoPath, outputDir, durationSec
   const failure = results.find((result) => result.status === 'rejected')
   if (failure) throw failure.reason
   return { timestamps, frameFiles }
+}
+
+export async function extractVideoReviewFrames(videoPath, outputDir, durationSeconds, signal) {
+  return extractFramesAt(videoPath, outputDir, reviewTimestamps(durationSeconds), signal)
 }
 
 export async function normalizedMainFrame(file, orientation, signal) {
@@ -213,6 +217,51 @@ export function frameDifference(left, right) {
   let difference = 0
   for (let index = 0; index < length; index += 1) difference += Math.abs(left[index] - right[index])
   return difference / length
+}
+
+/** Middle of each beat, in seconds — the point where that beat's idea should be on screen. */
+export function beatTimestamps(beats) {
+  return (Array.isArray(beats) ? beats : [])
+    .filter((beat) => Number.isFinite(beat?.startMs) && Number.isFinite(beat?.endMs))
+    .map((beat) => Number((((beat.startMs + beat.endMs) / 2) / 1000).toFixed(3)))
+}
+
+/**
+ * Beat-to-beat stillness.
+ *
+ * The global variation check only samples a handful of frames; this one asks the
+ * question the audience actually feels: does the main picture change when the
+ * narration moves to a new idea? Two beats in a row that look the same are the
+ * "slide with new words" failure mode.
+ */
+export async function measureBeatVariation(frameFiles, orientation, durationSeconds, signal) {
+  const files = Array.isArray(frameFiles) ? frameFiles : []
+  if (files.length < 2) {
+    return { assessed: false, beatCount: files.length, staticTransitions: 0, longestStaticRun: 0, allowedStaticTransitions: 0, pairDifferences: [], passed: true }
+  }
+  const frames = await Promise.all(files.map((file) => normalizedMainFrame(file, orientation, signal)))
+  const pairDifferences = frames.slice(1).map((frame, index) => Number(frameDifference(frames[index], frame).toFixed(3)))
+  const staticFlags = pairDifferences.map((value) => value < 1.5)
+  let run = 0
+  let longestStaticRun = 0
+  for (const isStatic of staticFlags) {
+    run = isStatic ? run + 1 : 0
+    longestStaticRun = Math.max(longestStaticRun, run)
+  }
+  const staticTransitions = staticFlags.filter(Boolean).length
+  const allowedStaticTransitions = Math.max(1, Math.floor(pairDifferences.length * 0.35))
+  const assessed = Number(durationSeconds) >= 4 && files.length >= 3
+  const passed = !assessed || (staticTransitions <= allowedStaticTransitions && longestStaticRun < 2)
+  return {
+    assessed,
+    passed,
+    beatCount: files.length,
+    staticTransitions,
+    allowedStaticTransitions,
+    longestStaticRun,
+    pairDifferences,
+    ...(assessed ? {} : { note: '成片短于 4 秒或不足 3 拍，仅记录数据，不启用阈值。' }),
+  }
 }
 
 export async function measureVisualVariation(frameFiles, orientation, durationSeconds, signal) {

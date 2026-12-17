@@ -151,10 +151,18 @@ if (values.check) { console.log(`LWB packaging environment passed for edition "$
 // download and the runtime pack, so a direct `node lwb/desktop/package.mjs` did
 // five minutes of work and then refused.
 if (!process.env.npm_execpath) throw new Error('Run Desktop packaging through npm run package:desktop.')
-const run = (command, args, cwd, environment = env) => new Promise((resolve, reject) => {
+const run = (command, args, cwd, environment = env, { timeoutMs } = {}) => new Promise((resolve, reject) => {
   const child = spawn(command, args, { cwd, env: environment, stdio: 'inherit' })
-  child.once('error', reject)
-  child.once('exit', code => code === 0 ? resolve() : reject(new Error(`Packaging step failed (${code})`)))
+  const fail = error => { if (timer) clearTimeout(timer); reject(error) }
+  const timer = timeoutMs ? setTimeout(() => {
+    child.kill('SIGTERM')
+    fail(new Error(`Packaging step timed out after ${Math.round(timeoutMs / 1000)} seconds`))
+  }, timeoutMs) : null
+  child.once('error', fail)
+  child.once('exit', code => {
+    if (timer) clearTimeout(timer)
+    code === 0 ? resolve() : fail(new Error(`Packaging step failed (${code})`))
+  })
 })
 const pnpm = async (args) => { const invocation = desktopPnpmInvocation(appRoot, args); await run(invocation.command, invocation.args, appRoot) }
 
@@ -177,7 +185,11 @@ async function electronVersion() {
  */
 async function resolveElectronDownload() {
   const version = await electronVersion()
-  const resolved = await resolveElectronMirror({ env, version, probe: url => probeDownload(url) })
+  const resolved = await resolveElectronMirror({
+    env, version, platform: process.platform, arch,
+    probe: url => probeDownload(url),
+    probeBinary: url => probeDownload(url),
+  })
   if (resolved.mirror !== undefined) env.ELECTRON_MIRROR = resolved.mirror
   console.log(`Electron ${version ? `v${version}` : '(unknown version)'} from ${resolved.mirror ?? 'the release host'} (${resolved.source})`)
   if (resolved.source === 'no reachable download source') {
@@ -236,6 +248,32 @@ if (process.platform === 'darwin') {
   const relinked = await relinkDarwinLibraries(join(payload, 'node_modules'), { log: message => console.log(message) })
   for (const entry of relinked.patched) digest.update(`native-libraries:${entry.file}:${entry.sha256}`)
 }
+/**
+ * Warm Remotion's headless browser before the app is packaged.
+ *
+ * Without this the first video render downloads ~94 MB from Google storage; on
+ * a blocked network that used to look like a 30-minute render that never
+ * started. A build host that cannot reach it only gets a warning: the app still
+ * has the local-Chrome fallback.
+ */
+async function prepareRemotionBrowser(root) {
+  if (process.env.LWB_SKIP_REMOTION_BROWSER === '1') return
+  const cli = join(root, 'node_modules', '@remotion', 'cli', 'remotion-cli.js')
+  if (!existsSync(cli)) return
+  try {
+    console.log('Preparing the Remotion render browser for the packaged app…')
+    await run(process.execPath, [cli, 'browser', 'ensure'], root, { ...process.env }, { timeoutMs: 5 * 60_000 })
+    console.log('Remotion render browser is ready and will ship inside the payload.')
+  } catch (error) {
+    console.warn(`Could not prepare the Remotion render browser (${error.message}). The first render will try to download it, or use Google Chrome if installed.`)
+  }
+}
+await prepareRemotionBrowser(payload)
+/* A warmed browser changes what the payload can do without changing a single
+   source file. Fold its version into the build id so an already-installed
+   runtime is replaced by one that no longer downloads on first render. */
+const remotionBrowserVersion = join(payload, 'node_modules', '.remotion', 'chrome-headless-shell', 'VERSION')
+if (existsSync(remotionBrowserVersion)) digest.update(`remotion-browser:${readFileSync(remotionBrowserVersion, 'utf8').trim()}`)
 digest.update(await readFile(join(payload, 'package-lock.json')))
 await writeFile(join(payload, 'build.json'), JSON.stringify({
   id: digest.digest('hex').slice(0, 24),

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  AI_DAILY_SOURCE_ID,
   assembleMaterial,
   buildGenerationSteps,
   buildTopicPrompt,
@@ -22,15 +21,23 @@ function signal(id, overrides = {}) {
 
 test('parseTopicInput normalizes the account-scoped contract', () => {
   // An empty request is a valid open generation — angle and sources stay optional.
-  assert.deepEqual(parseTopicInput({}), { angle: null, sourceIds: [], platforms: [], excludeSignalIds: [], accountId: null })
-  assert.deepEqual(parseTopicInput(null), { angle: null, sourceIds: [], platforms: [], excludeSignalIds: [], accountId: null })
-  assert.deepEqual(parseTopicInput({ angle: '避坑角度' }), { angle: '避坑角度', sourceIds: [], platforms: [], excludeSignalIds: [], accountId: null })
+  assert.deepEqual(parseTopicInput({}), { angle: null, sourceIds: [], excludeSignalIds: [], accountId: null })
+  assert.deepEqual(parseTopicInput(null), { angle: null, sourceIds: [], excludeSignalIds: [], accountId: null })
+  assert.deepEqual(parseTopicInput({ angle: '避坑角度' }), { angle: '避坑角度', sourceIds: [], excludeSignalIds: [], accountId: null })
   const accountId = '19141371-91a0-4043-a3df-bc3add45676b'
-  const all = parseTopicInput({ angle: ' A ', sourceIds: ['baidu', 'baidu'], platforms: ['抖音', '抖音'], excludeSignalIds: ['s1'], accountId })
-  assert.deepEqual(all, { angle: 'A', sourceIds: ['baidu'], platforms: ['抖音'], excludeSignalIds: ['s1'], accountId })
+  const all = parseTopicInput({ angle: ' A ', sourceIds: ['baidu', 'baidu'], excludeSignalIds: ['s1'], accountId })
+  assert.deepEqual(all, { angle: 'A', sourceIds: ['baidu'], excludeSignalIds: ['s1'], accountId })
   assert.throws(() => parseTopicInput({ angle: 'x'.repeat(501) }), /长度必须在 1-500/u)
   assert.throws(() => parseTopicInput({ angle: '选题', accountId: 'bad' }), /账号定位标识无效/u)
   assert.throws(() => parseTopicInput({ sourceIds: Array.from({ length: 21 }, (_, i) => `s${i}`) }), /最多包含 20 项/u)
+})
+
+test('parseTopicInput drops the retired AI-daily platform filter instead of honoring it', () => {
+  // The daily report channel is gone; an old client still posting platforms
+  // must not open an unknown dimension, and no request field survives.
+  const parsed = parseTopicInput({ sourceIds: ['baidu'], platforms: ['抖音'] })
+  assert.deepEqual(parsed.sourceIds, ['baidu'])
+  assert.equal('platforms' in parsed, false)
 })
 
 test('parseTopicInput rejects the removed title and signalIds inputs', () => {
@@ -61,8 +68,8 @@ const pool = [
   signal('s1', { sourceId: 'baidu', score: 90, title: '量子芯片突破', summary: '量子芯片团队发布新架构' }),
   signal('s2', { sourceId: '36kr', score: 80, state: 'ignored', title: '被忽略的融资', summary: '某公司融资消息' }),
   signal('s3', { sourceId: '36kr', score: 70, title: '三六氪行业观察', summary: '行业观察报告发布' }),
-  signal('s4', { sourceId: AI_DAILY_SOURCE_ID, score: 60, platform: '抖音', title: '抖音 AI 观察', summary: '日报条目' }),
-  signal('s5', { sourceId: AI_DAILY_SOURCE_ID, score: 55, platform: 'B站', title: 'B站 AI 观察', summary: '日报条目' }),
+  signal('s4', { sourceId: 'weibo-hot', score: 60, platform: '微博', title: '微博热搜观察', summary: '热搜条目' }),
+  signal('s5', { sourceId: 'zhihu-hot', score: 55, platform: '知乎', title: '知乎热榜观察', summary: '热榜条目' }),
 ]
 
 test('assembleMaterial opens the whole active pool when no source is scoped', () => {
@@ -73,23 +80,12 @@ test('assembleMaterial opens the whole active pool when no source is scoped', ()
   assert.ok(!material.signals.some((item) => item.id === 's2'), 'ignored signals must stay out')
 })
 
-test('assembleMaterial scope-filters by non-daily sources', () => {
+test('assembleMaterial scope-filters by source and never leaks sibling sources', () => {
   const material = assembleMaterial(parseTopicInput({ sourceIds: ['baidu'] }), pool)
   assert.deepEqual(material.signals.map((item) => item.id), ['s1'])
-})
-
-test('assembleMaterial keeps AI-daily signals out unless the daily source is scoped', () => {
-  // Selecting only baidu must not leak the two ai-daily signals.
-  const material = assembleMaterial(parseTopicInput({ sourceIds: ['baidu', '36kr'] }), pool)
-  assert.deepEqual(material.signals.map((item) => item.id).sort(), ['s1', 's3'])
-  assert.ok(!material.signals.some((item) => item.sourceId === AI_DAILY_SOURCE_ID))
-})
-
-test('assembleMaterial filters AI-daily signals by platform granularity', () => {
-  const all = assembleMaterial(parseTopicInput({ sourceIds: [AI_DAILY_SOURCE_ID] }), pool)
-  assert.deepEqual(all.signals.map((item) => item.id).sort(), ['s4', 's5'])
-  const douyinOnly = assembleMaterial(parseTopicInput({ sourceIds: [AI_DAILY_SOURCE_ID], platforms: ['抖音'] }), pool)
-  assert.deepEqual(douyinOnly.signals.map((item) => item.id), ['s4'])
+  const pair = assembleMaterial(parseTopicInput({ sourceIds: ['baidu', '36kr'] }), pool)
+  assert.deepEqual(pair.signals.map((item) => item.id).sort(), ['s1', 's3'])
+  assert.ok(!pair.signals.some((item) => item.sourceId === 'weibo-hot'))
 })
 
 test('assembleMaterial drops per-run exclusions', () => {
@@ -122,6 +118,7 @@ test('buildTopicPrompt carries the ordering rule, constraints and honest empty m
   assert.ok(empty.includes('避坑角度'))
   assert.ok(empty.includes('AI 工具垂类'))
   assert.ok(empty.includes('候选按推荐程度从高到低排列'), 'the recommend-first ordering rule must be present')
+  assert.ok(empty.includes('takeaway'), 'each candidate must carry the line the viewer takes away')
   assert.ok(empty.includes('本轮渠道最新信号：无'))
   const scopedInput = parseTopicInput({ angle: '避坑角度', sourceIds: ['baidu'] })
   const withMaterial = buildTopicPrompt({ input: scopedInput, material: assembleMaterial(scopedInput, pool), profile: emptyProfile(), sourceLabels: { baidu: '百度热榜' } })
@@ -130,18 +127,17 @@ test('buildTopicPrompt carries the ordering rule, constraints and honest empty m
   assert.ok(!withMaterial.includes('账号约束'))
 })
 
-test('buildTopicPrompt labels the AI-daily scope by platform', () => {
-  const partial = buildTopicPrompt({ input: parseTopicInput({ sourceIds: [AI_DAILY_SOURCE_ID], platforms: ['抖音', 'B站'] }), material: assembleMaterial(parseTopicInput({ sourceIds: [AI_DAILY_SOURCE_ID] }), pool), profile: emptyProfile(), sourceLabels: {} })
-  assert.ok(partial.includes('AI 内容日报（抖音、B站）'))
-  const whole = buildTopicPrompt({ input: parseTopicInput({ sourceIds: [AI_DAILY_SOURCE_ID] }), material: assembleMaterial(parseTopicInput({ sourceIds: [AI_DAILY_SOURCE_ID] }), pool), profile: emptyProfile(), sourceLabels: {} })
-  assert.ok(whole.includes('AI 内容日报（全部平台）'))
+test('buildTopicPrompt names every selected source by its catalogue label', () => {
+  const scoped = parseTopicInput({ sourceIds: ['baidu', 'weibo-hot'] })
+  const prompt = buildTopicPrompt({ input: scoped, material: assembleMaterial(scoped, pool), profile: emptyProfile(), sourceLabels: { baidu: '百度热榜', 'weibo-hot': '微博热搜' } })
+  assert.ok(prompt.includes('用户圈定的信号源：百度热榜、微博热搜'))
 })
 
 test('normalizeCandidates drops unknown references, caps at five, keeps order and honesty', () => {
   const material = assembleMaterial(parseTopicInput({ sourceIds: ['baidu', '36kr'] }), pool)
   const structured = {
     candidates: [
-      { title: '推荐候选', angle: '角度一', signalIds: ['s1', 's9', 's3'] },
+      { title: '推荐候选', angle: '角度一', contentCore: '先看目录', whyNow: '刚换教材', takeaway: '别急着买教辅', signalIds: ['s1', 's9', 's3'] },
       { title: '候选二' },
       { title: '  ' },
       ...Array.from({ length: 6 }, (_, index) => ({ title: `溢出候选 ${index}` })),
@@ -153,6 +149,9 @@ test('normalizeCandidates drops unknown references, caps at five, keeps order an
   // Index 0 is the recommended pick by contract; unknown s9 is dropped, never invented.
   assert.equal(result.candidates[0].title, '推荐候选')
   assert.deepEqual(result.candidates[0].signalIds, ['s1', 's3'])
+  assert.equal(result.candidates[0].contentCore, '先看目录')
+  assert.equal(result.candidates[0].whyNow, '刚换教材')
+  assert.equal(result.candidates[0].takeaway, '别急着买教辅')
   assert.equal(result.candidates[1].signalIds.length, 0)
   assert.equal(result.requested, 5)
 })
@@ -171,15 +170,15 @@ test('generation steps expose the four audited phases', () => {
 
 test('summarizeInput describes the account-scoped assembly', () => {
   const account = { name: '老傅聊AI' }
-  const scoped = parseTopicInput({ sourceIds: ['baidu', AI_DAILY_SOURCE_ID], platforms: ['抖音', 'B站'] })
+  const scoped = parseTopicInput({ sourceIds: ['baidu', 'weibo-hot'] })
   assert.equal(
     summarizeInput(scoped, assembleMaterial(scoped, pool), account),
-    '账号「老傅聊AI」 + 1 个公开来源 + AI 内容日报（2 个平台） · 最新批次信号 3 条 · 实际覆盖 2 个采集来源',
+    '账号「老傅聊AI」 + 2 个公开来源 · 最新批次信号 2 条 · 实际覆盖 2 个采集来源',
   )
   const general = parseTopicInput({ angle: '开放', excludeSignalIds: ['s1'] })
   assert.equal(
     summarizeInput(general, assembleMaterial(general, pool)),
-    '通用（无账号定位） + 角度 + 排除 1 条 · 最新批次信号 3 条 · 实际覆盖 2 个采集来源',
+    '通用（无账号定位） + 角度 + 排除 1 条 · 最新批次信号 3 条 · 实际覆盖 3 个采集来源',
   )
 })
 
@@ -193,15 +192,15 @@ test('candidate schema stays an object-rooted supported subset', () => {
 
 
 test('topicAttemptPlans removes risk sources one at a time and ends with a signal-free attempt', () => {
-  const plans = topicAttemptPlans(['36kr', 'ai-daily-import', 'weibo-hot', 'infoq'])
+  const plans = topicAttemptPlans(['36kr', 'weibo-hot', 'zhihu-hot', 'infoq'])
   assert.deepEqual(plans.map((plan) => plan.sourceIds), [
-    ['36kr', 'ai-daily-import', 'weibo-hot', 'infoq'],
-    ['36kr', 'weibo-hot', 'infoq'],
+    ['36kr', 'weibo-hot', 'zhihu-hot', 'infoq'],
+    ['36kr', 'zhihu-hot', 'infoq'],
     ['36kr', 'infoq'],
     ['infoq'],
     [],
   ])
-  assert.deepEqual(plans.map((plan) => plan.removedSourceId), [null, 'ai-daily-import', 'weibo-hot', '36kr', null])
+  assert.deepEqual(plans.map((plan) => plan.removedSourceId), [null, 'weibo-hot', 'zhihu-hot', '36kr', null])
   assert.deepEqual(topicAttemptPlans(['36kr']), [
     { index: 0, sourceIds: ['36kr'], removedSourceId: null },
     { index: 1, sourceIds: [], removedSourceId: null },

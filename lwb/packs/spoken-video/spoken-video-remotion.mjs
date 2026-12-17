@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
 
 import { inspectAgentProject } from './spoken-video-preflight.mjs'
+import { BEAT_FAMILIES, buildBeats } from './spoken-video-video-agent.mjs'
 
 const execFileAsync = promisify(execFile)
 const PACK_ROOT = dirname(fileURLToPath(import.meta.url))
@@ -19,6 +20,18 @@ const RENDER_AUDIO_BITRATE_BPS = 128_000
 const RENDER_CONTAINER_OVERHEAD_BPS = 64_000
 const MIN_VIDEO_BITRATE_BPS = 400_000
 const MAX_VIDEO_BITRATE_BPS = 8_000_000
+/**
+ * How long the render browser may take to download before a browser that is
+ * already on this machine is used instead.
+ *
+ * Remotion fetches a Chrome Headless Shell of roughly 94 MB on its first render.
+ * A link that stalls on that host does not fail fast: the CLI retries for half an
+ * hour and the task ends with a raw command line, which is exactly what a user
+ * sees as "the video never renders". A download that works finishes well inside
+ * this budget, so the deadline only ever cuts off a download that would not have
+ * finished during the render anyway.
+ */
+const BROWSER_ENSURE_TIMEOUT_MS = 90 * 1000
 
 function json(value) {
   return `${JSON.stringify(value, null, 2)}\n`
@@ -221,8 +234,11 @@ function deterministicSubtitleSource() {
     '  const active = subtitles.find((cue) => now >= cue.startMs && now < cue.endMs);',
     '  if (!enabled || !active) return null;',
     '  const portrait = orientation === "portrait";',
-    '  return <div style={{position: "absolute", left: portrait ? 72 : 150, right: portrait ? 116 : 150, bottom: portrait ? 430 : 76, display: "flex", justifyContent: "center", pointerEvents: "none", zIndex: 1000}}>',
-    '    <div style={{maxWidth: portrait ? 820 : 1420, padding: portrait ? "16px 26px" : "12px 24px", borderRadius: 8, background: "rgba(8,12,18,.82)", color: "#fff", fontFamily: "PingFang SC, Microsoft YaHei, sans-serif", fontSize: portrait ? 46 : 48, fontWeight: 760, lineHeight: 1.28, textAlign: "center", whiteSpace: "pre-wrap", overflowWrap: "anywhere", textShadow: "0 2px 4px rgba(0,0,0,.8)"}}>{active.text}</div>',
+    '  return <div style={{position: "absolute", inset: 0, pointerEvents: "none", zIndex: 1000}}>',
+    '    <div style={{position: "absolute", left: 0, right: 0, bottom: 0, height: portrait ? 420 : 250, background: "linear-gradient(to top, rgba(0,0,0,.62), rgba(0,0,0,0))"}} />',
+    '    <div style={{position: "absolute", left: portrait ? 90 : 200, right: portrait ? 130 : 200, bottom: portrait ? 430 : 96, display: "flex", justifyContent: "center"}}>',
+    '      <div style={{maxWidth: portrait ? 760 : 1180, color: "#fff", fontFamily: "PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif", fontSize: portrait ? 40 : 42, fontWeight: 650, lineHeight: 1.36, letterSpacing: 0.5, textAlign: "center", whiteSpace: "pre-wrap", overflowWrap: "anywhere", textShadow: "0 2px 8px rgba(0,0,0,.92), 0 0 2px rgba(0,0,0,.9)"}}>{active.text}</div>',
+    '    </div>',
     '  </div>;',
     '};',
     '',
@@ -284,10 +300,11 @@ export async function prepareSpokenVideoAgentProject({ projectRoot, runId, title
   if (!await remotionRendererAvailable()) throw new Error('当前安装未包含 Remotion 渲染器。')
   const projectDir = join(projectRoot, 'media', 'video-agent', runId)
   const srcDir = join(projectDir, 'src')
+  const scenesDir = join(srcDir, 'scenes')
   const publicDir = join(projectDir, 'public')
   const inputsDir = join(projectDir, 'inputs')
   const outputsDir = join(projectDir, 'outputs')
-  await Promise.all([srcDir, publicDir, inputsDir, outputsDir].map((directory) => mkdir(directory, { recursive: true, mode: 0o700 })))
+  await Promise.all([srcDir, scenesDir, publicDir, inputsDir, outputsDir].map((directory) => mkdir(directory, { recursive: true, mode: 0o700 })))
   await ensureAgentDependencies(projectDir)
 
   const audioFileName = `narration${extname(audioPath) || '.wav'}`
@@ -302,6 +319,9 @@ export async function prepareSpokenVideoAgentProject({ projectRoot, runId, title
   const captions = deterministicSubtitleSource()
   const entry = entrySource()
   const creative = creativePlaceholderSource()
+  // Beats are the planning unit: subtitles when present, script sentences
+  // otherwise. The creator answers one intent per beat before writing code.
+  const beats = buildBeats({ cues: subtitles, script, durationSeconds: Math.max(1, Number(durationSeconds) || 1) })
   const props = {
     title,
     script,
@@ -327,16 +347,19 @@ export async function prepareSpokenVideoAgentProject({ projectRoot, runId, title
       backgroundMusicEnabled: Boolean(bgmFileName),
       bgmVolume: props.bgmVolume,
       subtitleRenderer: 'orchestrator-deterministic-srt',
-      editableFiles: ['src/CreativeVideo.tsx'],
+      editableFiles: ['src/CreativeVideo.tsx', 'src/scenes/*.tsx'],
       protectedFiles: ['src/index.ts', 'src/Root.tsx', 'src/DeterministicSrtSubtitles.tsx', 'public/task-props.json', 'scripts/preflight.mjs', 'preflight-manifest.json'],
+      beatFamilies: [...BEAT_FAMILIES],
     },
     inputs: {
       draft: 'inputs/draft.json',
+      beats: 'inputs/beats.json',
       subtitles: subtitleEnabled ? 'inputs/subtitles.srt' : null,
       narration: `inputs/${audioFileName}`,
       backgroundMusic: bgmFileName ? { file: `inputs/${bgmFileName}`, name: backgroundMusic?.name || bgmFileName, volume: props.bgmVolume } : null,
     },
     skillPaths: { remotionBestPractices: 'skills/remotion-best-practices/SKILL.md', contentVideo: 'skills/content-video/SKILL.md' },
+    outputs: { beatPlan: 'outputs/beat-plan.json' },
     commands: { check: 'node scripts/preflight.mjs', still: 'node_modules/.bin/remotion still src/index.ts SpokenVideo outputs/check.png --props public/task-props.json --gl=swiftshader --overwrite', render: 'npm run render', output: 'outputs/final_video.mp4' },
     visualBrief,
   }
@@ -349,6 +372,7 @@ export async function prepareSpokenVideoAgentProject({ projectRoot, runId, title
     writeFile(join(srcDir, 'CreativeVideo.tsx'), creative, { encoding: 'utf8', mode: 0o600 }),
     writeFile(join(publicDir, 'task-props.json'), json(props), { encoding: 'utf8', mode: 0o600 }),
     writeFile(join(inputsDir, 'draft.json'), json({ title, body: script }), { encoding: 'utf8', mode: 0o600 }),
+    writeFile(join(inputsDir, 'beats.json'), json({ schemaVersion: 1, beats }), { encoding: 'utf8', mode: 0o600 }),
     writeFile(join(inputsDir, 'subtitles.srt'), subtitleEnabled ? subtitleSrtText(subtitleSrt, subtitles) : '', { encoding: 'utf8', mode: 0o600 }),
     writeFile(join(projectDir, 'task.json'), json(task), { encoding: 'utf8', mode: 0o600 }),
   ])
@@ -368,6 +392,9 @@ export async function prepareSpokenVideoAgentProject({ projectRoot, runId, title
     projectDir,
     relativeProjectDir: `media/video-agent/${runId}`,
     creativeFile: join(srcDir, 'CreativeVideo.tsx'),
+    scenesDir,
+    beatPlanPath: join(outputsDir, 'beat-plan.json'),
+    beats,
     outputPath: join(outputsDir, 'final_video.mp4'),
     durationSeconds: props.durationSeconds,
     protected: protectedFiles,
@@ -403,17 +430,170 @@ function browserExecutableArgs() {
   return executable ? ['--browser-executable', executable] : []
 }
 
+/** Remotion's own name for this host's browser download. */
+function remotionPlatform() {
+  if (process.platform === 'darwin') return process.arch === 'arm64' ? 'mac-arm64' : 'mac-x64'
+  if (process.platform === 'linux') return process.arch === 'arm64' ? 'linux-arm64' : 'linux64'
+  if (process.platform === 'win32') return 'win64'
+  return null
+}
+
+/** Where Remotion puts the headless shell it downloaded itself. */
+function cachedHeadlessShellPath() {
+  const platform = remotionPlatform()
+  if (!platform) return null
+  const binary = process.platform === 'win32' ? 'chrome-headless-shell.exe' : 'chrome-headless-shell'
+  return join(REMOTION_BROWSER_ROOT, 'chrome-headless-shell', platform, `chrome-headless-shell-${platform}`, binary)
+}
+
+/** Chromium-family browsers Remotion can drive, in the order a user is likely to have them. */
+function localBrowserCandidates() {
+  if (process.platform === 'darwin') {
+    const home = process.env.HOME || ''
+    return [
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      join(home, 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    ]
+  }
+  if (process.platform === 'win32') {
+    const programFiles = process.env.PROGRAMFILES || 'C:\\Program Files'
+    const programFilesX86 = process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)'
+    const localAppData = process.env.LOCALAPPDATA || ''
+    return [
+      join(programFiles, 'Google/Chrome/Application/chrome.exe'),
+      join(programFilesX86, 'Google/Chrome/Application/chrome.exe'),
+      join(localAppData, 'Google/Chrome/Application/chrome.exe'),
+      join(programFiles, 'Microsoft/Edge/Application/msedge.exe'),
+      join(programFilesX86, 'Microsoft/Edge/Application/msedge.exe'),
+    ]
+  }
+  return ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium']
+}
+
+async function localBrowserExecutable() {
+  for (const candidate of localBrowserCandidates()) {
+    const info = await lstat(candidate).catch(() => null)
+    if (info?.isFile()) return candidate
+  }
+  return null
+}
+
+/**
+ * The browser arguments one render should use.
+ *
+ * An explicit `LWB_REMOTION_BROWSER_EXECUTABLE` and an already downloaded headless
+ * shell are both left exactly as they were. Only a render that would have to
+ * download one gets the deadline, and only a download that misses it falls back
+ * to a browser the user already has.
+ *
+ * The download goes into the app's own `node_modules/.remotion`, not into the
+ * task: a task that was set up before the browser existed has no link to it, and
+ * without one every task would download the same 94 MB into its own directory.
+ * @param projectDir - Remotion project the render runs in.
+ * @param options.onProgress - Receives one line per decision, for the run's execution record.
+ * @returns CLI arguments to append to the render command.
+ */
+export async function renderBrowserArgs(projectDir, { onProgress } = {}) {
+  if (process.env.LWB_REMOTION_BROWSER_EXECUTABLE?.trim()) return browserExecutableArgs()
+  const cached = cachedHeadlessShellPath()
+  if (cached && await exists(cached)) return []
+  onProgress?.('正在准备渲染浏览器：首次渲染需要下载 Chrome Headless Shell（约 94 MB）')
+  try {
+    // Remotion resolves its download cache from the nearest `package.json` above
+    // the working directory, so the app root is what puts the browser where the
+    // next task's dependency links will find it.
+    await execFileAsync(REMOTION_CLI, ['browser', 'ensure'], {
+      cwd: dirname(APP_NODE_MODULES), timeout: BROWSER_ENSURE_TIMEOUT_MS, maxBuffer: 1024 * 1024 * 8,
+    })
+  } catch {
+    const local = await localBrowserExecutable()
+    if (!local) {
+      throw new Error(
+        '渲染浏览器不可用：首次渲染需要准备 Chrome Headless Shell（约 94 MB），当前网络没有完成下载，本机也没有可用的 Chrome/Chromium。'
+        + '请检查网络或代理后重试，安装 Google Chrome 后会自动改用本机浏览器，'
+        + '也可以设置 LWB_REMOTION_BROWSER_EXECUTABLE 指向已有的浏览器。',
+      )
+    }
+    onProgress?.(`渲染浏览器下载未完成，改用本机浏览器：${local}`)
+    return ['--browser-executable', local, '--chrome-mode=chrome-for-testing']
+  }
+  const link = join(projectDir, 'node_modules', '.remotion')
+  if (!await exists(link) && await exists(REMOTION_BROWSER_ROOT)) await symlink(REMOTION_BROWSER_ROOT, link, 'dir').catch(() => {})
+  return []
+}
+
+/**
+ * What a failed render should say.
+ *
+ * The CLI reports a failure as `Command failed:` plus the whole command line and
+ * then whatever the last retry printed, so the task card shows a page of paths
+ * instead of the reason. The log keeps the full output; this keeps the sentence.
+ * @param error - The `execFile` rejection.
+ * @param options.localBrowser - Whether this render ran on a browser already installed on this machine.
+ * @returns The error to surface, or a new one that says what happened.
+ */
+function renderFailure(error, { localBrowser = false } = {}) {
+  const output = `${error?.stdout || ''}\n${error?.stderr || ''}\n${error?.message || ''}`
+  const lines = output.split('\n').map(line => line.replace(/\x1b\[[0-9;]*[A-Za-z]/gu, '').trim()).filter(Boolean)
+  const detail = lines.filter(line => !/^Command failed:/u.test(line)).pop() || '没有输出'
+  if (/chrome-headless-shell/iu.test(output) && /(failed|no data|ENOTFOUND|ECONN|ETIMEDOUT|timed out)/iu.test(output)) {
+    return new Error(localBrowser
+      ? `渲染失败：本机浏览器未能完成 Remotion 渲染（${detail}）。`
+      : `渲染浏览器下载失败：Remotion 首次渲染需要联网下载 Chrome Headless Shell（约 94 MB），当前网络没有完成（${detail}）。请检查网络后重试；安装 Google Chrome 后重新提交会自动改用本机浏览器。`)
+  }
+  return new Error(`Remotion 渲染失败：${detail}`)
+}
+
+/**
+ * Pull the frame counter out of Remotion's progress bar.
+ *
+ * The CLI writes an ANSI progress bar with `Rendered 123/4380` and later
+ * `Encoded 123/4380`; the host only needs those two numbers to render a real
+ * progress bar instead of the phase label "正在渲染成片".
+ * @param {string} message - one chunk of CLI output.
+ * @returns {{stage:'render'|'encode',done:number,total:number,percent:number}|null}
+ */
+export function parseRenderProgress(message) {
+  const text = String(message || '')
+    .replace(/\x1b\[[0-9;]*[A-Za-z]/gu, '')
+    .replace(/\r/gu, '\n')
+  const matches = []
+  const pattern = /(Rendered|Rendering|Encoded|Encoding)\s+(?:frames?\s+)?(\d+)\s*\/\s*(\d+)/giu
+  for (const match of text.matchAll(pattern)) {
+    const total = Number(match[3])
+    if (!Number.isFinite(total) || total <= 0) continue
+    matches.push({
+      index: match.index ?? 0,
+      stage: /^Encod/iu.test(match[1]) ? 'encode' : 'render',
+      done: Math.min(total, Math.max(0, Number(match[2]))),
+      total,
+    })
+  }
+  const last = matches.sort((left, right) => left.index - right.index).at(-1)
+  if (!last) return null
+  return {
+    stage: last.stage,
+    done: last.done,
+    total: last.total,
+    percent: Math.max(0, Math.min(100, Number(((last.done / last.total) * 100).toFixed(1)))),
+  }
+}
+
 /** Render the already-authored Agent project through the locally pinned Remotion CLI. */
 export async function renderSpokenVideoAgentProject(workspace, { signal, onProgress } = {}) {
   signal?.throwIfAborted()
   const temporaryOutput = `${workspace.outputPath}.partial.mp4`
   const encoding = remotionEncodingSettings(workspace.durationSeconds)
+  const browserArgs = await renderBrowserArgs(workspace.projectDir, { onProgress })
+  const localBrowser = browserArgs.length > 0 && !process.env.LWB_REMOTION_BROWSER_EXECUTABLE?.trim()
   // Do not abort only the CLI parent and leave renderer descendants writing.
   // An in-progress render keeps its lifecycle lease until the CLI settles;
   // the host's stop deadline blocks data maintenance if that takes too long.
   const rendering = execFileAsync(REMOTION_CLI, [
     'render', join('src', 'index.ts'), 'SpokenVideo', temporaryOutput,
-    '--props', join('public', 'task-props.json'), '--gl=swiftshader', '--overwrite', ...browserExecutableArgs(),
+    '--props', join('public', 'task-props.json'), '--gl=swiftshader', '--overwrite', ...browserArgs,
     '--codec', encoding.codec, '--audio-bitrate', encoding.audioBitrate,
     '--video-bitrate', encoding.videoBitrate, '--x264-preset', encoding.x264Preset,
   ], { cwd: workspace.projectDir, timeout: 30 * 60 * 1000, maxBuffer: 1024 * 1024 * 24 })
@@ -431,7 +611,7 @@ export async function renderSpokenVideoAgentProject(workspace, { signal, onProgr
     await writeFile(join(workspace.projectDir, 'outputs', 'render.log'), `${output.stdout || ''}\n${output.stderr || ''}`, 'utf8')
   } catch (error) {
     await writeFile(join(workspace.projectDir, 'outputs', 'render.log'), `${error.stdout || ''}\n${error.stderr || ''}\n${error.message}`, 'utf8').catch(() => {})
-    throw error
+    throw renderFailure(error, { localBrowser })
   } finally { flushProgress(); await progressTail }
   signal?.throwIfAborted()
   if (!await exists(temporaryOutput)) throw new Error('Remotion 没有生成视频文件。')
@@ -502,10 +682,16 @@ export async function renderSpokenVideoWithRemotion({ projectRoot, runId, audioP
   await writeFile(propsPath, json(props), { encoding: 'utf8', mode: 0o600 })
   await mkdir(dirname(outputPath), { recursive: true, mode: 0o700 })
   const temporaryOutput = `${outputPath}.partial.mp4`
-  await execFileAsync(REMOTION_CLI, [
-    'render', join('src', 'index.ts'), 'SpokenVideo', temporaryOutput,
-    '--props', propsPath, '--gl=swiftshader', '--overwrite', ...browserExecutableArgs(),
-  ], { cwd: projectDir, timeout: 15 * 60 * 1000, maxBuffer: 1024 * 1024 * 12 })
+  const browserArgs = await renderBrowserArgs(projectDir)
+  const localBrowser = browserArgs.length > 0 && !process.env.LWB_REMOTION_BROWSER_EXECUTABLE?.trim()
+  try {
+    await execFileAsync(REMOTION_CLI, [
+      'render', join('src', 'index.ts'), 'SpokenVideo', temporaryOutput,
+      '--props', propsPath, '--gl=swiftshader', '--overwrite', ...browserArgs,
+    ], { cwd: projectDir, timeout: 15 * 60 * 1000, maxBuffer: 1024 * 1024 * 12 })
+  } catch (error) {
+    throw renderFailure(error, { localBrowser })
+  }
   if (!await exists(temporaryOutput)) throw new Error('Remotion 没有生成视频文件。')
   await rename(temporaryOutput, outputPath)
   return {

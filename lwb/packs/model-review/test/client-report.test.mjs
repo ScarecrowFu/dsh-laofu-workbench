@@ -74,6 +74,11 @@ test('the report entry points stay disabled until something is selected', async 
 test('selecting every settled task skips the running one', async () => {
   const pack = reportPack()
   const page = await pack.render('history')
+  const selectAll = () => find(page.tree, { className: 'mr-button' }).filter(node => textOf(node) === '选中全部可勾选')
+  // The first thing a user reaches for has to be reachable: the test harness clicks
+  // through `disabled`, so an earlier version passed here while the button a real
+  // user sees did nothing at all.
+  assert.equal(selectAll()[0].props.disabled, false, 'select-all works before anything is picked')
   await page.click({ text: '选中全部可勾选' })
   assert.match(textOf(find(page.tree, { className: 'mr-pickstats' })[0]), /3\s*已选任务/u)
   // 3 tasks x model names, deduplicated: the fixture models across them are distinct.
@@ -228,7 +233,7 @@ test('exporting downloads the same document the preview showed', async () => {
   await page.click({ text: '导出测评报告' })
   assert.equal(pack.blobs.length, 2)
   assert.equal(pack.blobs[1], previewed, 'preview and export are one document, not two layouts')
-  assert.match(textOf(find(page.tree, { className: 'mr-notice' })[0]), /已导出 1 道题 × 4 个模型的报告/u)
+  assert.match(textOf(find(page.tree, { className: 'mr-notice' })[0]), /已生成 1 道题 × 4 个模型的报告（22\.4 KB）：model-review-report-\d{4}-\d{2}-\d{2}\.html。/u)
 })
 
 test('an empty selection refuses to produce a report', async () => {

@@ -18,6 +18,47 @@ export function mediaErrorMessage(error) {
   return String(error instanceof Error ? error.message : error).replace(/^Error \[[A-Z0-9_]+\]\s*/u, '')
 }
 
+/** Raw bytes for the execution record's "technical details"; never the task-card sentence. */
+export function mediaErrorDetail(error) {
+  const raw = error instanceof Error ? (error.stack || error.message) : String(error ?? '')
+  return raw.slice(0, 8000)
+}
+
+/**
+ * What the task card is allowed to say.
+ *
+ * Two failures used to leak straight into the card: a `Command failed:` from
+ * Remotion (the whole command line, the user's home path, and the English
+ * download retry), and the same text persisted in old records. The full log is
+ * still useful, so it moves to `errorDetail`; the card gets one sentence and one
+ * next step.
+ *
+ * Deliberately conservative: an error that is already a Chinese explanation
+ * (the media host writes many) is returned unchanged. Only command lines,
+ * browser download chatter and machine-only text are rewritten, so the
+ * diagnostics tests keep their cause chain.
+ * @param {unknown} error - Error, stored string, or anything thrown.
+ * @returns {string} one readable sentence.
+ */
+export function humanizeMediaError(error) {
+  const raw = mediaErrorMessage(error).trim()
+  if (!raw) return '媒体任务执行失败，但没有留下原因。请重试，或打开执行详情查看日志。'
+  const browserDownload = /chrome-headless-shell|chrome-for-testing|Downloading\s+https?:\/\/[^\s]*(?:chrome|headless)/iu.test(raw)
+  if (browserDownload) {
+    return '首次渲染需要准备渲染浏览器（约 94 MB），当前网络没有完成下载。请检查网络或代理后重试；安装 Google Chrome 后会自动改用本机浏览器。'
+  }
+  if (/^Command failed:/mu.test(raw)) {
+    if (/remotion/iu.test(raw)) return '视频渲染命令执行失败。请打开执行详情查看日志，或重试；如果反复失败，请检查渲染工程是否正确。'
+    if (/ffmpeg|ffprobe/iu.test(raw)) return '音视频处理命令执行失败。请检查配音、字幕或背景音乐文件后重试。'
+    return '媒体处理命令执行失败。请打开执行详情查看日志，或重试。'
+  }
+  const hasChinese = /[\u4e00-\u9fff]/u.test(raw)
+  if (!hasChinese && /\/(?:Users|home|Applications)\/|[A-Za-z]:\\/u.test(raw)) {
+    return '媒体任务执行失败，错误信息只包含本机路径。请打开执行详情查看日志，或重试。'
+  }
+  return raw.length > 600 ? `${raw.slice(0, 600)}…` : raw
+}
+
 /** 传输失败向下追溯的层数：`fetch failed` → 聚合错误 → 具体 socket 错误，通常 3 层到底。 */
 export const TRANSPORT_CAUSE_DEPTH = 4
 /** 聚合错误里最多展开的候选地址数：Happy Eyeballs 会为每个候选地址各报一条。 */

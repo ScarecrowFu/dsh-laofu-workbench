@@ -137,7 +137,11 @@ window.__ModuleLoader__.load({
       .mr-row-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
       .mr-label{display:block;margin-bottom:6px;color:var(--lwb-muted);font-size:11px;font-weight:800;letter-spacing:.06em}
       .mr-setup-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px;align-items:start}
-      .mr-mgroups{display:grid;align-content:start;gap:6px;min-height:120px;grid-auto-rows:max-content;padding:1px}
+      .mr-mgroups{display:grid;align-content:start;gap:6px;min-height:120px;max-height:420px;overflow:auto;grid-auto-rows:max-content;padding:1px}
+      .mr-mgroup[data-pinned="true"]{border-color:var(--lwb-blue-soft);background:var(--lwb-blue-soft)}
+      .mr-mgroup[data-pinned="true"] .mr-mgroup-head{cursor:default}
+      .mr-mgroup[data-pinned="true"] .mr-mgroup-head b{color:var(--lwb-blue)}
+      .mr-mrow-pinned{width:100%;border:0;text-align:left;font:inherit;cursor:pointer}
       .mr-mgroup{border:1px solid var(--lwb-line);border-radius:8px;overflow:hidden}
       .mr-mgroup-head{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:5px 10px;border:0;background:var(--lwb-page);color:var(--lwb-ink);font:inherit;text-align:left;cursor:pointer}
       .mr-mgroup-head:hover{background:var(--mr-tone-soft)}
@@ -344,12 +348,21 @@ window.__ModuleLoader__.load({
       if (value === null) return '—';
       return `${run.completedAt ? '' : '已用 '}${durationText(value)}`;
     };
-    /** The answer snapshot the store keeps for a settled run, as plain text. */
+    /**
+     * The answer snapshot the store keeps for a settled run, as plain text.
+     *
+     * Only visible text blocks count. A failed turn's last assistant message can
+     * be reasoning + a tool call with no answer at all; counting that reasoning as
+     * 「字数」 made an abandoned attempt look like a 56-character reply.
+     */
     const answerText = answer => {
       const content = answer?.message?.content ?? answer?.content ?? answer?.text;
       if (typeof content === 'string') return content.trim();
       if (!Array.isArray(content)) return '';
-      return content.map(item => typeof item === 'string' ? item : item?.text || '').join('').trim();
+      return content
+        .filter(item => typeof item === 'string' || item?.type === 'text')
+        .map(item => typeof item === 'string' ? item : item.text || '')
+        .join('').trim();
     };
     const answerChars = answer => answerText(answer).length;
     const runModels = task => (task?.runs || []).map(run => run.model?.displayName || run.model?.model || '');
@@ -1094,7 +1107,28 @@ ${closed}
      * the group boundary, the availability of a route and the per-group count.
      * Rows are 34px so twenty models stay a panel, not a wall.
      */
-    function ModelPicker({ groups, selected, onToggle, onClear }) {
+    /** The models this operator actually uses, newest first. */
+    function recentModelsFromTasks(tasks, limit = 6) {
+      const byKey = new Map();
+      for (const task of Array.isArray(tasks) ? tasks : []) {
+        const at = typeof task?.createdAt === 'string' ? task.createdAt : '';
+        for (const run of Array.isArray(task?.runs) ? task.runs : []) {
+          const provider = run?.model?.provider, model = run?.model?.model;
+          if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) continue;
+          const key = `${provider}:${model}`;
+          const entry = byKey.get(key) || { provider, model, displayName: run.model.displayName || model, count: 0, lastAt: '' };
+          entry.count += 1;
+          if (at > entry.lastAt) entry.lastAt = at;
+          if (run.model.displayName) entry.displayName = run.model.displayName;
+          byKey.set(key, entry);
+        }
+      }
+      return [...byKey.values()]
+        .sort((left, right) => String(right.lastAt).localeCompare(String(left.lastAt)) || right.count - left.count)
+        .slice(0, Math.max(0, limit));
+    }
+
+    function ModelPicker({ groups, selected, onToggle, onClear, recent = [] }) {
       const total = groups.reduce((count, group) => count + (group.models || []).length, 0);
       const [query, setQuery] = React.useState('');
       const firstOpen = groups[0]?.id || '';
@@ -1111,6 +1145,38 @@ ${closed}
       const rows = group => (group.models || []).filter(model => !searching ||
         [model.name, model.id, group.name, group.id].filter(Boolean).join(' ').toLowerCase().includes(term));
       const visible = groups.filter(group => searching ? rows(group).length > 0 : true);
+      const row = (group, model) => {
+        const key = modelKey(group.id, model.id);
+        const on = chosen.has(key);
+        return h('label', { key, className: 'mr-mrow', 'data-on': on ? 'true' : 'false' },
+          h('input', { type: 'checkbox', checked: on, onChange: () => onToggle(model, group) }),
+          h('span', { className: 'mr-mrow-main' },
+            h('strong', { title: model.name || model.id }, model.name || model.id),
+            model.name && model.name !== model.id ? h('small', null, model.id) : null),
+          on ? h(Chip, { tone: 'info' }, '已选') : null);
+      };
+      /* The pinned row is a shortcut, not a second checkbox: the catalog still
+         owns the one checkbox per model, so "select all visible" cannot silently
+         select a model twice. */
+      const recentRow = (group, model) => {
+        const key = modelKey(group.id, model.id);
+        const on = chosen.has(key);
+        return h('button', {
+          key: `recent:${key}`, type: 'button', className: 'mr-mrow mr-mrow-pinned', 'data-on': on ? 'true' : 'false',
+          'aria-pressed': on ? 'true' : 'false', onClick: () => onToggle(model, group),
+        },
+        h('span', { className: 'mr-mrow-main' },
+          h('strong', { title: model.name || model.id }, model.name || model.id),
+          h('small', null, group.name || group.id)),
+        on ? h(Chip, { tone: 'info' }, '已选') : h(Chip, { tone: 'neutral' }, '添加'));
+      };
+      /* Pin them by identity, not by name: the same model id can exist on two
+         providers, and the checkbox must toggle the exact catalog entry. */
+      const recentRows = recent.map((entry) => {
+        const group = groups.find(item => item.id === entry.provider);
+        const model = group?.models?.find(item => item.id === entry.model);
+        return group && model ? { group, model } : null;
+      }).filter(Boolean);
       return h('div', { className: 'mr-picker' },
         h('div', { className: 'mr-toolbar-row', style: { justifyContent: 'space-between' } },
           h('span', { className: 'mr-muted' }, `已选 ${selected.length} 个模型`),
@@ -1118,7 +1184,14 @@ ${closed}
             total > 12 ? h('input', { className: 'mr-input', style: { maxWidth: '190px' }, 'aria-label': '搜索模型', placeholder: '搜索模型', value: query, onChange: event => setQuery(event.target.value) }) : null,
             h('button', { className: 'mr-button ghost', type: 'button', disabled: !selected.length, onClick: onClear }, '清空'))),
         visible.length
-          ? h('div', { className: 'mr-mgroups' }, visible.map(group => {
+          ? h('div', { className: 'mr-mgroups' },
+            recentRows.length && !searching ? h('section', { className: 'mr-mgroup', 'data-open': 'true', 'data-pinned': 'true' },
+              h('div', { className: 'mr-mgroup-head' },
+                h('i', { 'aria-hidden': 'true' }),
+                h('b', null, '最近使用'),
+                h('span', { className: 'mr-num' }, `${recentRows.length} 个`)),
+              h('div', { className: 'mr-mgroup-body' }, recentRows.map(({ group, model }) => recentRow(group, model)))) : null,
+            visible.map(group => {
             const models = rows(group);
             const members = (group.models || []).length;
             const picked = (group.models || []).filter(model => chosen.has(modelKey(group.id, model.id))).length;
@@ -1127,16 +1200,7 @@ ${closed}
                 h('i', { 'aria-hidden': 'true' }),
                 h('b', { title: group.name || group.id }, group.name || group.id),
                 h('span', { className: 'mr-num' }, `${members} 个${picked ? ` · 已选 ${picked}` : ''}`)),
-              isOpen(group.id) ? h('div', { className: 'mr-mgroup-body' }, models.map(model => {
-                const key = modelKey(group.id, model.id);
-                const on = chosen.has(key);
-                return h('label', { key, className: 'mr-mrow', 'data-on': on ? 'true' : 'false' },
-                  h('input', { type: 'checkbox', checked: on, onChange: () => onToggle(model, group) }),
-                  h('span', { className: 'mr-mrow-main' },
-                    h('strong', { title: model.name || model.id }, model.name || model.id),
-                    model.name && model.name !== model.id ? h('small', null, model.id) : null),
-                  on ? h(Chip, { tone: 'info' }, '已选') : null);
-              })) : null);
+              isOpen(group.id) ? h('div', { className: 'mr-mgroup-body' }, models.map(model => row(group, model))) : null);
           }))
           : h(Empty, { glyph: '模', title: '没有匹配的模型', copy: '换个关键词，或在「设置 → 模型」中检查模型服务配置。' }));
     }
@@ -1523,6 +1587,9 @@ ${closed}
       // DSH account routes return no models until signed in; API routes carry
       // selectable=false when their configured credential is unavailable.
       const groups = (data.value?.models || []).filter(group => group.selectable !== false && group.models?.length > 0);
+      /* Pin the models this operator has actually run, so a 30-model catalog
+         does not bury the three that are used every week. */
+      const recent = React.useMemo(() => recentModelsFromTasks(data.value?.tasks), [data.value?.tasks]);
       // One flat view of the catalog, for validating and restoring a selection
       // handed over from another page. Rendering always uses the grouped form.
       const options = groups.flatMap(group => (group.models || []).map(model => ({
@@ -1659,7 +1726,7 @@ ${closed}
               h('div', { className: 'mr-picker' },
                 h('span', { className: 'mr-label' }, '② 选择模型'),
                 groups.length
-                  ? h(ModelPicker, { groups, selected, onToggle: toggle, onClear: () => setSelected([]) })
+                  ? h(ModelPicker, { groups, selected, onToggle: toggle, onClear: () => setSelected([]), recent })
                   : h(Empty, { glyph: '模', title: '没有可用模型', copy: '请在「设置 → 模型」中完成模型服务配置后刷新。' })))),
           h('div', { className: 'mr-startbar' },
             h('div', { className: 'mr-startbar-main' },
@@ -1759,6 +1826,7 @@ ${closed}
       const pageRef = React.useRef(null);
       useViewportFill(listRef, pageRef, (data.busy || !filtered.length) ? 'no-list' : 'list');
       const settledTask = task => (task.runs || []).every(run => ['succeeded', 'failed', 'cancelled'].includes(run.status));
+      const selectableTasks = all.filter(settledTask);
       const pickedTasks = all.filter(task => picked.has(task.id));
       const pickedModels = [...new Set(pickedTasks.flatMap(task => runModels(task)))];
       const togglePick = id => setPicked(previous => {
@@ -1827,7 +1895,9 @@ ${closed}
           // released on the next tick — never on a long timer, which would hold the
           // document (and in a test runner, the whole process) alive for nothing.
           setTimeout(() => URL.revokeObjectURL(url), 0);
-          setNotice(`已导出 ${report.tasks} 道题 × ${report.models} 个模型的报告（${bytesText(report.bytes)}）。`);
+          // The file exists once the browser has taken the blob; where it lands is the
+          // save dialog's answer, which this page never hears.
+          setNotice(`已生成 ${report.tasks} 道题 × ${report.models} 个模型的报告（${bytesText(report.bytes)}）：${link.download}。`);
         } catch (error) { setNotice(error.message); } finally { setReportBusy(false); }
       };
       /** The same document, shown in place instead of saved: one code path, one layout. */
@@ -1887,7 +1957,7 @@ ${closed}
         link.download = `model-review-${task.id.slice(0, 8)}.md`;
         link.click();
         URL.revokeObjectURL(url);
-        setNotice('已导出这次测评的 Markdown 记录。');
+        setNotice(`已生成这次测评的 Markdown 记录：${link.download}。`);
       };
       const statBar = h(StatBar, { items: [
         { label: '测评', value: all.length, tone: 'tone' },
@@ -1933,8 +2003,11 @@ ${closed}
           : '勾选「已结束」的任务即可生成报告；含失败模型的任务也可以选。'),
         h('div', { className: 'mr-actions' },
           h('button', {
-            className: 'mr-button ghost', type: 'button', disabled: !pickedTasks.length || reportBusy,
-            onClick: () => setPicked(new Set(all.filter(task => settledTask(task)).map(task => task.id))),
+            // Selecting everything is the first thing a user reaches for, so it stays
+            // available while nothing is picked yet; only a list with no settled task
+            // has nothing to select.
+            className: 'mr-button ghost', type: 'button', disabled: !selectableTasks.length || reportBusy,
+            onClick: () => setPicked(new Set(selectableTasks.map(task => task.id))),
           }, '选中全部可勾选'),
           h('button', { className: 'mr-button ghost', type: 'button', disabled: !pickedTasks.length || reportBusy, onClick: () => setPicked(new Set()) }, '清空'),
           h('button', { className: 'mr-button', type: 'button', disabled: !pickedTasks.length || reportBusy, onClick: viewReport }, reportBusy ? '生成中…' : '在工作台内查看'),

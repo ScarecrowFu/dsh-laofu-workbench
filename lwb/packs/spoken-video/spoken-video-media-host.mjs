@@ -31,19 +31,23 @@ import {
 import { appendDshSessionTrace, dshChildStarted, ensureDshTrace, projectDshSessionEvent, startDshTraceSession } from './spoken-video-dsh-trace.mjs'
 import {
   inspectSpokenVideoAgentProject,
+  parseRenderProgress,
   prepareSpokenVideoAgentProject,
   remotionRendererAvailable,
   renderSpokenVideoAgentProject,
 } from './spoken-video-remotion.mjs'
-import { validateSrt } from './spoken-video-subtitles.mjs'
+import { proofreadSrt, SUBTITLE_STYLE, segmentSrt, subtitleMetrics as measureSubtitles, subtitleScriptMismatches, subtitleStyleIssues, validateSrt } from './spoken-video-subtitles.mjs'
 import { buildVideoCreatorPrompt, buildVideoCreatorRepairPrompt, buildVideoEditorialRepairPrompt, buildVideoReviewerPrompt, normalizeVideoReview, VIDEO_REVIEW_SCHEMA } from './spoken-video-video-agent.mjs'
 import {
   BAILIAN_ASR_SAMPLE_RATE,
+  beatTimestamps,
   closeSocket,
   commandError,
   delay,
   execFileAsync,
+  extractFramesAt,
   extractVideoReviewFrames,
+  measureBeatVariation,
   ffmpegConcatEntry,
   ffmpegSubtitleFilter,
   measureVisualVariation,
@@ -56,6 +60,8 @@ import {
 } from './spoken-video-media-audio.mjs'
 import {
   fail,
+  humanizeMediaError,
+  mediaErrorDetail,
   mediaErrorMessage,
   providerFailure,
   retryableUpload,
@@ -103,6 +109,34 @@ const BAILIAN_TTS_RETRY_DELAY_MS = 800
 /** 分段缓存的保留时间：失败任务留下的段只在这段时间内可复用，之后由下次运行清掉。 */
 const VOICEOVER_SEGMENT_TTL_MS = 24 * 60 * 60 * 1000
 const VIDEO_EDITORIAL_REPAIR_MAX_ATTEMPTS = 2
+/**
+ * A baseline, not a promise.
+ *
+ * The visual creator owns most of the wall clock (measured: 19–34 minutes for
+ * the first attempt, 9–20 minutes per repair). The card shows "used" always and
+ * an estimate only as a range, so a slow model is visible immediately instead
+ * of hiding behind a phase label.
+ */
+const VIDEO_STAGE_EXPECTED_MS = Object.freeze({
+  preparing: 10_000,
+  directing: 20 * 60_000,
+  preflight: 60_000,
+  rendering: 3 * 60_000,
+  'technical-qc': 3 * 60_000,
+  'editorial-review': 5 * 60_000,
+  'editorial-repair': 15 * 60_000,
+  committing: 10_000,
+})
+const VIDEO_STAGE_LABELS = Object.freeze({
+  preparing: '准备素材',
+  directing: 'AI 视觉创作',
+  preflight: '工程预检',
+  rendering: '渲染成片',
+  'technical-qc': '技术质检',
+  'editorial-review': '独立审片',
+  'editorial-repair': '定向修复',
+  committing: '提交成片',
+})
 const PACK_ROOT = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_VOICE_FILE = join(PACK_ROOT, DEFAULT_VOICE_PROFILE.file)
 const AUDIO_TASKS_FILE = 'audio-tasks.json'
@@ -308,7 +342,156 @@ async function writeAudioTasks(root, value) {
   await writeJson(join(root, AUDIO_TASKS_FILE), audioTasksFile(value))
 }
 
-function runSummary(run) {
+/**
+ * 已保存的参考音频索引。
+ *
+ * 文件本来就落在 `voice-references/` 里（每次任务再冻结一份到
+ * `audio-media/references/<taskId>`），但没有它就没有「上次那段声音」这个入口：
+ * 页面状态一刷新，用户只能重新挑文件。索引只记元数据与平台音色绑定，音频本体
+ * 仍是普通文件——删掉索引不会损坏任何已完成的配音。
+ */
+export const VOICE_LIBRARY_FILE = 'voice-references/index.json'
+export const VOICE_LIBRARY_LIMIT = 50
+const VOICE_REFERENCE_ID = /^[a-f0-9]{32}$/u
+const VOICE_REFERENCE_FILE = /^voice-references\/[a-f0-9]{32}\.(?:mp3|wav|m4a|ogg)$/u
+
+function voiceLibraryEntry(value) {
+  if (!value || typeof value !== 'object') return null
+  if (typeof value.id !== 'string' || !VOICE_REFERENCE_ID.test(value.id)) return null
+  if (typeof value.file !== 'string' || !VOICE_REFERENCE_FILE.test(value.file)) return null
+  return {
+    id: value.id,
+    file: value.file,
+    name: typeof value.name === 'string' && value.name.trim() ? value.name.trim().slice(0, 255) : `${value.id}.音频`,
+    mediaType: typeof value.mediaType === 'string' ? value.mediaType : 'audio/wav',
+    bytes: Number.isFinite(value.bytes) ? value.bytes : 0,
+    durationSeconds: Number.isFinite(value.durationSeconds) ? value.durationSeconds : 0,
+    sha256: typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(value.sha256) ? value.sha256 : null,
+    createdAt: typeof value.createdAt === 'string' ? value.createdAt : new Date(0).toISOString(),
+    lastUsedAt: typeof value.lastUsedAt === 'string' ? value.lastUsedAt : null,
+    voices: value.voices && typeof value.voices === 'object' && !Array.isArray(value.voices) ? value.voices : {},
+  }
+}
+
+function voiceLibraryState(value) {
+  const entries = Array.isArray(value?.entries) ? value.entries : []
+  return { schemaVersion: 1, entries: entries.map(voiceLibraryEntry).filter(Boolean).slice(-VOICE_LIBRARY_LIMIT) }
+}
+
+async function readVoiceLibrary(root) {
+  return voiceLibraryState(await readJson(join(root, VOICE_LIBRARY_FILE), { schemaVersion: 1, entries: [] }))
+}
+
+async function writeVoiceLibrary(root, value) {
+  await writeJson(join(root, VOICE_LIBRARY_FILE), voiceLibraryState(value))
+}
+
+function voiceReferenceId(value) {
+  const id = text(value, '参考音频标识', 32).toLowerCase()
+  if (!VOICE_REFERENCE_ID.test(id)) fail('SPOKEN_VIDEO_MEDIA_INVALID_INPUT', '参考音频标识无效。')
+  return id
+}
+
+/** What the browser may see: metadata plus bindings, never the absolute path. */
+function voiceLibraryView(entry) {
+  return {
+    id: entry.id,
+    file: entry.file,
+    name: entry.name,
+    mediaType: entry.mediaType,
+    bytes: entry.bytes,
+    durationSeconds: entry.durationSeconds,
+    createdAt: entry.createdAt,
+    lastUsedAt: entry.lastUsedAt,
+    voices: entry.voices,
+  }
+}
+
+function timestampOrNull(value) {
+  const parsed = Date.parse(value || '')
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function elapsedBetween(start, end = Date.now()) {
+  return start === null ? null : Math.max(0, end - start)
+}
+
+/**
+ * The live numbers the task card needs, without the full source snapshot or QC
+ * report. `stages` keeps the attempt that is running now; `elapsedMs` is for the
+ * whole task; `review` is where the three-round loop currently stands.
+ */
+export function videoProgressSummary(run, now = Date.now()) {
+  const pipeline = run.pipeline && typeof run.pipeline === 'object' ? run.pipeline : {}
+  const phase = typeof run.phase === 'string' ? run.phase : null
+  const startedAt = timestampOrNull(run.startedAt || run.createdAt)
+  const finishedAt = run.status === 'running' ? now : timestampOrNull(run.completedAt) ?? now
+  const phaseStartedAt = timestampOrNull(pipeline.phaseStartedAt || pipeline.stages?.[phase]?.startedAt)
+  const stages = Object.entries(pipeline.stages && typeof pipeline.stages === 'object' ? pipeline.stages : {})
+    .map(([id, stage]) => {
+      const start = timestampOrNull(stage?.startedAt)
+        const end = stage?.status === 'running' ? finishedAt : timestampOrNull(stage?.completedAt) ?? finishedAt
+      return {
+        id,
+        label: VIDEO_STAGE_LABELS[id] || id,
+        status: stage?.status || 'pending',
+        attempt: Number.isInteger(stage?.attempt) ? stage.attempt : 1,
+        startedAt: stage?.startedAt || null,
+        completedAt: stage?.completedAt || null,
+        elapsedMs: elapsedBetween(start, end),
+      }
+    })
+    .sort((left, right) => String(left.startedAt || '').localeCompare(String(right.startedAt || '')))
+  const repair = pipeline.editorialRepair && typeof pipeline.editorialRepair === 'object' ? pipeline.editorialRepair : null
+  const history = Array.isArray(repair?.history) ? repair.history : []
+  const lastReview = history.at(-1) || null
+  const review = repair ? {
+    round: Math.min((Number.isInteger(repair.attempts) ? repair.attempts : 0) + 1, (Number.isInteger(repair.maxAttempts) ? repair.maxAttempts : VIDEO_EDITORIAL_REPAIR_MAX_ATTEMPTS) + 1),
+    total: (Number.isInteger(repair.maxAttempts) ? repair.maxAttempts : VIDEO_EDITORIAL_REPAIR_MAX_ATTEMPTS) + 1,
+    lastScore: Number.isFinite(lastReview?.score) ? lastReview.score : null,
+    lastPassed: typeof lastReview?.passed === 'boolean' ? lastReview.passed : null,
+    attempts: history.length,
+  } : null
+  const render = pipeline.render && typeof pipeline.render === 'object' ? pipeline.render : null
+  const expectedTotalMs = VIDEO_STAGE_EXPECTED_MS.directing
+    + (VIDEO_EDITORIAL_REPAIR_MAX_ATTEMPTS + 1) * (VIDEO_STAGE_EXPECTED_MS.rendering + VIDEO_STAGE_EXPECTED_MS['technical-qc'] + VIDEO_STAGE_EXPECTED_MS['editorial-review'])
+    + VIDEO_EDITORIAL_REPAIR_MAX_ATTEMPTS * VIDEO_STAGE_EXPECTED_MS['editorial-repair']
+    + VIDEO_STAGE_EXPECTED_MS.preparing + VIDEO_STAGE_EXPECTED_MS.preflight + VIDEO_STAGE_EXPECTED_MS.committing
+  const totalElapsed = elapsedBetween(startedAt, finishedAt) ?? 0
+  const phaseExpectedMs = phase ? VIDEO_STAGE_EXPECTED_MS[phase] ?? null : null
+  const phaseElapsedMs = elapsedBetween(phaseStartedAt, finishedAt)
+  return {
+    status: run.status,
+    phase,
+    startedAt: run.startedAt || run.createdAt || null,
+    elapsedMs: totalElapsed,
+    phaseStartedAt: pipeline.phaseStartedAt || pipeline.stages?.[phase]?.startedAt || null,
+    phaseElapsedMs,
+    stages,
+    render: render ? {
+      done: Number.isFinite(render.done) ? render.done : null,
+      total: Number.isFinite(render.total) ? render.total : null,
+      percent: Number.isFinite(render.percent) ? Math.max(0, Math.min(100, render.percent)) : null,
+      stage: typeof render.stage === 'string' ? render.stage : null,
+      at: render.at || null,
+    } : null,
+    review,
+    activity: pipeline.activity && typeof pipeline.activity === 'object' ? {
+      label: typeof pipeline.activity.label === 'string' ? pipeline.activity.label : null,
+      detail: typeof pipeline.activity.detail === 'string' ? pipeline.activity.detail : null,
+      at: pipeline.activity.at || null,
+    } : null,
+    estimate: {
+      expectedTotalMs,
+      remainingMs: run.status === 'running' ? Math.max(0, expectedTotalMs - totalElapsed) : 0,
+      phaseExpectedMs,
+      phaseRemainingMs: phaseExpectedMs === null || phaseElapsedMs === null ? null : Math.max(0, phaseExpectedMs - phaseElapsedMs),
+      source: 'baseline',
+    },
+  }
+}
+
+export function runSummary(run) {
   return {
     id: run.id,
     type: run.type,
@@ -319,7 +502,11 @@ function runSummary(run) {
     startedAt: run.startedAt || null,
     completedAt: run.completedAt || null,
     phase: run.phase || null,
-    error: run.error || null,
+    /* Old records can still hold `Command failed: …`. The durable log keeps the
+       raw text in `errorDetail`; the card always gets a readable sentence. */
+    error: run.error ? humanizeMediaError(run.error) : null,
+    errorDetail: run.error && humanizeMediaError(run.error) !== run.error ? String(run.error).slice(0, 8000) : null,
+    progress: run.type === 'video' ? videoProgressSummary(run) : null,
     result: run.result || null,
     pipeline: run.type === 'video' && run.pipeline && typeof run.pipeline === 'object' ? run.pipeline : null,
     input: run.input ? {
@@ -749,11 +936,32 @@ export class SpokenVideoMediaHost {
     return this.connection()
   }
 
+  /**
+   * 上传参考音频，并放进已保存的音色素材库。
+   *
+   * 同一段音频（按内容 sha256）只保存一条：用户再传一次不该多出一个条目、更不该
+   * 在账号里多复刻一份音色。命中时刷新 `lastUsedAt` 直接返回，界面照常选中它。
+   */
   async uploadVoiceReference(agent, request) {
     const input = object(request, '参考音频上传请求')
     const format = voiceReferenceFormat(input.name, input.mediaType)
     const audio = decodeVoiceReference(input.data)
     const root = await audioTasksRootFor(agent)
+    const digest = createHash('sha256').update(audio).digest('hex')
+    const library = await readVoiceLibrary(root)
+    const existing = library.entries.find((entry) => entry.sha256 === digest)
+    if (existing) {
+      const target = await safeMediaTarget(root, existing.file, '参考音频').catch(() => null)
+      const info = target ? await lstat(target).catch(() => null) : null
+      if (info?.isFile() && !info.isSymbolicLink()) {
+        const refreshed = { ...existing, lastUsedAt: new Date().toISOString() }
+        await writeVoiceLibrary(root, { ...library, entries: library.entries.map((entry) => (entry.id === existing.id ? refreshed : entry)) })
+        return { ...voiceLibraryView(refreshed), reused: true }
+      }
+    }
+    if (library.entries.length >= VOICE_LIBRARY_LIMIT) {
+      fail('SPOKEN_VIDEO_MEDIA_INVALID_INPUT', `参考音频最多保存 ${VOICE_LIBRARY_LIMIT} 条，请先删除不用的条目。`)
+    }
     const id = requestId()
     const file = `voice-references/${id}.${format.extension}`
     const target = await safeMediaTarget(root, file, '参考音频', true)
@@ -767,18 +975,329 @@ export class SpokenVideoMediaHost {
       }
       const durationProblem = voiceReferenceDurationError(probe.durationSeconds, '参考音频')
       if (durationProblem) fail('SPOKEN_VIDEO_MEDIA_FILE_INVALID', durationProblem)
-      return {
+      const now = new Date().toISOString()
+      const entry = {
         id,
         file,
         name: format.originalName,
         mediaType: format.mediaType,
         bytes: audio.length,
         durationSeconds: probe.durationSeconds,
+        sha256: digest,
+        createdAt: now,
+        lastUsedAt: now,
+        voices: {},
       }
+      await writeVoiceLibrary(root, { ...library, entries: [...library.entries, entry] })
+      return voiceLibraryView(entry)
     } catch (error) {
       await unlink(target).catch(() => {})
       throw error
     }
+  }
+
+  /** The saved reference recordings, newest last. Files that vanished are skipped. */
+  async listVoiceReferences(agent) {
+    const root = await audioTasksRootFor(agent)
+    const library = await this.#adoptVoiceReferences(root, await readVoiceLibrary(root))
+    const entries = []
+    for (const entry of library.entries) {
+      const target = await safeMediaTarget(root, entry.file, '参考音频').catch(() => null)
+      const info = target ? await lstat(target).catch(() => null) : null
+      if (!info?.isFile() || info.isSymbolicLink()) continue
+      entries.push(voiceLibraryView(entry))
+    }
+    return { entries, limit: VOICE_LIBRARY_LIMIT }
+  }
+
+  /**
+   * 把「索引之前就存在」的参考音频收进来。
+   *
+   * 索引是后加的，旧版本已经写在 `voice-references/` 里的文件没有元数据。直接
+   * 忽略它们会让用户以为文件丢了；这里在首次列出时补一条（名字用短 id），
+   * 只需要一次 ffprobe 和一次哈希，之后就走正常索引。
+   */
+  async #adoptVoiceReferences(root, library) {
+    const known = new Set(library.entries.map((entry) => entry.file))
+    let names = []
+    try { names = await readdir(join(root, 'voice-references')) } catch { names = [] }
+    const orphans = names
+      .filter((name) => VOICE_REFERENCE_FILE.test(`voice-references/${name}`) && !known.has(`voice-references/${name}`))
+      .slice(0, 20)
+    if (!orphans.length) return library
+    const entries = [...library.entries]
+    for (const name of orphans) {
+      const id = name.replace(/\.[a-z0-9]+$/iu, '')
+      if (!VOICE_REFERENCE_ID.test(id)) continue
+      const file = `voice-references/${name}`
+      const target = await safeMediaTarget(root, file, '参考音频').catch(() => null)
+      if (!target) continue
+      const info = await lstat(target).catch(() => null)
+      if (!info?.isFile() || info.isSymbolicLink()) continue
+      const audio = await readFile(target).catch(() => null)
+      if (!audio) continue
+      const probe = await this.#probe(target).catch(() => null)
+      if (!probe?.hasAudio || !probe.durationSeconds) continue
+      entries.push({
+        id,
+        file,
+        name: `参考音频 ${id.slice(0, 6)}`,
+        mediaType: mediaTypeForFormat(extname(name).slice(1).toLowerCase()),
+        bytes: audio.length,
+        durationSeconds: probe.durationSeconds,
+        sha256: createHash('sha256').update(audio).digest('hex'),
+        createdAt: typeof info.birthtime?.toISOString === 'function' ? info.birthtime.toISOString() : new Date().toISOString(),
+        lastUsedAt: null,
+        voices: {},
+      })
+    }
+    if (entries.length === library.entries.length) return library
+    const next = { ...library, entries }
+    await writeVoiceLibrary(root, next)
+    return next
+  }
+
+  async renameVoiceReference(agent, request) {
+    const input = object(request, '参考音频重命名请求')
+    const id = voiceReferenceId(input.id)
+    const name = text(input.name, '参考音频名称', 120)
+    const root = await audioTasksRootFor(agent)
+    const library = await readVoiceLibrary(root)
+    const entry = library.entries.find((item) => item.id === id)
+    if (!entry) fail('SPOKEN_VIDEO_NOT_FOUND', '参考音频不存在。')
+    const updated = { ...entry, name }
+    await writeVoiceLibrary(root, { ...library, entries: library.entries.map((item) => (item.id === id ? updated : item)) })
+    return voiceLibraryView(updated)
+  }
+
+  /**
+   * 删除一条已保存的参考音频。
+   *
+   * 默认连同它在 LWB 账号里复刻的音色一起删除，否则删掉文件后那个音色会变成
+   * 一个再也对不上素材、却仍占着配额的孤儿。远端删除失败不回滚本地删除，只把
+   * 失败原因带回界面——素材本来就已经不在用，留着音色比留着坏状态更糟。
+   */
+  async deleteVoiceReference(agent, request) {
+    const input = object(request, '参考音频删除请求')
+    const id = voiceReferenceId(input.id)
+    const root = await audioTasksRootFor(agent)
+    const library = await readVoiceLibrary(root)
+    const entry = library.entries.find((item) => item.id === id)
+    if (!entry) fail('SPOKEN_VIDEO_NOT_FOUND', '参考音频不存在。')
+    const voices = Object.values(entry.voices || {}).filter((voice) => voice && typeof voice.voiceId === 'string')
+    await writeVoiceLibrary(root, { ...library, entries: library.entries.filter((item) => item.id !== id) })
+    const target = await safeMediaTarget(root, entry.file, '参考音频').catch(() => null)
+    if (target) await unlink(target).catch(() => {})
+    const removed = []
+    if (input.deleteVoices !== false && voices.length) {
+      for (const voice of voices) {
+        try {
+          await this.deleteLwbVoice(agent, { voiceId: voice.voiceId })
+          removed.push(voice.voiceId)
+        } catch (error) {
+          // The voice list still shows it, so the user can retry from there.
+          removed.push(null)
+        }
+      }
+    }
+    return { deleted: true, removedVoices: removed.filter(Boolean).length, voiceErrors: removed.filter((value) => value === null).length }
+  }
+
+  /**
+   * 账号音色列表：平台预置 + 自己的音色，带配额。
+   *
+   * 旧宿主（不认识 `/api/v2/voices`）与未登录账号都答 `supported: false`，而不是
+   * 抛错：音色库是增益功能，缺了它页面仍要能用本机参考音频配音。
+   */
+  async lwbVoices(agent) {
+    const config = mediaServiceConfig(this.environment)
+    const opened = await this.#openTtsService({ optional: true })
+    const blank = { supported: false, reason: opened.reason, model: config.lwbTtsModel, voices: [], quota: null }
+    if (!opened.service) return blank
+    let data
+    try {
+      data = await this.#serviceJson(opened.service, `${ATS_V2.voices}?model=${encodeURIComponent(config.lwbTtsModel)}`, { method: 'GET' }, 'LWB 音色列表')
+    } catch (error) {
+      if (String(error?.code || '') === 'LWB_ATS_SERVICE_SCOPE' || Number(error?.status) === 404) {
+        return { ...blank, reason: '当前服务端版本还不提供音色库。' }
+      }
+      throw error
+    }
+    const model = typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : config.lwbTtsModel
+    const bindings = new Map()
+    try {
+      const root = await audioTasksRootFor(agent)
+      const library = await readVoiceLibrary(root)
+      const listed = new Set((Array.isArray(data?.voices) ? data.voices : []).map((voice) => voice?.voice_id).filter((id) => typeof id === 'string'))
+      // Drop bindings for this model that the account no longer has (deleted on
+      // another device). Other models are left alone: their voices are not in
+      // this response, and dropping them would lose working bindings.
+      let changed = false
+      const entries = library.entries.map((entry) => {
+        const binding = entry.voices?.[model]
+        if (!binding?.voiceId || listed.has(binding.voiceId)) return entry
+        changed = true
+        return { ...entry, voices: Object.fromEntries(Object.entries(entry.voices).filter(([key]) => key !== model)) }
+      })
+      if (changed) await writeVoiceLibrary(root, { ...library, entries })
+      for (const entry of entries) {
+        for (const binding of Object.values(entry.voices || {})) {
+          if (binding && typeof binding.voiceId === 'string') bindings.set(binding.voiceId, entry.id)
+        }
+      }
+    } catch {
+      // A broken library index must not hide the account's voices.
+    }
+    const voices = (Array.isArray(data?.voices) ? data.voices : [])
+      .map((voice) => {
+        const voiceId = typeof voice?.voice_id === 'string' ? voice.voice_id : typeof voice?.voiceId === 'string' ? voice.voiceId : ''
+        if (!voiceId) return null
+        return {
+          voiceId,
+          displayName: String(voice.display_name || voice.displayName || voiceId).slice(0, 160),
+          model: String(voice.model || model),
+          status: String(voice.status || 'unknown'),
+          mine: voice.mine === true,
+          shared: voice.shared === true,
+          isDefault: voice.default === true,
+          libraryEntryId: bindings.get(voiceId) || null,
+        }
+      })
+      .filter(Boolean)
+    return { supported: true, reason: null, model, quota: data?.quota && typeof data.quota === 'object' ? data.quota : null, voices }
+  }
+
+  /**
+   * 把一条本机参考音频复刻成账号音色，只需一次；之后合成直接用 voice_id。
+   *
+   * 幂等：同一条目、同一模型已经有音色时直接返回既有绑定，不再调上游——否则双击
+   * 或重试会在账号里多占一个名额（ATS 只按上游返回的 voice_id 去重，不按内容）。
+   */
+  async createLwbVoice(agent, request) {
+    const input = object(request, '账号音色创建请求')
+    const id = voiceReferenceId(input.id ?? input.entryId)
+    if (input.consent !== true) fail('SPOKEN_VIDEO_MEDIA_INVALID_INPUT', '保存账号音色前必须确认声音授权。')
+    const root = await audioTasksRootFor(agent)
+    const library = await readVoiceLibrary(root)
+    const entry = library.entries.find((item) => item.id === id)
+    if (!entry) fail('SPOKEN_VIDEO_NOT_FOUND', '参考音频不存在，请重新上传。')
+    const config = mediaServiceConfig(this.environment)
+    const model = config.lwbTtsModel
+    const existing = entry.voices?.[model]
+    if (existing?.voiceId) {
+      return { entry: voiceLibraryView(entry), voice: { ...existing, displayName: entry.name }, existing: true }
+    }
+    const opened = await this.#openTtsService()
+    const service = opened.service
+    const reference = await this.#uploadedVoiceReference(
+      root,
+      { id: entry.id, file: entry.file, name: entry.name, mediaType: entry.mediaType },
+      VOICE_REFERENCE_FILE,
+      '参考音频',
+    )
+    const uploaded = await this.#lwbUploadAudioWithService(service, reference.audio, extname(entry.file).slice(1).toLowerCase() || 'wav', 'LWB 音色参考音频')
+    const assetId = uploaded.assetId
+    const name = (typeof input.name === 'string' && input.name.trim() ? text(input.name, '音色名称', 64) : entry.name).slice(0, 64)
+    const created = await this.#serviceJson(service, ATS_V2.voices, {
+      method: 'POST',
+      body: JSON.stringify({
+        display_name: name,
+        target_model: model,
+        reference_audio_asset_id: assetId,
+        consent_accepted: true,
+        language_hints: ['zh'],
+        max_prompt_audio_length: VOICE_REFERENCE_MAX_SECONDS,
+      }),
+    }, 'LWB 音色创建')
+    const voiceId = stringAt(created, ['voice_id'], ['voiceId'])
+    if (!voiceId) fail('SPOKEN_VIDEO_MEDIA_SERVICE_FAILED', 'LWB 音色创建没有返回音色标识。')
+    const binding = {
+      voiceId,
+      userId: service.userId || null,
+      model,
+      status: typeof created?.status === 'string' ? created.status : 'deploying',
+      createdAt: new Date().toISOString(),
+    }
+    const updated = { ...entry, voices: { ...(entry.voices || {}), [model]: binding } }
+    await writeVoiceLibrary(root, { ...library, entries: library.entries.map((item) => (item.id === id ? updated : item)) })
+    return { entry: voiceLibraryView(updated), voice: { ...binding, displayName: name }, existing: false }
+  }
+
+  async deleteLwbVoice(agent, request) {
+    const input = object(request, '账号音色删除请求')
+    const voiceId = text(input.voiceId, '音色标识', 160)
+    const opened = await this.#openTtsService()
+    await this.#serviceJson(opened.service, ATS_V2.voice(voiceId), { method: 'DELETE' }, 'LWB 音色删除')
+    const root = await audioTasksRootFor(agent)
+    const library = await readVoiceLibrary(root)
+    let changed = false
+    const entries = library.entries.map((entry) => {
+      const voices = entry.voices || {}
+      const kept = Object.fromEntries(Object.entries(voices).filter(([, binding]) => binding?.voiceId !== voiceId))
+      if (Object.keys(kept).length === Object.keys(voices).length) return entry
+      changed = true
+      return { ...entry, voices: kept }
+    })
+    if (changed) await writeVoiceLibrary(root, { ...library, entries })
+    return { deleted: true }
+  }
+
+  /** Open the TTS service, or answer `null` when this build/account cannot. */
+  async #openTtsService(options = {}) {
+    try {
+      return { service: await this.account.open('tts'), reason: null }
+    } catch (error) {
+      const code = String(error?.code || '')
+      if (options.optional && ['LWB_ATS_SERVICE_SCOPE', 'LWB_ATS_NOT_AUTHENTICATED', 'LWB_ATS_SERVICE_UNAVAILABLE'].includes(code)) {
+        return { service: null, reason: String(error?.message || '').trim() || null }
+      }
+      throw error
+    }
+  }
+
+  async #serviceJson(service, path, init, label) {
+    const { json, ...request } = init
+    try {
+      return await service.request(path, request)
+    } catch (error) {
+      throw this.#localizedServiceError(error, label)
+    }
+  }
+
+  /**
+   * Re-cut an existing project's subtitles into subtitle-sized cues.
+   *
+   * Old artifacts were written when a sentence was treated as one cue; this is the
+   * one-click migration. It commits a new subtitles revision (the old one stays in
+   * history), so the next video render picks up the short cues.
+   */
+  async resegmentSubtitles(agent, request) {
+    const input = object(request, '字幕重新分段请求')
+    const id = projectId(input.projectId)
+    const revision = expectedRevision(input.expectedRevision)
+    const detail = await this.projectsStore.get(agent, { projectId: id })
+    if (detail.revision !== revision) fail('SPOKEN_VIDEO_REVISION_CONFLICT', '项目已被其他操作更新，请刷新后重试。')
+    const subtitles = detail.artifacts?.subtitles?.data
+    const voiceover = detail.artifacts?.voiceover?.data
+    if (typeof subtitles?.srt !== 'string' || !subtitles.srt.trim()) fail('SPOKEN_VIDEO_STAGE_BLOCKED', '当前项目还没有字幕，无法重新分段。')
+    if (!voiceover?.audio?.file) fail('SPOKEN_VIDEO_STAGE_BLOCKED', '当前项目还没有配音，无法重新分段。')
+    const segmented = segmentSrt(subtitles.srt)
+    if (segmented.errors.length) fail('SPOKEN_VIDEO_SUBTITLES_INVALID', `当前字幕格式无效：${segmented.errors.join(' ')}`)
+    if (!segmented.changed) {
+      return { changed: false, revision: detail.revision, cueCount: segmented.cues.length, metrics: segmented.metrics }
+    }
+    const root = await projectRootFor(agent, id)
+    const srtFile = `media/subtitles/resegmented-${requestId()}.srt`
+    await this.#write(root, srtFile, segmented.srt)
+    const committed = await this.projectsStore.commitProduced(agent, {
+      projectId: id,
+      expectedRevision: revision,
+      stage: 'subtitles',
+      idempotencyKey: `resegment-${requestId()}`,
+      source: 'spoken-video/subtitle-segmenter',
+      payload: { mode: 'manual', sourceAudioFile: voiceover.audio.file, srtFile, srt: segmented.srt, cueCount: segmented.cues.length },
+    })
+    return { changed: true, revision: committed.project.revision, cueCount: segmented.cues.length, metrics: segmented.metrics }
   }
 
   async uploadVideoBgm(agent, request) {
@@ -974,7 +1493,15 @@ export class SpokenVideoMediaHost {
     const root = await audioTasksRootFor(agent)
     const now = new Date().toISOString()
     const id = requestId()
-    if (data.voiceSource === 'upload') {
+    // 本机音频若已经复刻成账号音色，就直接用 voice_id 合成：那次上传与复刻都不必
+    // 再来一遍。声明在这里、只在这里做决定，界面不需要知道「绑定还在不在」。
+    if (data.voiceSource === 'library' && data.provider === 'lwb') {
+      const resolved = await this.#libraryVoiceFor(agent, root, data)
+      data = resolved
+        ? { ...data, voiceSource: 'profile', voiceId: resolved.voiceId, voiceName: resolved.voiceName, libraryEntryId: data.referenceAudio.id, referenceAudio: null }
+        : { ...data, libraryEntryId: data.referenceAudio.id }
+    }
+    if (['upload', 'library'].includes(data.voiceSource)) {
       data = { ...data, referenceAudio: await this.#freezeVoiceReference(root, id, data.referenceAudio) }
     }
     const task = { id, type: 'voiceover', status: 'queued', createdAt: now, source, input: data, projectRevision: project?.revision || null, subtitle: { status: 'idle' } }
@@ -1031,7 +1558,7 @@ export class SpokenVideoMediaHost {
     const input = object(request, '保存字幕请求')
     const taskId = text(input.taskId, '音频任务标识', 64)
     const rawSrt = text(input.srt, '字幕内容', 30_000, { trim: false })
-    const checked = subtitleResult({ subtitle_srt: rawSrt })
+    const checked = subtitleResult({ subtitle_srt: rawSrt }, { segment: false })
     const srt = checked.srt
     const root = await audioTasksRootFor(agent)
     const current = (await this.#recoverInterruptedAudioTasks(root)).tasks.find((task) => task.id === taskId)
@@ -1136,6 +1663,16 @@ export class SpokenVideoMediaHost {
     const detail = await this.projectsStore.get(agent, { projectId: id })
     if (detail.revision !== revision) fail('SPOKEN_VIDEO_REVISION_CONFLICT', '项目已被其他操作更新，请刷新后重试。')
     const data = await this.#bindAccount(await parseInput(input, { root, detail }), type === 'voiceover' ? 'tts' : 'subtitle', input.lwbUserId)
+    const runId = requestId()
+    // Project-scoped runs share the audio page's resolution rules: a saved voice
+    // wins over re-uploading its reference, and a reference is frozen per run.
+    let voiceInput = data
+    if (type === 'voiceover' && data.voiceSource === 'library') {
+      const resolved = data.provider === 'lwb' ? await this.#libraryVoiceFor(agent, root, data) : null
+      voiceInput = resolved
+        ? { ...data, voiceSource: 'profile', voiceId: resolved.voiceId, voiceName: resolved.voiceName, libraryEntryId: data.referenceAudio.id, referenceAudio: null }
+        : { ...data, libraryEntryId: data.referenceAudio.id }
+    }
     const runs = await readRuns(root)
     const active = runs.runs.find((run) => run.type === type && ['queued', 'running'].includes(run.status) && run.expectedRevision === revision && (type !== 'video' || (
       (run.input?.orientation === 'landscape' ? 'landscape' : 'portrait') === data.orientation
@@ -1146,9 +1683,12 @@ export class SpokenVideoMediaHost {
       && run.input?.visualBrief === data.visualBrief
     )))
     if (active) return { ...runSummary(active), reused: true }
+    if (type === 'voiceover' && ['upload', 'library'].includes(voiceInput.voiceSource)) {
+      voiceInput = { ...voiceInput, referenceAudio: await this.#freezeVoiceReference(root, runId, voiceInput.referenceAudio) }
+    }
     const now = new Date().toISOString()
     const run = {
-      id: requestId(), type, status: 'queued', projectId: id, expectedRevision: revision, createdAt: now, input: data,
+      id: runId, type, status: 'queued', projectId: id, expectedRevision: revision, createdAt: now, input: voiceInput,
       source: videoSourceSnapshot(detail, data.subtitleEnabled),
     }
     runs.runs = [...runs.runs, run].slice(-80)
@@ -1255,8 +1795,50 @@ export class SpokenVideoMediaHost {
     return { id: uploaded.id, file, name: uploaded.name, mediaType: uploaded.mediaType }
   }
 
+  /**
+   * 一条本机音频在账号里是否已有可用音色。是就返回它，让本次合成省掉上传与复刻。
+   *
+   * 只信「列表里仍然存在且 ready」的音色；列表明确没有它（在别的设备删了）时顺手
+   * 清掉本地绑定，避免每次任务都白查一遍。列表本身不可用时保留绑定、本次退回
+   * inline——宁可多上传一次，也不把一次网络故障写成「音色没了」。
+   */
+  async #libraryVoiceFor(agent, root, data) {
+    try {
+      const library = await readVoiceLibrary(root)
+      const entry = library.entries.find((item) => item.id === data.referenceAudio?.id)
+      const model = mediaServiceConfig(this.environment).lwbTtsModel
+      const binding = entry?.voices?.[model]
+      if (!binding?.voiceId) return null
+      if (binding.userId && data.lwbUserId && binding.userId !== data.lwbUserId) return null
+      const listed = await this.lwbVoices(agent)
+      if (!listed.supported) return null
+      const voice = listed.voices.find((item) => item.voiceId === binding.voiceId)
+      if (!voice) {
+        await this.#clearVoiceBinding(root, binding.voiceId)
+        return null
+      }
+      if (voice.status !== 'ready' || !voice.mine) return null
+      return { voiceId: voice.voiceId, voiceName: voice.displayName || entry.name }
+    } catch {
+      return null
+    }
+  }
+
+  async #clearVoiceBinding(root, voiceId) {
+    const library = await readVoiceLibrary(root)
+    let changed = false
+    const entries = library.entries.map((entry) => {
+      const voices = entry.voices || {}
+      const kept = Object.fromEntries(Object.entries(voices).filter(([, binding]) => binding?.voiceId !== voiceId))
+      if (Object.keys(kept).length === Object.keys(voices).length) return entry
+      changed = true
+      return { ...entry, voices: kept }
+    })
+    if (changed) await writeVoiceLibrary(root, { ...library, entries })
+  }
+
   async #voiceReference(root, input) {
-    if (input.voiceSource !== 'upload') return defaultVoiceReference()
+    if (!['upload', 'library'].includes(input.voiceSource)) return defaultVoiceReference()
     return this.#uploadedVoiceReference(root, input.referenceAudio, /^audio-media\/references\/[a-f0-9]{32}\.(?:mp3|wav|m4a|ogg)$/u, '任务参考音频')
   }
 
@@ -1490,13 +2072,14 @@ export class SpokenVideoMediaHost {
       else result = await this.#technicalQc(agent, root, run)
       await this.#mutateRun(root, run.id, (current) => ({ ...current, status: 'succeeded', completedAt: new Date().toISOString(), result }))
     } catch (error) {
-      const message = mediaErrorMessage(error)
+      const message = humanizeMediaError(error)
+      const detail = mediaErrorDetail(error)
       await this.#mutateRun(root, run.id, (current) => {
         const completedAt = new Date().toISOString()
         const pipeline = current.type === 'video' && current.pipeline && typeof current.pipeline === 'object'
-          ? { ...current.pipeline, phase: 'failed', completedAt, error: message.slice(0, 2000), stages: { ...(current.pipeline.stages || {}), ...(current.phase ? { [current.phase]: { ...(current.pipeline.stages?.[current.phase] || {}), status: 'failed', completedAt, error: message.slice(0, 1000) } } : {}) } }
+          ? { ...current.pipeline, phase: 'failed', completedAt, error: message.slice(0, 2000), errorDetail: detail, stages: { ...(current.pipeline.stages || {}), ...(current.phase ? { [current.phase]: { ...(current.pipeline.stages?.[current.phase] || {}), status: 'failed', completedAt, error: message.slice(0, 1000) } } : {}) } }
           : current.pipeline
-        return { ...current, status: 'failed', phase: current.type === 'video' ? 'failed' : current.phase, completedAt, error: message.slice(0, 2000), ...(pipeline ? { pipeline } : {}) }
+        return { ...current, status: 'failed', phase: current.type === 'video' ? 'failed' : current.phase, completedAt, error: message.slice(0, 2000), errorDetail: detail, ...(pipeline ? { pipeline } : {}) }
       })
     } finally {
       this.runSecrets.delete(run.id)
@@ -1728,7 +2311,7 @@ export class SpokenVideoMediaHost {
   async #bailianVoiceover(root, run, script, input) {
     const config = mediaServiceConfig(this.environment)
     const apiKey = this.#apiKey(run, '百炼 BYOK')
-    const usesReference = ['system', 'reference', 'upload'].includes(input.voiceSource)
+    const usesReference = ['system', 'reference', 'upload', 'library'].includes(input.voiceSource)
     const reference = usesReference ? await this.#voiceReference(root, input) : null
     const voice = reference
       ? await this.#bailianReferenceVoice(config, apiKey, reference)
@@ -1940,11 +2523,14 @@ export class SpokenVideoMediaHost {
    * 1. **单次上限 6000 字**，长稿必须分段再拼——6 万字的口播稿整篇提交会被 400 掉。
    *    多段时强制 wav：只有 WAV 能无损首尾相接。
    * 2. **带参考音频时必须显式同意授权**（`consent_accepted`），这是声音权属留痕的要求。
+   * 3. **显式带模型**（`LWB_SPOKEN_VIDEO_LWB_TTS_MODEL`，默认 qwen-audio-3.1-tts-plus）：
+   *    ATS 的部署默认值只是兜底，成片音质不该由远端配置悄悄决定；音色也绑定模型。
    *
    * `input.outputFormat` 只对单段生效；多段一律 wav，由 `format` 回传给调用方决定落盘扩展名。
    */
   async #lwbVoiceover(root, run, script, input) {
-    const reference = ['system', 'reference', 'upload'].includes(input.voiceSource) ? await this.#voiceReference(root, input) : null
+    const config = mediaServiceConfig(this.environment)
+    const reference = ['system', 'reference', 'upload', 'library'].includes(input.voiceSource) ? await this.#voiceReference(root, input) : null
     const chunks = splitTtsText(script, LWB_TTS_MAX_TEXT_CHARS)
     const format = chunks.length > 1 ? 'wav' : (input.outputFormat || 'wav')
     const directory = chunks.length > 1 ? await mkdtemp(join(tmpdir(), 'lwb-spoken-video-tts-')) : null
@@ -1957,9 +2543,17 @@ export class SpokenVideoMediaHost {
           method: 'POST',
           body: JSON.stringify({
             text: line,
+            // 显式指定模型，不依赖 ATS 的部署默认值：默认值一变，成片音质和计费口径
+            // （plus 按字符、flash 按 token）都会跟着变，而且音色不跨模型通用。
+            model: config.lwbTtsModel,
             ...(referenceAssetId
               ? { reference_audio_asset_id: referenceAssetId, consent_accepted: true }
-              : { voice_source: input.voiceSource, ...(input.voiceId ? { voice_id: input.voiceId } : {}) }),
+              : {
+                  // ATS only accepts `system` / `preset` here; a saved account voice
+                  // is identified by `voice_id` alone.
+                  ...(['system', 'preset'].includes(input.voiceSource) ? { voice_source: input.voiceSource } : {}),
+                  ...(input.voiceId ? { voice_id: input.voiceId } : {}),
+                }),
             output_format: format,
             voice_settings: { rate: input.rate, volume: input.volume, pitch: input.pitch },
           }),
@@ -2165,13 +2759,19 @@ export class SpokenVideoMediaHost {
    */
   async #lwbUploadAudio(run, audio, audioPath, label = 'LWB 音频上传') {
     const extension = extname(audioPath).slice(1).toLowerCase() || 'wav'
+    const service = this.runSecrets.get(run.id)?.service
+    if (!service) fail('SPOKEN_VIDEO_MEDIA_CREDENTIAL_REQUIRED', '请先登录 LWB 账号。')
+    return this.#lwbUploadAudioWithService(service, audio, extension, label)
+  }
+
+  async #lwbUploadAudioWithService(service, audio, extension, label = 'LWB 音频上传') {
     let lastError = null
     for (let attempt = 1; attempt <= LWB_UPLOAD_ATTEMPTS; attempt += 1) {
       try {
-        // 每次都新建 FormData：body 一旦被消费过就不再保证可重发。
+        // 每次都新建 FormData：body 一旦被消费过就不再保证能重发。
         const form = new FormData()
         form.append('file', new Blob([audio], { type: mediaTypeForFormat(extension) }), `audio.${extension}`)
-        const body = await this.#lwbJson(run, ATS_V2.audioUploads, { method: 'POST', body: form, json: false }, label)
+        const body = await this.#serviceJson(service, ATS_V2.audioUploads, { method: 'POST', body: form, json: false }, label)
         const data = this.#lwbData(body, label)
         const assetId = stringAt(data, ['asset_id'], ['assetId'])
         if (!assetId) fail('SPOKEN_VIDEO_MEDIA_SERVICE_FAILED', `${label}没有返回资产标识。`)
@@ -2417,9 +3017,32 @@ export class SpokenVideoMediaHost {
       result = { taskId, subtitle: subtitleResult(completed), diagnostics: completed.diagnostics || null }
     }
     const { taskId, subtitle } = result
+    /* The ASR service is asked for `reference_text`, but the returned transcript
+       still carries homophones and number spellings (别扯/别撤, 80/八十分). Fix
+       the text here, with the script as the only source of truth, and keep the
+       ASR timing. This is the deterministic counterpart to the old "let the
+       reviewer notice it" path. */
+    const proofread = typeof subtitle.srt === 'string' && subtitle.srt.trim()
+      ? proofreadSrt(subtitle.srt, script)
+      : null
+    const finalSrt = proofread ? proofread.srt : subtitle.srt
+    const cueCount = proofread ? proofread.cues.length : subtitle.cueCount
+    const fixed = proofread ? Math.max(0, proofread.before.mismatched - proofread.after.mismatched) : 0
     const relativePath = `media/subtitles/${run.id}.srt`
-    await this.#write(root, relativePath, subtitle.srt)
-    await this.#mutateRun(root, run.id, (current) => { executionEvent(current, '识别完成，时间轴字幕已保存', { actor: '字幕服务', detail: { taskId, cueCount: subtitle.cueCount } }); return { ...current, result: { taskId, srt: subtitle.srt, srtFile: relativePath, cueCount: subtitle.cueCount, diagnostics: result.diagnostics || null } } })
+    await this.#write(root, relativePath, finalSrt)
+    await this.#mutateRun(root, run.id, (current) => {
+      executionEvent(current, fixed ? `识别完成，按稿件校对 ${fixed} 条后保存` : '识别完成，时间轴字幕已保存', { actor: '字幕服务', detail: { taskId, cueCount, mismatched: proofread?.after.mismatched ?? null } })
+      return {
+        ...current,
+        result: {
+          taskId, srt: finalSrt, srtFile: relativePath, cueCount,
+          diagnostics: {
+            ...(result.diagnostics || {}),
+            ...(proofread ? { proofread: { corrected: proofread.corrected, unresolved: proofread.unresolved, before: proofread.before, after: proofread.after } } : {}),
+          },
+        },
+      }
+    })
     const committed = await this.projectsStore.commitProduced(agent, {
       projectId: run.projectId,
       expectedRevision: run.expectedRevision,
@@ -2427,11 +3050,14 @@ export class SpokenVideoMediaHost {
       idempotencyKey: `media-${run.id}`,
       source: 'spoken-video/asr',
       payload: {
-        mode: 'asr', taskId, sourceAudioFile: voiceover.audio.file, srt: subtitle.srt, srtFile: relativePath,
-        cueCount: subtitle.cueCount, diagnostics: result.diagnostics || null,
+        mode: 'asr', taskId, sourceAudioFile: voiceover.audio.file, srt: finalSrt, srtFile: relativePath,
+        cueCount, diagnostics: {
+          ...(result.diagnostics || {}),
+          ...(proofread ? { proofread: { corrected: proofread.corrected, unresolved: proofread.unresolved, before: proofread.before, after: proofread.after } } : {}),
+        },
       },
     })
-    return { project: committed.project, artifact: committed.artifact, cueCount: subtitle.cueCount, taskId }
+    return { project: committed.project, artifact: committed.artifact, cueCount, taskId }
   }
 
   async #renderVideo(agent, root, run) {
@@ -2445,10 +3071,24 @@ export class SpokenVideoMediaHost {
       const previousPhase = current.phase
       const previousPipeline = current.pipeline && typeof current.pipeline === 'object' ? current.pipeline : {}
       const stages = { ...(previousPipeline.stages || {}) }
+      const entering = previousPhase !== phase
       if (previousPhase && previousPhase !== phase && stages[previousPhase]?.status === 'running') {
         stages[previousPhase] = { ...stages[previousPhase], status: 'succeeded', completedAt: now }
       }
-      if (phase !== 'completed') stages[phase] = { ...(stages[phase] || {}), status: 'running', startedAt: stages[phase]?.startedAt || now }
+      /* Re-entering a phase is a new attempt (rendering → review → repair →
+         rendering). Keeping the first attempt's `startedAt` made the recorded
+         rendering duration 39 minutes for three one-minute renders, and any ETA
+         built on it would be just as wrong. Same-phase detail updates keep it. */
+      const previousStage = stages[phase] || {}
+      if (phase !== 'completed') {
+        stages[phase] = {
+          ...previousStage,
+          status: 'running',
+          startedAt: entering ? now : previousStage.startedAt || now,
+          attempt: entering ? (Number.isInteger(previousStage.attempt) ? previousStage.attempt : 0) + 1 : previousStage.attempt || 1,
+          ...(entering ? { completedAt: null } : {}),
+        }
+      }
       return {
         ...current,
         phase,
@@ -2459,11 +3099,84 @@ export class SpokenVideoMediaHost {
           ...previousPipeline,
           ...details,
           phase,
+          phaseStartedAt: entering ? now : previousPipeline.phaseStartedAt || stages[phase]?.startedAt || now,
           stages,
           ...(phase === 'completed' ? { completedAt: now } : {}),
         },
       }
     })
+  }
+
+  /**
+   * The last few finished films, as three frames each.
+   *
+   * The reviewer cannot remember previous episodes, so the host hands it the
+   * previous look: a creator that keeps "succeeding" with the same palette and
+   * layout is the failure mode we care about, and it is only visible across films.
+   */
+  async #recentLooks(agent, accountId = null) {
+    try {
+      const root = await audioTasksRootFor(agent)
+      const directory = join(root, 'media', 'looks')
+      const stored = await readJson(join(root, 'media', 'looks.json'), { schemaVersion: 1, looks: [] })
+      // Compare within the same content account: a different account is allowed
+      // (and expected) to have its own visual identity.
+      const looks = (Array.isArray(stored?.looks) ? stored.looks : [])
+        .filter((look) => (look.accountId || null) === (accountId || null))
+        .slice(-5)
+      const resolved = []
+      for (const look of looks) {
+        const thumbFiles = []
+        for (const name of Array.isArray(look.thumbFiles) ? look.thumbFiles : []) {
+          if (typeof name !== 'string' || name.includes('/') || name.includes('..')) continue
+          const target = join(directory, name)
+          const info = await lstat(target).catch(() => null)
+          if (info?.isFile() && !info.isSymbolicLink()) thumbFiles.push(target)
+        }
+        resolved.push({ ...look, thumbFiles })
+      }
+      return resolved
+    } catch {
+      return []
+    }
+  }
+
+  async #recordLook(agent, detail, run, sampled, workspace) {
+    try {
+      const root = await audioTasksRootFor(agent)
+      const directory = join(root, 'media', 'looks')
+      const file = join(root, 'media', 'looks.json')
+      await mkdir(directory, { recursive: true, mode: 0o700 })
+      const frames = Array.isArray(sampled?.frameFiles) ? sampled.frameFiles : []
+      const picks = [frames[0], frames[Math.floor(frames.length / 2)], frames[frames.length - 1]].filter(Boolean)
+      const thumbFiles = []
+      for (const [index, source] of picks.entries()) {
+        const name = `${run.id}-${index + 1}.png`
+        await copyFile(source, join(directory, name))
+        thumbFiles.push(name)
+      }
+      const plan = await readJson(workspace.beatPlanPath, null).catch(() => null)
+      const families = [...new Set((Array.isArray(plan?.beats) ? plan.beats : []).map((beat) => beat?.family).filter((family) => typeof family === 'string'))]
+      const current = await readJson(file, { schemaVersion: 1, looks: [] }).catch(() => ({ schemaVersion: 1, looks: [] }))
+      const looks = [...(Array.isArray(current?.looks) ? current.looks : []), {
+        runId: run.id,
+        projectId: detail.id,
+        accountId: detail.account?.id || null,
+        title: detail.title,
+        orientation: run.input?.orientation === 'landscape' ? 'landscape' : 'portrait',
+        createdAt: new Date().toISOString(),
+        beats: Array.isArray(workspace.beats) ? workspace.beats.length : 0,
+        families,
+        thumbFiles,
+      }].slice(-5)
+      await writeJson(file, { schemaVersion: 1, looks })
+      const keep = new Set(looks.flatMap((look) => look.thumbFiles || []))
+      for (const name of await readdir(directory)) {
+        if (!keep.has(name)) await unlink(join(directory, name)).catch(() => {})
+      }
+    } catch {
+      // Look memory is advisory; a broken store must not fail a finished film.
+    }
   }
 
   async #renderLegacyVideo(agent, root, run) {
@@ -2516,10 +3229,31 @@ export class SpokenVideoMediaHost {
     const bgmPath = run.input.backgroundMusic ? await this.#videoBgm(root, run.input.backgroundMusic) : null
     const audioProbe = await this.#probe(audioPath)
     const durationSeconds = audioProbe.durationSeconds || voiceover.audio.durationSeconds || 1
-    const cues = subtitleEnabled ? validateSrt(subtitles.srt).cues.map((cue, index) => ({ id: `srt-${index + 1}`, startMs: cue.startMs, endMs: cue.endMs, text: cue.text })) : []
+    /* Old projects were written before subtitles were proofread at generation
+       time. Proofread here as well, in memory: the render gets the script's
+       wording and the project is not silently rewritten. Anything still
+       unresolved stops before the 20-minute visual-director stage. */
+    const subtitleProofread = subtitleEnabled ? proofreadSrt(subtitles.srt, script) : null
+    const effectiveSrt = subtitleProofread ? subtitleProofread.srt : ''
+    const effectiveSubtitles = subtitleProofread ? { ...subtitles, srt: effectiveSrt, cueCount: subtitleProofread.cues.length } : subtitles
+    const cues = subtitleEnabled
+      ? validateSrt(effectiveSrt).cues.map((cue, index) => ({ id: `srt-${index + 1}`, startMs: cue.startMs, endMs: cue.endMs, text: cue.text }))
+      : []
+    const scriptCheck = subtitleEnabled ? subtitleScriptMismatches(cues, script) : { total: 0, mismatched: 0, ratio: 0, samples: [] }
+    if (scriptCheck.mismatched > 0) {
+      fail('SPOKEN_VIDEO_SUBTITLE_SCRIPT_MISMATCH', `字幕仍有 ${scriptCheck.mismatched}/${scriptCheck.total} 条与稿件不一致（${scriptCheck.samples.join(' / ')}）。请先到「配音 / 字幕」校对字幕，再重新制作视频。`)
+    }
+    await this.#setVideoPhase(root, run.id, 'preparing', {
+      subtitleProofread: subtitleProofread ? {
+        corrected: subtitleProofread.corrected,
+        unresolved: subtitleProofread.unresolved,
+        before: subtitleProofread.before,
+        after: subtitleProofread.after,
+      } : null,
+    })
     const workspace = await prepareSpokenVideoAgentProject({
       projectRoot: root, runId: run.id, title: detail.title, script, audioPath, durationSeconds,
-      subtitles: cues, subtitleSrt: subtitleEnabled ? subtitles.srt : '', subtitleEnabled, orientation, visualBrief: run.input.visualBrief,
+      subtitles: cues, subtitleSrt: subtitleEnabled ? effectiveSrt : '', subtitleEnabled, orientation, visualBrief: run.input.visualBrief,
       bgmPath, backgroundMusic: run.input.backgroundMusic, bgmVolume: run.input.bgmVolume,
     })
     await this.#setVideoPhase(root, run.id, 'directing', { workspaceDir: workspace.relativeProjectDir })
@@ -2551,12 +3285,16 @@ export class SpokenVideoMediaHost {
     await this.#setVideoPhase(root, run.id, 'preflight', { preflight })
     if (!inspected.passed) fail('SPOKEN_VIDEO_VIDEO_AGENT_INVALID', `视频 Agent 产物未通过渲染前检查：${inspected.failures.join(' ')}`)
 
-    const subtitleDisplayLimit = orientation === 'landscape' ? 56 : 44
-    const subtitleLengths = cues.map((cue) => Array.from(cue.text).length)
-    const maxSubtitleChars = subtitleLengths.length ? Math.max(...subtitleLengths) : 0
-    const longSubtitleCount = subtitleLengths.filter((length) => length > subtitleDisplayLimit).length
-    const subtitleIssues = subtitleEnabled && longSubtitleCount ? [`${longSubtitleCount} 条字幕超过 ${subtitleDisplayLimit} 字的双行可读上限。`] : []
+    // A subtitle is a reading unit, not a transcript line: check length per line,
+    // per cue, how long it stays and how fast it reads. A cue under the old
+    // 56-character ceiling could still be a five-second paragraph.
+    const subtitleQuality = subtitleEnabled ? measureSubtitles(cues) : null
+    const subtitleIssues = subtitleEnabled ? subtitleStyleIssues(subtitleQuality) : []
+    const scriptWarnings = scriptCheck.ratio > 0.15
+      ? [`${scriptCheck.mismatched}/${scriptCheck.total} 条字幕与稿件用词不一致，可能是识别错字：${scriptCheck.samples.join(' / ')}。`]
+      : []
     const editorialRepairHistory = []
+    const recentLooks = await this.#recentLooks(agent, detail.account?.id || null)
     const renderAndReview = async (repairAttempt) => {
       const attemptNumber = repairAttempt + 1
       await this.#setVideoPhase(root, run.id, 'rendering', {
@@ -2564,7 +3302,15 @@ export class SpokenVideoMediaHost {
       })
       const renderedPath = await renderSpokenVideoAgentProject(workspace, {
         signal: this.signal,
-        onProgress: (message) => this.#runEvent(root, run.id, repairAttempt ? `修复后渲染 ${repairAttempt}/${VIDEO_EDITORIAL_REPAIR_MAX_ATTEMPTS}` : '渲染输出', message),
+        onProgress: (message) => {
+          const progress = parseRenderProgress(message)
+          if (progress) {
+            return this.#setVideoPhase(root, run.id, 'rendering', {
+              render: { ...progress, attempt: attemptNumber, at: new Date().toISOString() },
+            })
+          }
+          return this.#runEvent(root, run.id, repairAttempt ? `修复后渲染 ${repairAttempt}/${VIDEO_EDITORIAL_REPAIR_MAX_ATTEMPTS}` : '渲染输出', message)
+        },
       })
       const renderedInfo = await stat(renderedPath)
       if (!renderedInfo.isFile() || renderedInfo.size < 1024) fail('SPOKEN_VIDEO_MEDIA_COMMAND_FAILED', 'Remotion 没有生成有效成片。')
@@ -2575,14 +3321,33 @@ export class SpokenVideoMediaHost {
       const reviewFramesDir = join(workspace.projectDir, 'outputs', 'review-frames', `attempt-${attemptNumber}`)
       const sampled = await extractVideoReviewFrames(renderedPath, reviewFramesDir, videoProbe.durationSeconds || durationSeconds, this.signal)
       const variation = await measureVisualVariation(sampled.frameFiles, orientation, videoProbe.durationSeconds || durationSeconds, this.signal)
-      const topology = buildTechnicalReport({ video: videoProbe, audio: audioProbe, subtitles, subtitleEnabled, orientation })
+      const topology = buildTechnicalReport({ video: videoProbe, audio: audioProbe, subtitles: effectiveSubtitles, subtitleEnabled, orientation })
       const variationIssues = variation.passed ? [] : ['主画面变化不足，成片可能退化为静态画面或少量文字卡片。']
+      // Per-beat stillness: a new idea in the narration should change the picture.
+      const beats = Array.isArray(workspace.beats) ? workspace.beats : []
+      const beatSamples = beats.length >= 2
+        ? await extractFramesAt(renderedPath, join(workspace.projectDir, 'outputs', 'beat-frames', `attempt-${attemptNumber}`), beatTimestamps(beats), this.signal, 'beat')
+        : null
+      const beatVariation = beatSamples
+        ? await measureBeatVariation(beatSamples.frameFiles, orientation, videoProbe.durationSeconds || durationSeconds, this.signal)
+        : null
+      const beatIssues = beatVariation && !beatVariation.passed
+        ? [`${beatVariation.staticTransitions} 处相邻拍的主画面几乎没变化（共 ${beatVariation.beatCount - 1} 处），最长连续静止 ${beatVariation.longestStaticRun} 拍。`]
+        : []
       const technical = {
         ...topology,
-        passed: topology.passed && variation.passed && subtitleIssues.length === 0,
-        issues: [...topology.issues, ...variationIssues, ...subtitleIssues],
-        subtitles: { ...topology.subtitles, maxTextChars: maxSubtitleChars, displayLimit: subtitleDisplayLimit, longCueCount: longSubtitleCount },
+        passed: topology.passed && variation.passed && (!beatVariation || beatVariation.passed) && subtitleIssues.length === 0,
+        issues: [...topology.issues, ...variationIssues, ...beatIssues, ...subtitleIssues],
+        warnings: [...(topology.warnings || []), ...scriptWarnings],
+        subtitles: {
+          ...topology.subtitles,
+          ...(subtitleQuality || {}),
+          displayLimit: SUBTITLE_STYLE.maxCharsPerCue,
+          ...(scriptCheck.total ? { script: { total: scriptCheck.total, mismatched: scriptCheck.mismatched, ratio: Number(scriptCheck.ratio.toFixed(3)), samples: scriptCheck.samples } } : {}),
+        },
         variation,
+        beatVariation,
+        beatTimestamps: beatSamples ? beatSamples.timestamps : [],
         sampledFrames: sampled.frameFiles.map((file) => portableRelative(root, file)),
         sampledTimestamps: sampled.timestamps,
       }
@@ -2596,7 +3361,7 @@ export class SpokenVideoMediaHost {
       await this.#setVideoPhase(root, run.id, 'editorial-review')
       const reviewerRole = repairAttempt ? `reviewer-${attemptNumber}` : 'reviewer'
       const rawReview = await this.videoReviewer({
-        prompt: buildVideoReviewerPrompt({ runDir: workspace.projectDir, technicalReportFile: technicalReportPath, frameFiles: sampled.frameFiles, timestamps: sampled.timestamps }),
+        prompt: buildVideoReviewerPrompt({ runDir: workspace.projectDir, technicalReportFile: technicalReportPath, frameFiles: sampled.frameFiles, timestamps: sampled.timestamps, recentLooks }),
         schema: VIDEO_REVIEW_SCHEMA,
         agent,
         onDshStarted: (started) => this.#recordRunDshStarted(root, run.id, reviewerRole, repairAttempt ? `独立复审 ${repairAttempt}/${VIDEO_EDITORIAL_REPAIR_MAX_ATTEMPTS}` : '独立审片', started),
@@ -2676,7 +3441,7 @@ export class SpokenVideoMediaHost {
       projectId: run.projectId, expectedRevision: run.expectedRevision, stage: 'video', idempotencyKey: `media-${run.id}`, source: 'spoken-video/remotion-agent',
       payload: {
         mode: 'ai-director', renderer: 'remotion', orientation, visualBrief: run.input.visualBrief, subtitleEnabled,
-        sourceAudioFile: voiceover.audio.file, sourceSubtitleFile: subtitleEnabled ? subtitles.srtFile || null : null,
+        sourceAudioFile: voiceover.audio.file, sourceSubtitleFile: subtitleEnabled ? effectiveSubtitles.srtFile || null : null,
         sourceBgmFile: run.input.backgroundMusic?.file || null,
         backgroundMusic: run.input.backgroundMusic,
         bgmVolume: run.input.bgmVolume,
@@ -2695,6 +3460,7 @@ export class SpokenVideoMediaHost {
       projectId: run.projectId, expectedRevision: videoCommit.project.revision, stage: 'qc', idempotencyKey: `media-${run.id}-qc`, source: 'spoken-video/ai-review',
       payload: { mode: 'ai-director', reportFile, reviewFile, passed: true, technical, review, sampledFrames: technical.sampledFrames },
     })
+    await this.#recordLook(agent, detail, run, sampled, workspace)
     await this.#setVideoPhase(root, run.id, 'completed', { committedRevision: qcCommit.project.revision })
     return {
       project: qcCommit.project,
@@ -2742,7 +3508,19 @@ export class SpokenVideoMediaHost {
     if (!projected) return
     await this.#mutateRun(root, runId, (run) => {
       appendDshSessionTrace(ensureDshTrace(run), role, projected)
-      return run
+      return {
+        ...run,
+        pipeline: run.pipeline && typeof run.pipeline === 'object'
+          ? {
+            ...run.pipeline,
+            activity: {
+              label: projected.label || null,
+              detail: projected.detail || null,
+              at: projected.at || new Date().toISOString(),
+            },
+          }
+          : run.pipeline,
+      }
     })
   }
 

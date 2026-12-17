@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { cp, mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DSH_ROOT } from '../upstream.mjs'
 import { verifyPackagedPacks } from './pack-smoke.mjs'
@@ -80,6 +81,13 @@ export function applyLwbProductResources(config, payload, logoFile = 'laofu-work
     // electron-builder excludes a FileSet source's root node_modules.
     { from: join(payload, 'node_modules'), to: 'lwb-product/node_modules', filter: ['**/*'] },
   )
+  /* Remotion keeps its render browser under node_modules/.remotion. A FileSet
+     with `**` may skip a dot-directory, and a missing browser is a 94 MB first
+     render download. Ship the warmed cache explicitly when packaging produced it. */
+  const remotionBrowser = join(payload, 'node_modules', '.remotion')
+  if (existsSync(remotionBrowser)) {
+    config.extraResources.push({ from: remotionBrowser, to: 'lwb-product/node_modules/.remotion', filter: ['**/*'] })
+  }
   return config
 }
 

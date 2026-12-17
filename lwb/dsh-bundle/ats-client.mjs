@@ -312,7 +312,18 @@ function assertServicePath(service, path, method) {
   // The allowlist is the one place a pack's reach is decided. Every entry names an
   // ATS_V2 constant so a namespace move cannot leave one stale entry behind.
   const rules = {
-    tts: [['POST', exact(ATS_V2.ttsJobs)], ['GET', ATS_V2.jobPattern], ['POST', exact(ATS_V2.audioUploads)]],
+    // `voices` is the account's own voice library: the pack enrolls a voice once
+    // from a reference asset, then names it by `voice_id` on every synthesis, so
+    // no reference audio crosses the wire again. Listing carries `?model=` (the
+    // model decides which voices exist), so that one entry allows a query.
+    tts: [
+      ['POST', exact(ATS_V2.ttsJobs)],
+      ['GET', ATS_V2.jobPattern],
+      ['POST', exact(ATS_V2.audioUploads)],
+      ['GET', /^\/api\/v2\/voices(?:\?[^#]*)?$/u],
+      ['POST', exact(ATS_V2.voices)],
+      ['DELETE', ATS_V2.voicePattern],
+    ],
     subtitle: [['POST', exact(ATS_V2.subtitleJobs)], ['GET', ATS_V2.jobPattern], ['POST', exact(ATS_V2.audioUploads)]],
     'cover-image': [['POST', exact(ATS_V2.coverImages)], ['GET', ATS_V2.jobPattern]],
     web: [['POST', exact(ATS_V2.webSearch)], ['POST', exact(ATS_V2.webFetch)]],

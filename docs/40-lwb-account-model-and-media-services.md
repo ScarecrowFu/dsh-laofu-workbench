@@ -33,7 +33,7 @@
 | `kimi-k3.1-pro` | 1,000,000 | 1,048,576 | 文本 + 图片 |
 | `MiniMax/MiniMax-M4` | 1,048,576 | 131,072 | 文本 + 图片 |
 
-`maxOutputTokens` 与 `contextWindow` 由 ATS 按官方能力口径下发，客户端原样展示。**每个请求都由客户端自己携带输出上限**：适配器把它固定为 32,768（模型自身上限更低时取更小值），因为 ATS 按请求声明的上限预冻结积分；省略该上限会让单次请求按官方满额冻结（Kimi K3 约 1.05 亿积分）。需要更长输出时由调用方显式传入 `maxTokens`。
+`maxOutputTokens` 与 `contextWindow` 由 ATS 按官方能力口径下发，客户端原样展示。**请求的 `max_tokens` 由 ATS 统一补**：客户端不传时，ATS 默认填 131,072，再按模型自身上限和静态上下文规模夹取（不再用字符估算的 prompt 去减）；显式传入的值也会被夹到 131,072。ATS 的预冻结只按 32,768 的基础输出预算计算（prompt 估算把图片按固定 token 预算计，不按 base64 字符数放大），结算按实际用量，超出「冻结 + 可用余额」的部分记为 `shortfall_points`，不会把账户扣成负数。LWB 客户端因此不再在模型信息里声明请求默认 `defaultMaxTokens`，也不在请求里填 `max_tokens`；profile 的 `defaultMaxTokens` 只作为目录缺失时的能力回退。
 
 可用模型要求模型启用、有生效计价记录、支持流式和工具调用。封面默认模型由 ATS 的 `LWB_COVER_MODEL` 管理（代码默认 `qwen-image-3.0`）；客户端不能指定 LWB 封面的真实模型。
 
@@ -86,6 +86,7 @@ Host 私有凭据库保存两个独立条目：`lwb-ats-session`（登录会话�
 | `POST /api/v2/lwb/cover-images` | API Key | 服务端确定模型，同步返回图片（裸响应，不套 v2 包络） |
 | `POST /api/v2/audio/speech` | API Key | 创建配音异步任务，`202` 返回 `{ jobId }` |
 | `POST /api/v2/audio/transcriptions` | API Key | 创建字幕异步任务，`202` 返回 `{ jobId }` |
+| `GET/POST /api/v2/voices`、`DELETE /api/v2/voices/{id}` | API Key | 账号音色库：列出平台与自有音色、用参考音频复刻、删除释放配额 |
 | `POST /api/v2/media/audio-uploads` | API Key | 上传临时音频，返回 `{ assetId, expiresAt }` |
 | `GET /api/v2/jobs/{jobId}` | API Key | 统一的异步任务查询（tts / subtitle / image_edit / video_generation） |
 | `POST /api/v2/web/search` / `fetch` | API Key | 联网搜索与抓取（非 DeepSeek 账号模型的会话使用） |

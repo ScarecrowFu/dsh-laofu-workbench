@@ -29,9 +29,10 @@
 | `lwb/packs/spoken-video/skills/remotion-best-practices/` | 仓库包含 Remotion 编程规则资料；当前未完整记录其原始发布地址、导入版本和独立许可文件，需维护者补充核验。Remotion 软件本身的许可证不能代替这份资料的来源证明。 |
 | `lwb/packs/spoken-video/skills/content-video/` | 口播创作规则，历史迁移背景见 [历史摘要与出处说明](docs/history.md#资源出处保留说明)；原始来源及可再分发声明需进一步补充。 |
 | `lwb/packs/spoken-video/assets/voices/tiffy-confident.mp3` | 随包参考音频；当前未记录可核验的来源和使用/再分发授权，需维护者补充。 |
-| `lwb/packs/ai-arena/assets/voices/host.mp3` | 狼人杀主持人参考音色，由产品负责人提供自有的语音素材（原文件 `Documents/语音备份/planA 语音.mp3`），随包作为 TTS 参考音频使用；对外再分发范围需维护者确认。 |
-| `lwb/packs/ai-arena/assets/voices/` 其余参考音频与 `assets/logos/` | 选手音色与模型 logo，随包分发；当前未逐条记录来源和使用/再分发授权，需维护者补充。 |
-| `lwb/packs/ai-arena/assets/models/{full,bust}/` | 选手的**角色形象**（跨游戏共用的模型身份资产）。不是新生成的素材，而是由 `.prototypes/arena-model-art/derive.mjs` 从 `assets/werewolf/characters/*.jpg` 抠黑底派生出的带 alpha WebP——**来源与再分发授权沿用上面那条立绘的记录，同样待维护者补充**。派生脚本本身不含第三方内容。 |
+| `lwb/packs/ai-arena/assets/voices/host.mp3` | 狼人杀主持人参考音色，由百炼 `bl speech voice design` 设计、`bl speech synthesize` 生成（目标模型 `qwen-audio-3.1-tts-plus`），不是真人录音；维护者已确认可随包分发。实际音色归属与使用条件以所调用 TTS 服务条款为准。 |
+| `lwb/packs/ai-arena/assets/voices/yuchi/*.wav` | 19 条选手参考音色，复制自 `lwb/packs/yuchi/assets/voice/*/reference.wav`（鱼池包自建的合成音，不是真人录音，也不来自第三方音库）。维护者已确认可随包分发；实际音色归属与使用条件以所调用 TTS 服务条款为准。 |
+| `lwb/packs/ai-arena/assets/logos/` | 模型圆形 logo，随包分发；沿用各模型品牌的展示用途，具体再分发范围由维护者确认。 |
+| `lwb/packs/ai-arena/assets/models/{full,bust}/` | 选手的**角色形象**（跨游戏共用的模型身份资产）。16 个女性角色取自 `ai-videos/series/mv/library/characters/<id>/{look,face34,face}.png`，来源为 genderswapai.com 的 AI 拟人角色（多数标注 CC BY-NC-SA 4.0，项目已获授权使用）；`mimo` 由 micu-image / GPT-Image-2.6 生成；`generic` 复用 `seed` 形象作兜底。随后经 macOS Vision 人像分割 + OpenCV GrabCut 抠图、裁切、转成带 alpha 的 WebP。派生脚本本身不含第三方内容。 |
 | `lwb/packs/yuchi/assets/persona/`、`assets/emotion/`、`assets/portrait.webp` | 鱼池六种人设的角色立绘与表情帧，由维护者为该包自建并授权随包分发；不含真人肖像。 |
 | `lwb/packs/yuchi/assets/voice/*/reference.wav` | 十九条音色的参考音频，**由语音设计生成的合成音**，不是真人录音，也不来自第三方音库；维护者已确认可随包分发。实际合成的音色归属与使用条件以所调用 TTS 服务（LWB 或百炼）的条款为准。 |
 
@@ -53,4 +54,4 @@ AI 竞技台的中国象棋实现只参考下列公开资料的规则、合法�
 
 ## 外部服务与内容
 
-百炼、LWB/SciTiger 云端服务、公开信号来源及 AI 内容日报属于外部服务或内容来源。各自的 API 费用、使用规则、内容权利和可用性不由本项目许可证覆盖。工作台源码不附带服务额度；本地保存产物也不代表生成过程完全离线。购买 LWB 会员、积分或服务额度不自动授予项目源码的商业使用权。
+百炼、LWB/SciTiger 云端服务及公开信号来源属于外部服务或内容来源。各自的 API 费用、使用规则、内容权利和可用性不由本项目许可证覆盖。工作台源码不附带服务额度；本地保存产物也不代表生成过程完全离线。购买 LWB 会员、积分或服务额度不自动授予项目源码的商业使用权。

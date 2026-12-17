@@ -5,7 +5,8 @@ import { lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/pro
 import { createHash, randomUUID } from 'node:crypto'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { movesOf, escapeHtml, actionLabel, playerSide, matchTitle, COMPACT_TURN_GAMES, noProgressSummary } from './presentation.mjs'
+import { movesOf, escapeHtml, actionLabel, playerSide, matchTitle, COMPACT_TURN_GAMES, noProgressSummary, claimLabel } from './presentation.mjs'
+import { matchMetrics, metricPct } from './metrics.mjs'
 import { replayData } from './replay/data.mjs'
 import { stepStarts, totalFrames } from './replay/timeline.mjs'
 import { LOUDNESS_VERSION, clipDataUrl, countSpeechLines, synthesizeSpeech } from './speech.mjs'
@@ -190,11 +191,69 @@ export function reportMarkdown(match) {
   /* 象棋的无进展计数与画面同源：战报是复盘材料，只说结果不说「这盘已经多久没有实质进展」，
      一局几小时的和棋在纸面上和「正常下完」看不出区别。1.0.0 不出（还有三次重复判和）。 */
   const progress = noProgressSummary(match.game, movesOf(match).map(event => event.action))
-  return [`# ${matchTitle(match)}`, '', `规则：${match.game.description}（${match.game.version}）`, `创建：${match.createdAt}`, `当前调用配置：${executionLabel(match.config?.pace)}`, `状态：${match.status}`, `结果：${match.result?.message || '尚未结束'}`, `模型调用：${match.calls}；已知 Token：${match.tokens}${match.usageUnknown ? '（部分调用未报告用量）' : ''}`, ...progress ? [`无进展计数：${progress.noProgressPlies}/${progress.limit} 半回合；${progress.text}`] : [], '选手发言仅对观众可见。', '', ...match.players.map((player, i) => `${playerSide(match.game, i)}：${player.provider}/${player.model}；${player.name}；所选推理强度：${player.reasoningEffort || '模型默认'}`), '', ...movesOf(match).map(event => {
+  const metrics = matchMetrics(match)
+  const claims = match.state?.claims || []
+  return [`# ${matchTitle(match)}`, '', `规则：${match.game.description}（${match.game.version}）`, `创建：${match.createdAt}`, `当前调用配置：${executionLabel(match.config?.pace)}`, `状态：${match.status}`, `结果：${match.result?.message || '尚未结束'}`, `模型调用：${match.calls}；已知 Token：${match.tokens}${match.usageUnknown ? '（部分调用未报告用量）' : ''}`, ...progress ? [`无进展计数：${progress.noProgressPlies}/${progress.limit} 半回合；${progress.text}`] : [], '选手发言仅对观众可见。', '', ...match.players.map((player, i) => `${playerSide(match.game, i)}：${player.provider}/${player.model}；${player.name}；所选推理强度：${player.reasoningEffort || '模型默认'}`), '', '## 指标', `天数：${metrics.days}；动作：${metrics.moves}；发言：${metrics.speechCount} 句 / 平均 ${metrics.avgSpeechChars ?? '—'} 字；遗言：${metrics.lastWords}`, `投票：${metrics.voteRounds} 轮；复投：${metrics.revotes}；复投改票率：${metricPct(metrics.revoteSwingRate)}；误票率：${metricPct(metrics.mislynchRate)}`, `身份声明：${metrics.claims} 次；准确率：${metricPct(metrics.claimAccuracy)}；狼人假跳：${metrics.wolfFalseClaims} 次 / ${metrics.wolfClaimers} 人；预言家对跳：${metrics.seerCounterClaim ? '有' : '无'}`, `预言家查验：${metrics.seerChecks} 次，查到狼 ${metrics.seerCheckWolves} 次；猎人带走：${metrics.hunterKills}`, ...claims.length ? ['', '## 身份声明', ...claims.map(claim => `- 第 ${claim.day} 天 · ${playerSide(match.game, claim.seat - 1)}：${claimLabel(claim)}`)] : [], '', ...movesOf(match).map(event => {
     const turn = turns.get(event.turnId)
     const who = wolf ? `${playerSide(match.game, event.player)} · ${match.players[event.player].name}` : match.players[event.player].name
     return `## 第 ${event.moveNumber} 手 · ${who}\n\n${actionLabel(event.action, match.game)} · ${event.elapsedMs} ms\n\n${executionLabel(turn?.pace)} · ${turn?.execution?.label || turn?.model?.reasoningEffort || '模型默认推理'}\n\n${event.speech}\n`
   })].join('\n')
+}
+
+/**
+ * 盲评材料：给人看的无身份、无模型名文本 + 只给评估者的事后答案钥匙。
+ *
+ * 这不是自动“图灵测试”，而是把人类辨识实验需要的两份材料一次导出：
+ * - 正文只保留席号/匿名代号、动作、发言、票型与结果，不显示角色、供应商、模型；
+ * - 钥匙给出每个席位的真实模型/身份，供对照打分。
+ * 两份分开保存，评估者在读正文时看不到钥匙。
+ */
+export function blindTranscript(match) {
+  const labels = (match.players || []).map((_, index) => `选手 ${String.fromCharCode(65 + index)}`)
+  const seat = index => `${index + 1} 号（${labels[index] || `选手 ${index + 1}`}）`
+  const lines = [
+    `# 盲评对局 · ${match.game?.name || '比赛'}`,
+    '',
+    `规则：${match.game?.description || ''}（${match.game?.version || ''}）`,
+    `创建：${match.createdAt}`,
+    `结果：${match.result?.message || '尚未结束'}`,
+    '',
+    '## 席位',
+    ...(match.players || []).map((_, index) => `- ${seat(index)}`),
+    '',
+    '## 动作与发言',
+  ]
+  for (const event of movesOf(match)) {
+    const who = seat(event.player)
+    lines.push(`### 第 ${event.moveNumber} 步 · ${who}`, '', `${actionLabel(event.action, match.game)} · ${event.elapsedMs} ms`, '', event.speech || '（无发言）', '')
+  }
+  const votes = match.state?.voteHistory || []
+  if (votes.length) {
+    lines.push('## 已结算票型')
+    for (const record of votes) {
+      lines.push(`- 第 ${record.day} 天 · 第 ${record.round} 轮：${(record.votes || []).map(vote => `${vote.seat}→${vote.target}`).join('、')}；${record.eliminated ? `${record.eliminated} 号被放逐` : record.final ? '复投仍平票，无人出局' : '平票进入复投'}`)
+    }
+  }
+  const claims = match.state?.claims || []
+  if (claims.length) {
+    lines.push('## 身份声明')
+    for (const claim of claims) lines.push(`- 第 ${claim.day} 天 · ${seat(claim.seat - 1)}：${claimLabel(claim)}`)
+  }
+  const key = {
+    title: matchTitle(match),
+    game: match.game,
+    result: match.result,
+    seats: (match.players || []).map((player, index) => ({
+      seat: index + 1,
+      label: labels[index],
+      name: player.name,
+      provider: player.provider,
+      model: player.model,
+      role: match.state?.players?.[index]?.role ?? null,
+      alive: match.state?.players?.[index]?.alive !== false,
+    })),
+  }
+  return { text: lines.join('\n'), key: JSON.stringify(key, null, 2) }
 }
 export class ArenaExport {
   constructor({ store, scope, render = renderVideo }) { Object.assign(this, { store, scope, render }); this.running = new Set() }

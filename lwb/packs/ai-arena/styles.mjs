@@ -81,6 +81,7 @@ body[data-ds-dark-theme] .ar-page{
 .ar-participant-head{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650}
 .ar-participant-head small{margin-left:auto;color:var(--lwb-muted);font-size:12px;font-weight:400}
 .ar-field{display:grid;gap:6px;min-width:0}.ar-field > span{font-size:12px;color:var(--lwb-muted)}
+.ar-persona{font-size:11px;color:var(--lwb-muted);line-height:1.45}
 .ar-field input,.ar-field select,.ar-select,.ar-search{width:100%;min-width:0;height:36px;padding:0 10px;border:1px solid var(--lwb-line);border-radius:6px;color:var(--lwb-ink);background:var(--lwb-surface);font-size:13px}
 .ar-field input:focus,.ar-field select:focus,.ar-search:focus{border-color:var(--ar-brand);box-shadow:0 0 0 2px var(--ar-brand-soft)}
 .ar-submit{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.ar-submit .ar-muted{font-size:12px}
@@ -267,6 +268,7 @@ body[data-ds-dark-theme] .ar-page{
 .ar-role{display:inline-flex;align-items:center;gap:5px;flex:none;margin-left:-2px;font-size:11px;font-weight:700;font-style:normal;color:var(--ar-role-ink,#4A555F)}
 .ar-role i{display:inline-flex;width:15px;height:15px;align-items:center;justify-content:center;border-radius:4px;background:var(--ar-role-fill,#6B7684);color:var(--ar-role-on,#fff);font-size:9px;font-weight:800;font-style:normal}
 .ar-role[data-role=werewolf]{--ar-role-fill:var(--ar-role-werewolf);--ar-role-ink:#A93127}
+.ar-claim{display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:4px;background:var(--ar-brand-soft);color:var(--ar-brand);font-size:10px;font-weight:750;font-style:normal;white-space:nowrap}
 .ar-role[data-role=seer]{--ar-role-fill:var(--ar-role-seer);--ar-role-ink:#2C5FA8}
 .ar-role[data-role=witch]{--ar-role-fill:var(--ar-role-witch);--ar-role-ink:#6B44A3}
 /* 琥珀底配白字看不清：猎人徽记与舞台席卡一样用深字。 */
@@ -302,6 +304,10 @@ body[data-ds-dark-theme] .ar-page .ar-side[data-side=red]{--ar-side-ink:#F0A29B}
 .ar-empty > svg{width:28px;height:28px;color:var(--ar-tone)}.ar-empty strong{color:var(--lwb-ink);font-size:15px}
 .ar-history-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.ar-history-toolbar .ar-actions{flex:1;min-width:0}
 .ar-history-toolbar .ar-search{max-width:320px}.ar-history-toolbar .ar-select{width:140px}.ar-history-list{display:grid;border-top:1px solid var(--lwb-line)}
+.ar-series-summary{display:grid;gap:8px;padding:14px 16px;border:1px solid var(--lwb-line);border-radius:10px;background:var(--lwb-surface)}
+.ar-series-summary .ar-section-title{margin:0}
+.ar-series-row{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;color:var(--lwb-muted);font-size:12px}
+.ar-series-row strong{color:var(--lwb-ink);font-size:13px}
 .ar-history-columns,.ar-row{display:grid;grid-template-columns:minmax(0,1fr) 140px 70px 150px 110px 26px;gap:16px;align-items:center;min-width:0;padding:13px 16px}
 .ar-history-columns{color:var(--lwb-muted);font-size:12px;background:var(--lwb-page);border-bottom:1px solid var(--lwb-line)}
 .ar-row{width:100%;min-height:80px;border:0;border-bottom:1px solid var(--lwb-line);background:var(--lwb-surface);color:var(--lwb-ink);text-align:left;cursor:pointer}.ar-row:hover{background:var(--ar-brand-soft)}

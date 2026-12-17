@@ -1,4 +1,3 @@
-import { AI_DAILY_PLATFORMS } from './spoken-video-signal-adapters.mjs'
 import { normalizeVoiceoverRequest } from './spoken-video-media.mjs'
 import { normalizeTier } from './spoken-video-script.mjs'
 
@@ -18,7 +17,6 @@ export const SCHEDULE_FILE = 'schedules.json'
 
 /** Limits mirror the topic input contract so a schedule can be replayed verbatim. */
 export const SCHEDULE_SOURCE_LIMIT = 20
-export const SCHEDULE_PLATFORM_LIMIT = 12
 export const SCHEDULE_EXCLUDE_LIMIT = 300
 export const SCHEDULE_ANGLE_MAX = 500
 export const SCHEDULE_ITEM_LIMIT = 3
@@ -288,11 +286,8 @@ function parseProduction(value) {
 
 function parseSources(value) {
   const input = value === undefined || value === null ? {} : object(value, '信号来源选择')
-  const platforms = idList(input.platforms, 'AI 日报平台选择', SCHEDULE_PLATFORM_LIMIT)
-    .filter((platform) => AI_DAILY_PLATFORMS.includes(platform))
   return {
     sourceIds: idList(input.sourceIds, '信号源选择', SCHEDULE_SOURCE_LIMIT).map(sourceId),
-    platforms,
     excludeSignalIds: idList(input.excludeSignalIds, '排除信号', SCHEDULE_EXCLUDE_LIMIT).map((id) => uuid(id, '信号标识')),
   }
 }
@@ -324,7 +319,6 @@ export function topicInputOf(schedule) {
     ...(schedule.angle ? { angle: schedule.angle } : {}),
     ...(schedule.accountId ? { accountId: schedule.accountId } : {}),
     ...(sourceIds.length ? { sourceIds } : {}),
-    ...(schedule.sources.platforms.length ? { platforms: schedule.sources.platforms } : {}),
     ...(schedule.sources.excludeSignalIds.length ? { excludeSignalIds: schedule.sources.excludeSignalIds } : {}),
   }
 }
@@ -438,6 +432,10 @@ export function scheduleFile(value, { validSourceIds = new Set(), validAccountId
   }
   let changed = false
   const schedules = value.schedules.map((raw) => {
+    // Version 3 briefly carried an AI-daily platform filter next to the source
+    // ids. That channel is gone, so a stored platform list is dropped on the
+    // next write instead of lingering as a field nothing reads.
+    if (Array.isArray(raw?.sources?.platforms) && raw.sources.platforms.length) changed = true
     const item = scheduleRecord(raw)
     const sourceIds = item.sources.sourceIds.filter((id) => validSourceIds.has(id))
     const droppedSources = sourceIds.length !== item.sources.sourceIds.length
@@ -451,7 +449,7 @@ export function scheduleFile(value, { validSourceIds = new Set(), validAccountId
       disabledReason = `账号定位「${item.accountId}」已被删除，请重新选择账号后启用。`
     } else if (!sourceIds.length) {
       enabled = false
-      disabledReason = '所选信号来源均已被删除，请重新选择参与渠道后启用。'
+      disabledReason = '所选信号来源均已下线或被删除，请重新选择参与渠道后启用。'
     } else if (!item.enabled && !disabledReason) {
       disabledReason = null
     }
@@ -488,7 +486,7 @@ export function scheduleView(schedule, runs) {
   const latest = runs.find((run) => run.scheduleId === schedule.id) || null
   return {
     ...schedule,
-    sources: { ...schedule.sources, sourceIds: [...schedule.sources.sourceIds], platforms: [...schedule.sources.platforms], excludeSignalIds: [...schedule.sources.excludeSignalIds] },
+    sources: { ...schedule.sources, sourceIds: [...schedule.sources.sourceIds], excludeSignalIds: [...schedule.sources.excludeSignalIds] },
     daysLabel: weekdayLabels(schedule.days),
     depthLabel: DEPTH_LABEL[schedule.depth],
     nextRunAt: nextRunAt(schedule),

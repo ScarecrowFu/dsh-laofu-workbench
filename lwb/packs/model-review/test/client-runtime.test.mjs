@@ -70,12 +70,15 @@ test('the setup panel is a grouped, dense picker with a sticky submit bar', asyn
   const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
   // The old shape — one flat four-column grid of 124px cards — is gone.
   assert.doesNotMatch(source, /mr-model-grid|mr-model-content|mr-question-picker|mr-master|mr-item\b/u)
-  assert.match(source, /function ModelPicker\(\{ groups, selected, onToggle, onClear \}\)/u)
+  assert.match(source, /function ModelPicker\(\{ groups, selected, onToggle, onClear, recent = \[\] \}\)/u)
   assert.match(source, /function QuestionPicker\(\{ questions, usage, value, onChange, onEdit, onOpenBank \}\)/u)
   assert.match(source, /function QuestionDrawer\(\{ questions, usage, value, onPick, onClose \}\)/u)
   assert.match(source, /filter\(group => group\.selectable !== false && group\.models\?\.length > 0\)/u, 'unavailable and empty routes are hidden')
   assert.match(source, /\.mr-startbar\{position:sticky;bottom:0/u, 'the submit bar stays on screen')
   assert.match(source, /\.mr-mrow\{[^}]*min-height:34px/u, 'a model is one dense row')
+  assert.match(source, /'最近使用'/u, 'frequently used models are pinned above the catalog')
+  assert.match(source, /data-pinned/u, 'the pinned group is visually distinct')
+  assert.match(source, /\.mr-mgroups\{[^}]*max-height:420px;overflow:auto/u, 'a long catalog scrolls inside the picker')
 })
 
 test('the history report bar is pinned and the list eats the leftover height', async () => {

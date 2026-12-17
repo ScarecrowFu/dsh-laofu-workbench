@@ -1,20 +1,17 @@
 import { LlmAdapter, LlmError, resolveImageAttachmentAccess, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
-import { LWB_REQUEST_OUTPUT_TOKENS, OFFICIAL_PI_AI_DEFAULTS } from './pi-ai-defaults.mjs'
+import { LWB_FALLBACK_OUTPUT_TOKENS, OFFICIAL_PI_AI_DEFAULTS } from './pi-ai-defaults.mjs'
 import { ATS_V2 } from '../../pack-sdk/ats-endpoints.mjs'
 
 // Use published DSH/pi-ai APIs. No upstream files or user provider settings are edited.
 const ROUTE = 'lwb'
-// The output budget one request asks for. The catalog's `maxOutputTokens` stays the
-// model's real capability (ATS reports the official ceiling and asks clients to send
-// their own `max_tokens`); this only bounds what a single turn requests. That matters
-// for cost: ATS freezes points against the requested cap, so omitting it would freeze
-// against the full official ceiling — for Kimi-K3 that is ~105 million points.
-// The cap is a product decision, not an upstream default: ATS freezes points against
-// the declared cap, and docs/40 promises a fixed 32,768 per request. 0.2.2 raised the
-// upstream pi-ai default to 128,000, so this must not be inherited from the schema.
-const DEFAULT_OUTPUT_TOKENS = LWB_REQUEST_OUTPUT_TOKENS
+// The model's output capability used only when the ATS catalog omits
+// `maxOutputTokens`. ATS owns the request budget: it fills a 131,072 default,
+// clamps it to the model ceiling and the remaining context, and freezes points
+// against a 32,768 base before settling actual usage. The client must not
+// declare a request cap of its own.
+const FALLBACK_OUTPUT_TOKENS = LWB_FALLBACK_OUTPUT_TOKENS
 // Transient provider failures are retried, the way every other DSH provider route
 // already is; the framework default is 5 attempts with 500ms→10s backoff, which is
 // too patient for a turn a person is watching, so two. `SERVER` is in the default
@@ -28,10 +25,57 @@ const modelMaxOutputTokens = item => {
   const declared = Number.isInteger(item?.maxOutputTokens) ? item.maxOutputTokens
     : Number.isInteger(item?.maxTokens) ? item.maxTokens
     : undefined
-  return declared !== undefined && declared > 0 ? declared : DEFAULT_OUTPUT_TOKENS
+  return declared !== undefined && declared > 0 ? declared : FALLBACK_OUTPUT_TOKENS
 }
-/** The per-request cap this client sends, never above the model's own capability. */
-const requestMaxTokens = item => Math.min(modelMaxOutputTokens(item), DEFAULT_OUTPUT_TOKENS)
+/**
+ * Rewrite a tool-only assistant message's wire copy so `content` is a string.
+ *
+ * OpenAI allows an assistant message that carries `tool_calls` to omit content
+ * (or send null). A turn that produced reasoning + a tool call but no visible
+ * prose replays exactly that shape, and ATS's ingress validator rejected it as
+ * `400 messages[n].content must be a string or a non-empty array`. The
+ * transcript stays untouched; only this request's payload is normalized, which
+ * also covers upstreams that are equally strict.
+ * @param params - the OpenAI chat completion body pi-ai built.
+ * @returns the same body, or a copy whose tool-only assistant content is `""`.
+ */
+function normalizeToolOnlyAssistant(params) {
+  const messages = params?.messages
+  if (!Array.isArray(messages)) return params
+  let changed = false
+  const normalized = messages.map((message) => {
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return message
+    if (message.role !== 'assistant') return message
+    if (message.content !== null && message.content !== undefined) return message
+    if (!Array.isArray(message.tool_calls) || message.tool_calls.length === 0) return message
+    changed = true
+    return { ...message, content: '' }
+  })
+  return changed ? { ...params, messages: normalized } : params
+}
+
+/** Wrap pi-ai options with the outbound normalization, preserving any caller hook. */
+function withNormalizedPayload(options = {}) {
+  // pi-ai always sends a numeric max_tokens (it falls back to the model's own
+  // ceiling). ATS owns that budget now, so remove the field unless the caller
+  // explicitly set one; otherwise the client would still be declaring 131k /
+  // 393k / 1M and ATS could not apply its default and base reservation.
+  const explicitMaxTokens = Number.isInteger(options.maxTokens) && options.maxTokens > 0
+  return {
+    ...options,
+    onPayload: (params, model) => {
+      let normalized = normalizeToolOnlyAssistant(params)
+      if (!explicitMaxTokens && ('max_tokens' in normalized || 'max_completion_tokens' in normalized)) {
+        normalized = { ...normalized }
+        delete normalized.max_tokens
+        delete normalized.max_completion_tokens
+      }
+      if (typeof options.onPayload !== 'function') return normalized
+      const next = options.onPayload(normalized, model)
+      return next === undefined ? normalized : next
+    },
+  }
+}
 
 /**
  * Build the llm-pi-ai profile for one LWB request.
@@ -39,22 +83,21 @@ const requestMaxTokens = item => Math.min(modelMaxOutputTokens(item), DEFAULT_OU
  * Exported so the defaults guard can compare it against the provider schema
  * without standing up a request. Everything LWB has no opinion on — the stream
  * idle deadline and the image budgets — is inherited from
- * {@link OFFICIAL_PI_AI_DEFAULTS}. The output cap and the retry budget are ours
- * on purpose; both protect the ATS point reservation.
+ * {@link OFFICIAL_PI_AI_DEFAULTS}. The request output budget is ATS's now, so
+ * `configuredMaxTokens` stays empty: DSH's call layer must not inject a cap.
  */
-export function lwbProfile({ baseURL, modelId, maxTokens, piProvider }) {
+export function lwbProfile({ baseURL, modelMaxTokens, piProvider }) {
   return {
     ...OFFICIAL_PI_AI_DEFAULTS,
     displayName: 'LWB 模型服务',
     api: 'openai-completions',
     baseURL,
     retryPolicy,
-    // Override the inherited 0.2.2 default (128,000): the profile itself must not
-    // reintroduce a larger cap for a call that names none.
-    defaultMaxTokens: DEFAULT_OUTPUT_TOKENS,
+    // Only a catalog fallback for a model whose entry omits its own ceiling.
+    defaultMaxTokens: modelMaxTokens,
     piProvider,
     modelErrors: new Map(),
-    configuredMaxTokens: new Map([[modelId, maxTokens]]),
+    configuredMaxTokens: new Map(),
   }
 }
 
@@ -67,7 +110,7 @@ export class LwbModelAdapter extends LlmAdapter {
     return (await this.client.catalog()).models.filter(item => item.available).map(item => this.info(item))
   }
   info(item) {
-    return { provider: ROUTE, id: item.id, name: item.name, inputModalities: item.supportsVision ? ['text', 'image'] : ['text'], context: { contextWindow: item.contextWindow }, maxOutputTokens: modelMaxOutputTokens(item), defaultMaxTokens: requestMaxTokens(item) }
+    return { provider: ROUTE, id: item.id, name: item.name, inputModalities: item.supportsVision ? ['text', 'image'] : ['text'], context: { contextWindow: item.contextWindow }, maxOutputTokens: modelMaxOutputTokens(item) }
   }
   async resolveModel(provider, model) {
     if (provider !== ROUTE) throw new LlmError('无效的 LWB 模型来源。', 'NO_ADAPTER')
@@ -92,14 +135,13 @@ export class LwbModelAdapter extends LlmAdapter {
     const credential = await this.client.serviceCredential()
     assertCurrent()
     const baseUrl = `${this.client.baseUrl}${ATS_V2.chatBase}`
-    // pi-ai sizes the model with the real ceiling; the request default is what this
-    // client actually asks for, so ATS reserves points against the smaller number.
+    // pi-ai sizes the model with the real ceiling; the request budget is ATS's
+    // default, so this client deliberately declares no `max_tokens`.
     const modelMaxTokens = modelMaxOutputTokens(item)
-    const maxTokens = requestMaxTokens(item)
     const model = { id: item.id, name: item.name, api: 'openai-completions', provider: ROUTE, baseUrl, reasoning: false, input: item.supportsVision ? ['text', 'image'] : ['text'], contextWindow: item.contextWindow, maxTokens: modelMaxTokens, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false, maxTokensField: 'max_tokens' } }
     const api = openAICompletionsApi()
-    const piProvider = { id: ROUTE, name: 'LWB 模型服务', baseUrl, auth: { apiKey: { name: 'LWB', resolve: async ({ credential: key }) => ({ auth: { apiKey: key?.key }, source: 'LWB' }) } }, getModels: () => [model], stream: (...args) => api.stream(...args), streamSimple: (...args) => api.streamSimple(...args) }
-    const profiles = new Map([[ROUTE, lwbProfile({ baseURL: baseUrl, modelId: item.id, maxTokens, piProvider })]])
+    const piProvider = { id: ROUTE, name: 'LWB 模型服务', baseUrl, auth: { apiKey: { name: 'LWB', resolve: async ({ credential: key }) => ({ auth: { apiKey: key?.key }, source: 'LWB' }) } }, getModels: () => [model], stream: (model, context, options) => api.stream(model, context, withNormalizedPayload(options)), streamSimple: (model, context, options) => api.streamSimple(model, context, withNormalizedPayload(options)) }
+    const profiles = new Map([[ROUTE, lwbProfile({ baseURL: baseUrl, modelMaxTokens, piProvider })]])
     const adapter = new PiAiAdapter({
       profiles: () => profiles,
       resolveApiKey: async () => { assertCurrent(); return credential.apiKey },
@@ -108,14 +150,11 @@ export class LwbModelAdapter extends LlmAdapter {
       resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(attachments, hostPath => this.ctx.get('fs')?.processPathFromHostPath(hostPath), ref),
     })
     const signal = options.signal ? AbortSignal.any([options.signal, this.client.serviceAbort.signal]) : this.client.serviceAbort.signal
-    // DSH's call layer injects `defaultMaxTokens` and enforces it through the prepared
-    // config, but a direct dispatch would otherwise fall back to the model's full
-    // capability. ATS freezes points against whatever cap the request names, so a
-    // request that names none would freeze against the official ceiling (Kimi-K3:
-    // ~105 million points). Only fill the gap; an explicit caller cap is respected.
-    const request = Number.isInteger(options.maxTokens) && options.maxTokens > 0 ? options : { ...options, maxTokens }
+    // ATS owns the output budget: the request omits `max_tokens` unless the
+    // caller explicitly set one, and ATS fills/clamps it (131,072 default,
+    // 32,768 base reservation).
     try {
-      for await (const chunk of adapter.stream({ ...request, signal })) {
+      for await (const chunk of adapter.stream({ ...options, signal })) {
         if (chunk.type === 'finish' && chunk.reason?.failure?.code === 'AUTH') await this.client.discardServiceCredential(generation)
         yield chunk
       }

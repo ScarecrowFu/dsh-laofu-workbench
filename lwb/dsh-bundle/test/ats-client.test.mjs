@@ -79,6 +79,12 @@ test('service handles are scoped, abort on logout, and reject a queued task from
   const handle = await client.openService('tts', { userId: '7' })
   assert.deepEqual(Object.keys(handle), ['userId', 'request'])
   await assert.rejects(handle.request('/api/v2/audio/transcriptions', { method: 'POST' }), { code: 'LWB_ATS_SERVICE_SCOPE' })
+  // Voice library: list (with model query), enroll and delete are in scope; any
+  // other voice path is not, and a traversal attempt must not slip through.
+  await handle.request('/api/v2/voices?model=qwen-audio-3.1-tts-plus')
+  await handle.request('/api/v2/voices', { method: 'POST', body: '{}' })
+  await handle.request('/api/v2/voices/voice-1', { method: 'DELETE' })
+  await assert.rejects(handle.request('/api/v2/voices/../audio/speech', { method: 'DELETE' }), { code: 'LWB_ATS_SERVICE_SCOPE' })
   const submitted = await handle.request('/api/v2/audio/speech', { method: 'POST', body: '{}' })
   assert.deepEqual(submitted, { jobId: 'tts_1', kind: 'tts', status: 'queued', stage: 'synthesizing' })
   await client.logout(); await client.writeSession(sessionFor('8'))

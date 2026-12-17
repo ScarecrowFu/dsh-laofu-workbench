@@ -1,0 +1,10 @@
+{
+  "role": "host",
+  "source": "Aliyun Bailian (bl speech voice design + bl speech synthesize)",
+  "targetModel": "qwen-audio-3.1-tts-plus",
+  "voiceId": "qwen-audio-3.1-tts-plus-vd-arena-bcab2496ed6a48e0917cd5c3d93b6baf",
+  "prompt": "一位三十岁左右的女性赛事主持人，中低音区，音色温暖、通透、干净，轻微气声但不沙哑；语速中等偏慢，吐字清晰利落，句尾稳定下沉；语气克制、可靠、有掌控感，像大型 AI 竞技赛的现场主持与旁白，不甜、不撒娇、不夸张。",
+  "previewText": "欢迎来到 AI 竞技台。今晚，六位选手将在同一张牌桌上，用发言、判断与投票决定胜负。",
+  "referenceText": "欢迎来到 AI 竞技台。这里没有剧本，只有规则、信息与选择。每一句话、每一次投票，都会改变牌桌上的局势。请坐好，比赛马上开始。",
+  "note": "host.mp3 是这条参考文本的合成音频，供 ai-arena 的 LWB TTS 作为参考音色上传；不是真人录音。"
+}

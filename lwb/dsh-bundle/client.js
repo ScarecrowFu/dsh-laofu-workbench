@@ -2309,7 +2309,7 @@ window.__ModuleLoader__.load({
             h('span', null, account.user?.role || 'user')),
           h('div', { className: 'lwb-account-stat-grid' },
             h('div', null, h('span', null, copy.lwbMembership), h('strong', null, membership.planName || membership.planCode || copy.lwbNoMembership), expiresAt && h('small', null, expiresAt)),
-            h('div', null, h('span', null, copy.lwbPoints), h('strong', null, String(points.availablePoints ?? 0)), points.frozenPoints ? h('small', null, `${copy.lwbFrozenPoints}: ${points.frozenPoints}`) : null),
+            h('div', null, h('span', null, copy.lwbPoints), h('strong', null, Number.isFinite(Number(points.availablePoints)) ? Number(points.availablePoints).toLocaleString('zh-CN') : '—'), points.frozenPoints ? h('small', null, `${copy.lwbFrozenPoints}: ${Number(points.frozenPoints).toLocaleString('zh-CN')}`) : null),
           ),
           h('p', { className: 'lwb-account-muted' }, copy.lwbPacksHint),
           h('section', { className: 'lwb-purchase-section' },

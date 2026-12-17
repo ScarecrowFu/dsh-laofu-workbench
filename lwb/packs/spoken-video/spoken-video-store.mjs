@@ -227,6 +227,9 @@ function stageData(stage, payload) {
   if (stage === 'topic') return {
     title: text(input.title, '选题标题', 160),
     angle: optionalText(input.angle, '选题角度', 500) || null,
+    contentCore: optionalText(input.contentCore, '内容核心', 500) || null,
+    whyNow: optionalText(input.whyNow, '时效理由', 300) || null,
+    takeaway: optionalText(input.takeaway, '必须带走的一句话', 200) || null,
     account: parseAccountSnapshot(input.account),
     source: 'manual',
   }
@@ -533,6 +536,7 @@ function producedStageData(stage, payload) {
     if (mode === 'ai-director' && !review) throw failure('SPOKEN_VIDEO_QC_FAILED', 'AI 视频质检缺少独立审片报告。')
     if (passed && review && !review.passed) throw failure('SPOKEN_VIDEO_QC_FAILED', '独立审片未通过时不能标记质检通过。')
     const variationInput = technical.variation === undefined || technical.variation === null ? null : object(technical.variation, '主画面变化报告')
+    const beatVariationInput = technical.beatVariation === undefined || technical.beatVariation === null ? null : object(technical.beatVariation, '逐拍变化报告')
     return {
       mode, reportFile: mediaFile(input.reportFile, '技术质检报告文件', 'qc'),
       ...(input.reviewFile ? { reviewFile: mediaFile(input.reviewFile, '独立审片报告文件', 'qc') } : {}),
@@ -551,6 +555,15 @@ function producedStageData(stage, payload) {
           pairDifferences: Array.isArray(variationInput.pairDifferences) ? variationInput.pairDifferences.slice(0, 7).map((item, index) => optionalNumber(item, `主画面变化值[${index}]`, 0, 255) ?? 0) : [],
           crop: text(variationInput.crop, '主画面检测区域', 80),
           ...(variationInput.note ? { note: text(variationInput.note, '主画面变化说明', 300) } : {}),
+        } } : {}),
+        ...(beatVariationInput ? { beatVariation: {
+          assessed: beatVariationInput.assessed === true,
+          passed: beatVariationInput.passed === true,
+          beatCount: optionalInteger(beatVariationInput.beatCount, '逐拍检查拍数', 0, 24),
+          staticTransitions: optionalInteger(beatVariationInput.staticTransitions, '逐拍静止处数', 0, 23),
+          allowedStaticTransitions: optionalInteger(beatVariationInput.allowedStaticTransitions, '逐拍静止允许值', 0, 23),
+          longestStaticRun: optionalInteger(beatVariationInput.longestStaticRun, '最长连续静止拍数', 0, 23),
+          pairDifferences: Array.isArray(beatVariationInput.pairDifferences) ? beatVariationInput.pairDifferences.slice(0, 23).map((item, index) => optionalNumber(item, `逐拍变化值[${index}]`, 0, 255) ?? 0) : [],
         } } : {}),
       },
       ...(review ? { review } : {}),
@@ -898,6 +911,9 @@ export class SpokenVideoProjectStore {
           stage: project.stage,
           updatedAt: project.updatedAt,
           angle: typeof topic?.angle === 'string' && topic.angle.trim() ? topic.angle : null,
+          contentCore: typeof topic?.contentCore === 'string' && topic.contentCore.trim() ? topic.contentCore : null,
+          whyNow: typeof topic?.whyNow === 'string' && topic.whyNow.trim() ? topic.whyNow : null,
+          takeaway: typeof topic?.takeaway === 'string' && topic.takeaway.trim() ? topic.takeaway : null,
           account: topic?.account && typeof topic.account === 'object'
             ? { id: topic.account.id, name: topic.account.name, revision: topic.account.revision }
             : null,

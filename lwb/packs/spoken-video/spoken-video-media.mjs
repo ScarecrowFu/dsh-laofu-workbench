@@ -1,4 +1,4 @@
-import { validateSrt } from './spoken-video-subtitles.mjs'
+import { segmentSrt, subtitleMetrics, validateSrt } from './spoken-video-subtitles.mjs'
 
 export const MEDIA_OPERATION_TYPES = Object.freeze(['voiceover', 'subtitles', 'video', 'qc'])
 export const MEDIA_OPERATION_STATES = Object.freeze(['queued', 'running', 'succeeded', 'failed'])
@@ -8,7 +8,15 @@ export const VIDEO_ORIENTATIONS = Object.freeze(['portrait', 'landscape'])
 export const MEDIA_PROVIDER_CREDENTIAL_REFS = Object.freeze({
   bailian: 'DASHSCOPE_API_KEY',
 })
-export const VOICE_SOURCES = Object.freeze(['system', 'upload', 'reference', 'preset'])
+/**
+ * Where a voiceover's timbre comes from.
+ *
+ * `upload` and `library` both name a reference recording, but `library` points at
+ * one the account already saved, so the picker reuses it instead of asking for a
+ * file again. `profile` names a voice already enrolled in the LWB account: it
+ * carries no audio at all, only `voiceId`.
+ */
+export const VOICE_SOURCES = Object.freeze(['system', 'upload', 'reference', 'preset', 'library', 'profile'])
 export const DEFAULT_VOICE_PROFILE = Object.freeze({
   id: 'tiffy-confident',
   name: 'Tiffy - 自信',
@@ -112,6 +120,9 @@ export function mediaServiceConfig(environment = process.env) {
     userId: optionalText(environment.LWB_SPOKEN_VIDEO_TTS_USER_ID || environment.TTS_USER_ID, 'TTS 用户标识', 120),
     provider: optionalText(environment.LWB_SPOKEN_VIDEO_TTS_PROVIDER || environment.TTS_PROVIDER, 'TTS 提供方', 80) || 'cosyvoice',
     outputFormat: outputFormat(environment.LWB_SPOKEN_VIDEO_TTS_OUTPUT_FORMAT || environment.TTS_OUTPUT_FORMAT, 'TTS 输出格式', 'wav'),
+    // LWB 账号通道的配音模型。默认 plus：成片配音要的是音质，flash 是试听档。
+    // 请求里必须显式带上它，否则 ATS 的部署默认值一变，成片音质就跟着悄悄变。
+    lwbTtsModel: optionalText(environment.LWB_SPOKEN_VIDEO_LWB_TTS_MODEL, 'LWB 配音模型', 120) || 'qwen-audio-3.1-tts-plus',
     bailianBaseUrl,
     bailianAsrWebSocketUrl: websocketEndpoint(environment.LWB_SPOKEN_VIDEO_BAILIAN_ASR_WS_URL || 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime'),
     bailianAsrModel: optionalText(environment.LWB_SPOKEN_VIDEO_BAILIAN_ASR_MODEL, '百炼 ASR 模型', 120) || 'qwen3-asr-flash-realtime',
@@ -136,6 +147,17 @@ export function normalizeVoiceoverRequest(value) {
   if (voiceSource === 'preset' && provider !== 'bailian') {
     throw fail('SPOKEN_VIDEO_MEDIA_INVALID_INPUT', '预置音色仅适用于百炼渠道，请切换到百炼后重试。')
   }
+  // A profile is a voice already enrolled in the LWB account. Its id belongs to
+  // that account's model, so it cannot be replayed against a Bailian BYOK key.
+  if (voiceSource === 'profile' && provider !== 'lwb') {
+    throw fail('SPOKEN_VIDEO_MEDIA_INVALID_INPUT', '账号音色仅适用于 LWB 账号渠道，请切换渠道后重试。')
+  }
+  if (voiceSource === 'profile' && !voiceId) {
+    throw fail('SPOKEN_VIDEO_MEDIA_INVALID_INPUT', '选择账号音色时必须提供音色标识。')
+  }
+  if (voiceSource === 'profile' && input.referenceAudio != null) {
+    throw fail('SPOKEN_VIDEO_MEDIA_INVALID_INPUT', '账号音色不能再携带参考音频，避免服务端二选一。')
+  }
   const referenceInput = input.referenceAudio == null ? null : object(input.referenceAudio, '参考音频')
   const referenceAudio = referenceInput ? {
     id: optionalText(referenceInput.id, '参考音频标识', 64),
@@ -143,16 +165,16 @@ export function normalizeVoiceoverRequest(value) {
     name: optionalText(referenceInput.name, '参考音频名称', 255),
     mediaType: optionalText(referenceInput.mediaType, '参考音频类型', 80),
   } : null
-  if (voiceSource === 'upload' && (!referenceAudio?.id || !referenceAudio.file || !referenceAudio.name || !referenceAudio.mediaType)) {
-    throw fail('SPOKEN_VIDEO_MEDIA_INVALID_INPUT', '使用自定义音色时请先上传参考音频。')
+  if (['upload', 'library'].includes(voiceSource) && (!referenceAudio?.id || !referenceAudio.file || !referenceAudio.name || !referenceAudio.mediaType)) {
+    throw fail('SPOKEN_VIDEO_MEDIA_INVALID_INPUT', voiceSource === 'library' ? '所选参考音频不可用，请重新上传。' : '使用自定义音色时请先上传参考音频。')
   }
   return {
     provider,
     voiceSource,
     voiceId,
     voiceName: optionalText(input.voiceName, '音色名称', 120)
-      || (voiceSource === 'upload' ? referenceAudio.name : ['system', 'reference'].includes(voiceSource) ? DEFAULT_VOICE_PROFILE.name : null),
-    referenceAudio: voiceSource === 'upload' ? referenceAudio : null,
+      || (['upload', 'library'].includes(voiceSource) ? referenceAudio.name : voiceSource === 'profile' ? voiceId : ['system', 'reference'].includes(voiceSource) ? DEFAULT_VOICE_PROFILE.name : null),
+    referenceAudio: ['upload', 'library'].includes(voiceSource) ? referenceAudio : null,
     outputFormat: outputFormat(input.outputFormat, '输出格式'),
     rate: number(input.rate, '语速', 0.5, 2, 1),
     volume: number(input.volume, '音量', 0, 2, 1),
@@ -237,7 +259,14 @@ export function taskState(data, operation) {
   return status
 }
 
-export function subtitleResult(data) {
+/**
+ * Normalize one provider answer into subtitle cues.
+ *
+ * `segment` is on by default: every provider returns sentence-level timing, and a
+ * sentence is not a subtitle. Manual edits pass `{ segment: false }` so a human's
+ * own line breaks survive.
+ */
+export function subtitleResult(data, options = {}) {
   const result = data?.result && typeof data.result === 'object' && !Array.isArray(data.result) ? data.result : null
   const segments = Array.isArray(result?.subtitle_segments) && result.subtitle_segments.length
     ? result.subtitle_segments
@@ -261,7 +290,12 @@ export function subtitleResult(data) {
     const detail = checked.errors.length ? checked.errors.join(' ') : '服务没有返回字幕内容。'
     throw fail('SPOKEN_VIDEO_SUBTITLES_INVALID', `自动对齐字幕不可用：${detail}`)
   }
-  return { srt: `${srt}\n`, cueCount: checked.cues.length }
+  if (options.segment === false) return { srt: `${srt}\n`, cueCount: checked.cues.length }
+  const segmented = segmentSrt(srt)
+  if (segmented.errors.length || !segmented.cues.length) {
+    return { srt: `${srt}\n`, cueCount: checked.cues.length, metrics: subtitleMetrics(checked.cues) }
+  }
+  return { srt: segmented.srt, cueCount: segmented.cues.length, metrics: segmented.metrics }
 }
 
 function srtFromSubtitleSegments(segments) {

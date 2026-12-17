@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  humanizeMediaError,
+  mediaErrorDetail,
   mediaErrorMessage,
   providerFailure,
   retryableUpload,
@@ -47,4 +49,30 @@ test('only a transport-shaped upload failure is retried', () => {
 test('mediaErrorMessage strips the error-class prefix the page never shows', () => {
   assert.equal(mediaErrorMessage(new Error('普通失败')), '普通失败')
   assert.equal(mediaErrorMessage('Error [SPOKEN_VIDEO_MEDIA_FAILED] 服务失败'), '服务失败')
+})
+
+test('a raw Remotion command failure becomes one actionable sentence', () => {
+  const raw = [
+    'Command failed: /Users/alanfu/Library/Application Support/LaofuWorkbench/runtime/87ee/node_modules/.bin/remotion render src/index.ts SpokenVideo out.mp4',
+    'Downloading https://storage.googleapis.com/chrome-for-testing-public/149.0.7790.0/mac-arm64/chrome-headless-shell-mac-arm64.zip failed (will retry): the server sent no data for 20 seconds',
+  ].join('\n')
+  const message = humanizeMediaError(raw)
+  assert.match(message, /渲染浏览器/u)
+  assert.match(message, /Google Chrome/u)
+  assert.doesNotMatch(message, /Command failed|storage\.googleapis|\/Users\//u)
+})
+
+test('an ffmpeg command failure does not leak the command line', () => {
+  const message = humanizeMediaError('Command failed: ffmpeg -i /Users/alanfu/a.wav -c:a aac out.m4a\nError: Invalid data found when processing input')
+  assert.match(message, /音视频处理命令/u)
+  assert.doesNotMatch(message, /Command failed|\/Users\//u)
+})
+
+test('an already-readable Chinese failure is preserved', () => {
+  const message = '成片未通过技术质检：6 条字幕超过 34 字。'
+  assert.equal(humanizeMediaError(message), message)
+})
+
+test('the raw error is still available for the execution detail', () => {
+  assert.match(mediaErrorDetail(new Error('秘密堆栈')), /秘密堆栈/u)
 })

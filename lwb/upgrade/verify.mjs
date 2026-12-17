@@ -190,6 +190,35 @@ for (const signature of ['cancel(cause:', 'whenIdle():', 'followup(message:']) {
 for (const signature of ["'agent/created'(", "'agent/status'(", 'inject(message:']) {
   if (!agentRuntimeTypes.includes(signature)) throw new Error(`Agent runtime no longer declares ${signature}; pack Session restoration must be re-derived`)
 }
+// A restricted pack Session ("one model plays this game") records its own route.
+// `SessionController.selectModel` also saves the ordinary chat's default, so it
+// cannot be used for that; the Agent's public Model API can. 0.2.2 pairs it with
+// a hard rejection of route changes inside the deprecated `agent/request`
+// waterfall, so both halves of this seam must stay asserted together.
+for (const signature of ['readonly model: Model;', 'select(selection: Readonly<ModelSelection>): void;']) {
+  if (!agentRuntimeTypes.includes(signature)) throw new Error(`Agent runtime no longer declares ${signature}; pack Session model selection must be re-derived`)
+}
+if (typeof agent.AgentModel !== 'function') throw new Error('@deepseek-ai/dsh-agent no longer exports AgentModel; pack Session model selection must be re-derived')
+{
+  // The guard compares the route a step snapshotted with the route the request
+  // names, so exercise the real fold: what `select()` records is what
+  // `current()` hands the next step.
+  let state = { lastUsed: null, pending: null }
+  const model = new agent.AgentModel(
+    () => state,
+    { append: (type, data) => { if (type === 'model/selection') state = { ...state, pending: data }; return { seq: 0 } } },
+    { provider: 'lwb', model: 'glm-5.4' },
+  )
+  if (model.current()?.model !== 'glm-5.4') throw new Error('AgentModel no longer falls back to AgentOptions; a pack Session without a recorded route would silently follow the deployment default')
+  model.select({ provider: 'lwb', model: 'qwen3.8-max' })
+  if (model.current()?.provider !== 'lwb' || model.current()?.model !== 'qwen3.8-max') {
+    throw new Error('AgentModel.select() no longer feeds the next step; every restricted pack Session would be rejected by the request guard')
+  }
+}
+const agentLoopLib = readFileSync(join(dshPackageDirectory('@deepseek-ai/dsh-agent-loop'), 'lib', 'index.js'), 'utf8')
+if (!agentLoopLib.includes('after step preparation fixed')) {
+  throw new Error('agent-loop no longer rejects a provider/model change inside agent/request; re-review lwb/dsh-bundle/pack-services.mjs, which relies on recording the choice before preparation')
+}
 // 完全权限 for a pack Session is DSH's own preset of that name.
 const permissionPresets = readFileSync(join(dshPackageDirectory('@deepseek-ai/dsh-permission-presets'), 'lib', 'index.js'), 'utf8')
 if (!permissionPresets.includes('danger-full-access')) throw new Error('permission presets no longer ship danger-full-access; pack full access must be re-derived')

@@ -144,7 +144,7 @@ test('replayData 投影出六席身份、逐手存活与出局座位', () => {
     [1, 'hunter', '猎', '猎人'], [2, 'werewolf', '狼', '狼人'], [3, 'villager', '民', '村民'],
     [4, 'werewolf', '狼', '狼人'], [5, 'seer', '预', '预言家'], [6, 'witch', '巫', '女巫'],
   ])
-  assert.deepEqual(data.werewolf.seats.map(seat => seat.portrait), ['chatgpt', 'claude', 'deepseek', 'doubao', 'kimi', 'mimo'])
+  assert.deepEqual(data.werewolf.seats.map(seat => seat.portrait), ['claude', 'deepseek', 'gpt', 'minimax', 'mimo', 'qwen'])
   const steps = data.werewolf.steps
   assert.equal(steps.length, 18)
   assert.deepEqual(steps[0], {
@@ -512,7 +512,7 @@ test('狼人杀战报与离线回放：座位、阶段动作、自包含素材',
   assert.match(offline, /globalThis\.__ARENA_ART__=/u)
   const art = JSON.parse(offline.match(/__ARENA_ART__=(.*?);<\/script>/su)[1])
   assert.deepEqual(Object.keys(art.scenes).sort(), ['day', 'night'])
-  assert.ok(art.portraits.chatgpt && art.portraits['chatgpt-dead'])
+  assert.ok(art.portraits.claude && art.portraits['claude-dead'])
   assert.equal('zhipu' in art.portraits, false, '只内联这一局用到的立绘')
   /* 胸像只服务紧凑档（象棋竖屏）。狼人杀走不到那一档，内联它就是白拎体积——
      所以这里反过来断言「没有」，象棋那一条在 presentation.test.mjs。 */
@@ -783,7 +783,7 @@ test('同一模型跨局穿同一套，未命中家族不与命中家族撞车',
     portraitPlayer('local-llama', 8, 'ollama', '自建'),
   ])
   assert.equal(new Set(mixed).size, 9, '混合九席必须零重复')
-  assert.equal(portraitKey({ id: 8, model: 'local-llama' }, 8), 'zhipu', '单席兜底仍是按座位轮转')
+  assert.equal(portraitKey({ id: 8, model: 'mystery-7b' }, 8), 'doubao', '单席兜底仍是按座位轮转')
   const unknowns = Array.from({ length: 6 }, (_, index) => portraitPlayer(`mystery-${index}`, index, 'ollama', '自建'))
   assert.equal(new Set(assignPortraits(unknowns)).size, 6, '未命中六席不能退化成一堆通用图')
 })

@@ -80,7 +80,14 @@ export class SpokenVideoGateway extends LwbPackGateway {
   listAudioTasks(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.listAudioTasks(context, request)) }
   listVideoTasks(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.listVideoTasks(context, request)) }
   uploadVoiceReference(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.uploadVoiceReference(context, request)) }
+  listVoiceReferences() { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.listVoiceReferences(context)) }
+  renameVoiceReference(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.renameVoiceReference(context, request)) }
+  deleteVoiceReference(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.deleteVoiceReference(context, request)) }
+  lwbVoices() { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.lwbVoices(context)) }
+  createLwbVoice(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.createLwbVoice(context, request)) }
+  deleteLwbVoice(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.deleteLwbVoice(context, request)) }
   uploadVideoBgm(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.uploadVideoBgm(context, request)) }
+  resegmentSubtitles(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.resegmentSubtitles(context, request)) }
   audioTask(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.audioTask(context, request)) }
   startAudioTask(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.startAudioTask(context, request)) }
   syncAudioTask(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoMedia.syncAudioTask(context, request)) }
@@ -157,7 +164,14 @@ decorateRemote(SpokenVideoGateway.prototype, 'listMediaTasks', 'listMediaTasks')
 decorateRemote(SpokenVideoGateway.prototype, 'listAudioTasks', 'listAudioTasks')
 decorateRemote(SpokenVideoGateway.prototype, 'listVideoTasks', 'listVideoTasks')
 decorateRemote(SpokenVideoGateway.prototype, 'uploadVoiceReference', 'uploadVoiceReference')
+decorateRemote(SpokenVideoGateway.prototype, 'listVoiceReferences', 'listVoiceReferences')
+decorateRemote(SpokenVideoGateway.prototype, 'renameVoiceReference', 'renameVoiceReference')
+decorateRemote(SpokenVideoGateway.prototype, 'deleteVoiceReference', 'deleteVoiceReference')
+decorateRemote(SpokenVideoGateway.prototype, 'lwbVoices', 'lwbVoices')
+decorateRemote(SpokenVideoGateway.prototype, 'createLwbVoice', 'createLwbVoice')
+decorateRemote(SpokenVideoGateway.prototype, 'deleteLwbVoice', 'deleteLwbVoice')
 decorateRemote(SpokenVideoGateway.prototype, 'uploadVideoBgm', 'uploadVideoBgm')
+decorateRemote(SpokenVideoGateway.prototype, 'resegmentSubtitles', 'resegmentSubtitles')
 decorateRemote(SpokenVideoGateway.prototype, 'audioTask', 'audioTask')
 decorateRemote(SpokenVideoGateway.prototype, 'startAudioTask', 'startAudioTask')
 decorateRemote(SpokenVideoGateway.prototype, 'syncAudioTask', 'syncAudioTask')

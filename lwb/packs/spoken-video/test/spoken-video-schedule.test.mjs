@@ -39,7 +39,7 @@ async function workspace(t) {
     schemaVersion: 10,
     sources: [
       { id: 'baidu', name: '百度热榜', kind: 'baidu-hot', url: 'https://top.baidu.com/board', repository: null, enabled: true, intervalMinutes: 60, maxItems: 30, requiredKeywords: [], excludeKeywords: [], tags: [], family: '公开热榜', createdAt: at('2026-09-01'), updatedAt: at('2026-09-01'), cache: { etag: null, lastModified: null }, health: { status: 'ready', lastAttemptAt: at('2026-09-01'), lastSuccessAt: at('2026-09-01'), lastError: null, lastHttpStatus: 200, lastDurationMs: 10, lastNewSignalCount: 1 } },
-      { id: 'ai-daily-import', name: 'AI 内容日报', kind: 'ai-daily-json', url: 'https://scitiger.cn/reports/daily.json', repository: null, enabled: true, intervalMinutes: 60, maxItems: 200, requiredKeywords: [], excludeKeywords: [], tags: [], family: '报告导入', createdAt: at('2026-09-01'), updatedAt: at('2026-09-01'), cache: { etag: null, lastModified: null }, health: { status: 'ready', lastAttemptAt: at('2026-09-01'), lastSuccessAt: at('2026-09-01'), lastError: null, lastHttpStatus: 200, lastDurationMs: 10, lastNewSignalCount: 1 } },
+      { id: 'weibo-hot', name: '微博热搜', kind: 'weibo-hot', url: 'https://weibo.com/ajax/side/hotSearch', repository: null, enabled: true, intervalMinutes: 30, maxItems: 20, requiredKeywords: [], excludeKeywords: [], tags: [], family: '内容平台', createdAt: at('2026-09-01'), updatedAt: at('2026-09-01'), cache: { etag: null, lastModified: null }, health: { status: 'ready', lastAttemptAt: at('2026-09-01'), lastSuccessAt: at('2026-09-01'), lastError: null, lastHttpStatus: 200, lastDurationMs: 10, lastNewSignalCount: 1 } },
     ],
     signals: [], runs: [], batches: [],
   }))
@@ -131,7 +131,7 @@ test('parseScheduleRequest normalizes defaults and clamps to the topic contract'
   assert.equal(parsed.enabled, true)
   assert.equal(parsed.depth, 'video')
   assert.equal(parsed.angle, null)
-  assert.deepEqual(parsed.sources, { sourceIds: [], platforms: [], excludeSignalIds: [] })
+  assert.deepEqual(parsed.sources, { sourceIds: [], excludeSignalIds: [] })
   assert.equal(parsed.perRunLimit, 1)
   assert.deepEqual(parsed.production, { orientation: 'landscape', subtitleEnabled: true, scriptTier: 'medium', voice: null, visualBrief: null })
   // Depth is a deliberate choice, never a silent default.
@@ -167,22 +167,21 @@ test('parseScheduleRequest rejects unknown depths and validates voice through th
   }).production.voice.voiceId, 'longanhuan_v3.1')
 })
 
-test('parseScheduleRequest drops unknown AI daily platforms instead of storing them', () => {
-  const parsed = parseScheduleRequest({ name: '平台', days: [1], time: '09:00', depth: 'topic', sources: { sourceIds: ['ai-daily-import'], platforms: ['抖音', '不存在'] } })
-  assert.deepEqual(parsed.sources.platforms, ['抖音'])
+test('parseScheduleRequest drops the retired AI daily platform filter instead of storing it', () => {
+  const parsed = parseScheduleRequest({ name: '平台', days: [1], time: '09:00', depth: 'topic', sources: { sourceIds: ['baidu'], platforms: ['抖音'] } })
+  assert.deepEqual(parsed.sources, { sourceIds: ['baidu'], excludeSignalIds: [] })
 })
 
 test('topicInputOf and scriptInputOf replay the stored task verbatim and omit empties', () => {
   const schedule = parseScheduleRequest({
     name: 't', days: [1], time: '09:00', depth: 'packaging', angle: '避坑角度',
     accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-    sources: { sourceIds: ['baidu', 'ai-daily-import'], platforms: ['抖音'], excludeSignalIds: ['11111111-1111-4111-8111-111111111111'] },
+    sources: { sourceIds: ['baidu', 'weibo-hot'], excludeSignalIds: ['11111111-1111-4111-8111-111111111111'] },
   })
   assert.deepEqual(topicInputOf(schedule), {
     angle: '避坑角度',
     accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-    sourceIds: ['baidu', 'ai-daily-import'],
-    platforms: ['抖音'],
+    sourceIds: ['baidu', 'weibo-hot'],
     excludeSignalIds: ['11111111-1111-4111-8111-111111111111'],
   })
   const bare = parseScheduleRequest({ name: 't', days: [1], time: '09:00', depth: 'topic' })
@@ -220,7 +219,7 @@ test('scheduleFile drops a deleted source and disables the task with a reason in
   const orphan = { ...record, sources: { ...base.sources, sourceIds: ['gone'] } }
   const disabled = scheduleFile({ schemaVersion: SCHEDULE_SCHEMA, schedules: [orphan], runs: [] }, { validSourceIds: new Set(['baidu']), validAccountIds: new Set() })
   assert.equal(disabled.data.schedules[0].enabled, false)
-  assert.match(disabled.data.schedules[0].disabledReason, /已被删除/u)
+  assert.match(disabled.data.schedules[0].disabledReason, /下线或被删除/u)
 })
 
 test('scheduleFile disables a task whose account was hard deleted rather than failing to read', () => {
@@ -271,7 +270,7 @@ function fakeHosts({ depth = 'packaging', perRunLimit = 1, failStep = null, neve
 
   const content = {
     async listAccounts() { return { defaultAccountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', accounts: [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'AI明白局', status: 'active' }] } },
-    async sources() { return [{ id: 'baidu', name: '百度热榜' }, { id: 'ai-daily-import', name: 'AI 内容日报' }] },
+    async sources() { return [{ id: 'baidu', name: '百度热榜' }, { id: 'weibo-hot', name: '微博热搜' }] },
     async startTopicGeneration(currentAgent, input) { record('startTopicGeneration', { input }); return { id: generationId } },
     async topicGenerationStatus(currentAgent, { id }) {
       const done = neverDone === 'topic' ? false : settle(id, 'topic')
@@ -430,7 +429,7 @@ async function setup(t, options = {}) {
 async function createTask(host, currentAgent, overrides = {}) {
   return host.createSchedule(currentAgent, {
     name: '晚间自动出片', days: [1, 5], time: '21:00', depth: 'packaging',
-    sources: { sourceIds: ['baidu', 'ai-daily-import'], platforms: ['抖音'] },
+    sources: { sourceIds: ['baidu', 'weibo-hot'] },
     ...overrides,
   })
 }
@@ -498,9 +497,9 @@ test('setScheduleEnabled refuses to re-enable a task disabled by a missing refer
   await writeFile(file, JSON.stringify(data))
   const listed = await host.listSchedules(currentAgent)
   assert.equal(listed.schedules[0].enabled, false)
-  assert.match(listed.schedules[0].disabledReason, /已被删除/u)
-  await assert.rejects(host.setScheduleEnabled(currentAgent, { scheduleId: created.id, enabled: true }), /已被删除/u)
-  await assert.rejects(host.runSchedule(currentAgent, { scheduleId: created.id }), /已被删除/u)
+  assert.match(listed.schedules[0].disabledReason, /下线或被删除/u)
+  await assert.rejects(host.setScheduleEnabled(currentAgent, { scheduleId: created.id, enabled: true }), /下线或被删除/u)
+  await assert.rejects(host.runSchedule(currentAgent, { scheduleId: created.id }), /下线或被删除/u)
 })
 
 test('a round stamps lastRunAt and writes the running record before any stage starts', async (t) => {
@@ -529,7 +528,7 @@ test('a round stamps lastRunAt and writes the running record before any stage st
 
 test('depth packaging runs the whole chain and records a full lifeline', async (t) => {
   const { host, currentAgent, fake } = await setup(t, { depth: 'packaging' })
-  const created = await createTask(host, currentAgent, { sources: { sourceIds: ['baidu', 'ai-daily-import'], platforms: ['抖音'] } })
+  const created = await createTask(host, currentAgent, { sources: { sourceIds: ['baidu', 'weibo-hot'] } })
   const { runId } = await host.runSchedule(currentAgent, { scheduleId: created.id })
   const run = await settleRun(host, currentAgent, runId)
 
@@ -554,7 +553,7 @@ test('depth packaging runs the whole chain and records a full lifeline', async (
     'startTopicGeneration', 'startScriptGeneration', 'approveScript',
     'startVoiceover', 'startSubtitles', 'startVideoRender', 'startPackaging',
   ])
-  assert.deepEqual(fake.calls[0].input, { sourceIds: ['baidu', 'ai-daily-import'], platforms: ['抖音'] })
+  assert.deepEqual(fake.calls[0].input, { sourceIds: ['baidu', 'weibo-hot'] })
   assert.equal(fake.calls[2].source, 'automation', 'the gate crossing is recorded as automation')
   assert.equal(fake.calls[5].request.orientation, 'landscape')
   assert.equal(fake.calls[5].request.subtitleEnabled, true)

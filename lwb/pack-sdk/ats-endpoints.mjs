@@ -37,6 +37,15 @@ export const ATS_V2 = Object.freeze({
   ttsJobs: '/api/v2/audio/speech',
   subtitleJobs: '/api/v2/audio/transcriptions',
   audioUploads: '/api/v2/media/audio-uploads',
+  /** The account's own voice library: list, enroll from a reference asset, delete. */
+  voices: '/api/v2/voices',
+  voicePattern: /^\/api\/v2\/voices\/[^/]+$/u,
+  /**
+   * One voice resource.
+   * @param {string} id - the `voice_id` a list or enroll call answered with.
+   * @returns {string} an absolute path on the ATS host.
+   */
+  voice: id => `/api/v2/voices/${encodeURIComponent(id)}`,
   webSearch: '/api/v2/web/search',
   webFetch: '/api/v2/web/fetch',
   /** Unauthenticated capability probe; its 200 is this build's gate. */

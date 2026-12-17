@@ -103,8 +103,20 @@ test('audio workbench selects saved scripts by account, preserves standalone tas
   assert.match(page, /按账号筛选稿件/u)
   assert.match(page, /选择稿件/u)
   assert.match(page, /remote\(packId, 'startAudioTask', \{ text,/u)
+  assert.match(source, /重新分段字幕/u)
+  assert.match(source, /remote\(packId, 'resegmentSubtitles'/u)
   assert.match(page, /remote\(packId, 'uploadVoiceReference', \{ name: file\.name, mediaType: file\.type, data \}\)/u)
-  assert.match(page, /上传自己的参考音频/u)
+  // A saved library replaces re-picking a file every time; account voices replace
+  // re-uploading the audio at all.
+  assert.match(page, /remote\(packId, 'listVoiceReferences'\)/u)
+  assert.match(page, /remoteStatic\('lwbVoices'\)/u)
+  assert.match(page, /remote\(packId, 'createLwbVoice', \{ id: selectedEntry\.id, consent: voiceConsent, name: selectedEntry\.name \}\)/u)
+  assert.match(page, /remote\(packId, 'deleteLwbVoice', \{ voiceId: voice\.voiceId \}\)/u)
+  assert.match(page, /remote\(packId, 'deleteVoiceReference', \{ id: entry\.id \}\)/u)
+  assert.match(page, /我的参考音频/u)
+  assert.match(page, /我的账号音色/u)
+  assert.match(page, /保存为账号音色/u)
+  assert.doesNotMatch(page, /setVoiceReference\(/u)
   // 参考音频只吃 3–29 秒：选文件时先在浏览器侧量时长，挡住不合规的再上传。
   assert.match(source, /async function audioDurationSeconds\(file\)/u)
   assert.match(page, /const seconds = await audioDurationSeconds\(file\);/u)
@@ -189,6 +201,10 @@ test('video workbench separates source selection from durable, filterable video 
   assert.match(page, /展示任务创建时冻结的声音与字幕版本/u)
   assert.match(page, /DSH \+ Remotion/u)
   assert.match(page, /技术质检与独立审片通过/u)
+  assert.match(page, /h\(VideoTaskProgress, \{ progress \}\)/u)
+  assert.match(page, /已用时/u)
+  assert.match(page, /task\.errorDetail/u)
+  assert.match(source, /预计还需约/u)
   assert.doesNotMatch(page, /运行技术质检/u)
   assert.match(page, /sv-layout sv-video-workbench/u)
   assert.match(page, /sv-section sv-video-task-list/u)
@@ -263,4 +279,52 @@ test('publish page is a flat video shelf with one lifecycle drawer and no releas
   assert.doesNotMatch(page, /destination/u)
   assert.match(page, /title: '发布'/u)
   assert.doesNotMatch(page, /发布 \/ 入队/u)
+})
+async function signalStoreHelpers() {
+  const source = await readFile(clientPath, 'utf8')
+  const start = source.indexOf('const signalStores = new Map()')
+  const end = source.indexOf('function SignalsPage(', start)
+  assert.ok(start >= 0 && end > start, 'signal page must keep its snapshot in a module-level store')
+  return vm.runInNewContext(`${source.slice(start, end)}; ({ signalStore, signalServiceLabel, signalCollectLabel, EMPTY_SIGNAL_STATE })`)
+}
+
+test('signal page keeps its snapshot across a remount and labels loading honestly', async () => {
+  const { signalStore, signalServiceLabel, signalCollectLabel, EMPTY_SIGNAL_STATE } = await signalStoreHelpers()
+  const store = signalStore('spoken-video')
+  let notified = 0
+  const off = store.subscribe(() => { notified += 1 })
+  assert.equal(signalServiceLabel(store.snapshot()), '正在读取信号板…')
+  assert.equal(signalCollectLabel(store.snapshot()), '读取中…')
+  const board = { totals: { collectableSources: 17 } }
+  store.update({ board, sources: [], runs: [] })
+  assert.equal(notified, 1)
+  assert.equal(signalServiceLabel(store.snapshot()), '采集服务待命')
+  assert.equal(signalCollectLabel(store.snapshot(), board.totals), '采集 17 个来源')
+  store.update({ collecting: 'collect-all' })
+  assert.equal(signalServiceLabel(store.snapshot()), '正在采集…')
+  assert.equal(signalCollectLabel(store.snapshot(), board.totals), '正在采集…')
+  store.update({ collecting: null, refreshing: true })
+  assert.equal(signalServiceLabel(store.snapshot()), '正在刷新…')
+  // The host reports an in-flight collection even when this page never saw it
+  // start (reload, another tab), so the page still polls and disables collect.
+  store.update({ refreshing: false, remoteCollecting: true })
+  assert.equal(signalServiceLabel(store.snapshot()), '正在采集…')
+  assert.equal(signalCollectLabel(store.snapshot(), board.totals), '正在采集…')
+  store.update({ remoteCollecting: false })
+  assert.equal(signalServiceLabel(store.snapshot()), '采集服务待命')
+  assert.equal(notified, 5)
+  off()
+  store.update({ loadedAt: 1 })
+  assert.equal(notified, 5)
+  assert.equal(signalServiceLabel(EMPTY_SIGNAL_STATE), '正在读取信号板…')
+  // Returning to the page reads the same module-level snapshot, not a blank state.
+  assert.equal(signalStore('spoken-video').snapshot().loadedAt, 1)
+  assert.equal(signalStore('spoken-video').snapshot().board, board)
+})
+test('the retired AI content daily channel leaves no surface in the client', async () => {
+  const source = await readFile(clientPath, 'utf8')
+  assert.doesNotMatch(source, /AI 内容日报|ai-daily-import|aiDaily/u)
+  assert.doesNotMatch(source, /platformCards|offPlatforms|FRESH_LABEL/u)
+  // Replaying an old topic drops channels this build no longer has.
+  assert.match(source, /该任务引用的渠道已下线/u)
 })

@@ -37,7 +37,7 @@ test('fixed seed deals the 6 standard roles and opens on the first wolf', () => 
   assert.deepEqual(state.players.map(player => player.role), ['hunter', 'werewolf', 'villager', 'werewolf', 'seer', 'witch'])
   assert.equal(state.phase, 'night-wolf')
   assert.deepEqual(state.pending, [2])
-  assert.equal(werewolf.version, '1.1.0')
+  assert.equal(werewolf.version, '1.3.0')
   assert.equal(werewolf.players, 6)
   assert.deepEqual(werewolf.seatOptions, [6, 8, 9])
 })
