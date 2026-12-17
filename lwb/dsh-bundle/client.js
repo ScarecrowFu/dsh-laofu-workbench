@@ -2118,12 +2118,20 @@ window.__ModuleLoader__.load({
         if (/选题|热点/u.test(text)) return route(/^信号$/u);
         if (/发到|发布|分发|投稿/u.test(text)) {
           const videos = items.filter(row => row.type === 'video');
-          const matches = videos.filter(row => text.includes(row.title));
+          let matches = videos.filter(row => text.includes(row.title));
+          // “刚才那条 / 最新那条” may point at the most recently updated video,
+          // but only when it is a unique winner. Ties or several candidates ask
+          // the creator to pick instead of guessing.
+          if (!matches.length && /刚才|刚刚|最新|上一条|刚才那|这条|它/u.test(text)) {
+            const [latest, second] = videos;
+            if (latest && (!second || String(second.updatedAt) < String(latest.updatedAt))) matches = [latest];
+          }
+          if (!matches.length && videos.length === 1) matches = videos;
           const action = actions.find(item => item.accepts.includes('video'));
           if (!action) { setNotice('请先加载多平台自动发布。'); return; }
           if (matches.length === 1) return invoke(matches[0], action, text);
           if (!videos.length) return open(action.to, 'publish');
-          setTab('成片'); setNotice('请选择要使用的成片。仅创建发布草稿，平台与时间需要你核对。'); return;
+          setTab('成片'); setNotice(`有 ${videos.length} 条可用成片，需要你选一条。仅创建发布草稿，平台和时间会按本次指令填入。`); return;
         }
         if (/开始测评|跑题|对比模型/u.test(text)) return route(/^开始测评$/u);
         setEditor({ op: 'brief', title: text.slice(0, 160), note: text.length > 160 ? text : '' });

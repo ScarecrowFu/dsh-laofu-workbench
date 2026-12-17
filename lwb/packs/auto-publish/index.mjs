@@ -11,8 +11,9 @@ import { createAdapter } from './auto-publish-adapt.mjs'
 import { contractOf } from './auto-publish-task.mjs'
 import { runEgoRound, EgoUnavailableError } from './auto-publish-browser.mjs'
 import { buildIdentityProbeScript, parseIdentityProbeOutput } from './auto-publish-identity.mjs'
+import { registerAutoPublishTools } from './auto-publish-tools.mjs'
 
-export const inject = ['lwbPackRegistry', 'lwbPackServices']
+export const inject = ['lwbPackRegistry', 'lwbPackServices', 'tools']
 
 /**
  * Host entry for the multi-platform publishing pack.
@@ -77,6 +78,9 @@ export async function apply(ctx, config = {}) {
     },
   })
   if (scope.studio) ctx.effect(() => scope.studio(publishingStudio(store, runs)), 'studio: register project actions')
+  registerAutoPublishTools(ctx, {
+    store, runs, batches, studio: ctx.lwbPackServices.studio, scope,
+  })
   ctx.plugin(AutoPublishGateway)
   ctx.effect(() => registerLwbPack(ctx, manifest), 'auto-publish: register capability pack')
 }
