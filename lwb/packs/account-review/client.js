@@ -278,6 +278,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('');
       const [flash, setFlash] = React.useState('');
       const decisionInput = React.useRef(null);
+      const dialog = ui.useDialog();
       const labels = { exact: 'ID 精确匹配', candidate: '标题/时间候选（待确认）', unmatched: '未对上', unsupported: '该平台不参与复盘' };
       const refresh = async () => {
         const index = await auto('receiptWorkIndex');
@@ -299,6 +300,21 @@ window.__ModuleLoader__.load({
         ...(clear ? { clear: true } : {}),
       });
       const rejectCandidate = (row) => act({ runId: row.runId, platform: row.platform, action: 'reject' });
+      const clearAll = async () => {
+        const confirmed = await dialog.confirm({
+          title: '清空全部人工判断？',
+          description: '只清空账号复盘状态里确认 / 排除的回执判断，不改内容映射、报告或旧库。需要时可以重新对账或导入判断文件。',
+          confirmLabel: '清空',
+        });
+        if (!confirmed) return;
+        setBusy(true); setError(''); setFlash('');
+        try {
+          const result = await api('clearReceiptLinks');
+          setFlash(`已清空人工判断：${result.cleared} 条。`);
+          await refresh();
+        } catch (cause) { setError(cause?.message || '清空人工判断失败。'); }
+        setBusy(false);
+      };
       const downloadEvidence = () => {
         const blob = new Blob([result.evidenceCsv || ''], { type: 'text/csv;charset=utf-8' });
         const href = URL.createObjectURL(blob);
@@ -398,11 +414,15 @@ window.__ModuleLoader__.load({
           (result?.counts?.confirmed || 0) + (result?.counts?.rejected || 0) > 0
             ? h('button', { type: 'button', className: 'ar-button', onClick: downloadDecisions }, '下载人工判断')
             : null,
+          (result?.counts?.confirmed || 0) + (result?.counts?.rejected || 0) > 0
+            ? h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void clearAll() }, '清空人工判断')
+            : null,
           h('input', { type: 'file', accept: '.json,application/json', hidden: true, ref: decisionInput, onChange: (event) => void importDecisions(event) }),
           h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => decisionInput.current?.click() }, '导入人工判断')),
         error ? h('p', { className: 'ar-error', role: 'alert', style: { marginTop: 10 } }, error) : null,
         flash ? h('p', { className: 'ar-note', role: 'status', style: { marginTop: 10 } }, flash) : null,
-        body);
+        body,
+        dialog.request ? h(ConfirmDialog, { dialog }) : null);
     }
 
     function Home({ openPackMenu }) {

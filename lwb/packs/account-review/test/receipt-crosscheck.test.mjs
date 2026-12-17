@@ -135,6 +135,14 @@ test('receiptCrossCheck reads 内容映射.csv and does not fail with no exporte
   assert.equal(rejectedCross.counts.rejected, 1)
   assert.equal(rejectedCross.results[0].humanRejected, true)
   assert.equal(await readFile(join(contract, '内容映射.csv'), 'utf8'), before, 'rejection must not rewrite 内容映射.csv')
+  const clearedAll = await gateway.clearReceiptLinks()
+  assert.deepEqual(clearedAll, { cleared: 1, total: 0 })
+  const afterClear = await gateway.receiptCrossCheck({ receipts: [
+    { runId: 'r-dy', platform: 'douyin', title: '抖音标题 实测', state: 'submitted', observedAt: '2026-12-16T11:45:00.000Z' },
+  ] })
+  assert.equal(afterClear.counts.rejected, 0)
+  assert.equal(afterClear.counts.confirmed, 0)
+  assert.equal(afterClear.results[0].humanRejected, false)
   await assert.rejects(gateway.confirmReceiptLink({ runId: 'r-dy', platform: 'douyin', contentId: 'NOPE' }), /不在当前内容映射/u)
 })
 

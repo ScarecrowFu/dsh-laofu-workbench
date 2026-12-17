@@ -160,6 +160,17 @@ export class AccountReviewGateway extends LwbPackGateway {
     return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWorkspace.dependencies())
   }
 
+  /** Clear every human receipt decision; this never touches 内容映射.csv or reports. */
+  async clearReceiptLinks() {
+    return this.ctx.accountReviewScope.request(async () => {
+      const workspace = this.ctx.accountReviewWorkspace
+      const previous = await readReceiptLinks(workspace)
+      const cleared = Object.keys(previous).length
+      await writeReceiptLinks(workspace, {})
+      return { cleared, total: 0 }
+    })
+  }
+
   /** Merge an exported receipt-review decisions file into the pack's own state only. */
   async importReceiptDecisions(request) {
     return this.ctx.accountReviewScope.request(async () => {
@@ -276,7 +287,7 @@ const remotes = declareRemotes(AccountReviewGateway.prototype, [
   'facts', 'topics',
   'startCollect', 'runStatus', 'runs', 'cancelRun',
   'startWeekly', 'weeklyStatus', 'weeklyRuns', 'cancelWeekly', 'reportHistory',
-  'schedule', 'saveSchedule', 'receiptCrossCheck', 'confirmReceiptLink', 'importReceiptDecisions',
+  'schedule', 'saveSchedule', 'receiptCrossCheck', 'confirmReceiptLink', 'importReceiptDecisions', 'clearReceiptLinks',
   'importProject', 'dependencies',
 ])
 
