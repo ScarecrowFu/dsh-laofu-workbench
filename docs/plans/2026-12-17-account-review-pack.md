@@ -1,6 +1,6 @@
 # 账号复盘 · 场景能力包
 
-实施方案 v1。日期：2026-12-17。状态：实施中（P0 已验证，P1 进行中）。
+实施方案 v1。日期：2026-12-17。状态：实施中（P0–P3 核心闭环已落地并验证，P4 待续）。
 
 > 接入对象：`/Users/alanfu/Documents/03_自媒体/抖音账号复盘`
 > 目标：把它从「一个文件夹 + 脚本 + SKILL.md」变成工作台里可加载、可卸载、可调度、可交付的能力包 `account-review`。
@@ -674,6 +674,15 @@ v1 提供「复制为口播选题」和「下载 JSON」；v2 在口播包加「
 - 包在隔离实例里加载，导入项目后在「报告」页以 `blob:` + `sandbox="allow-scripts"` 的 iframe 打开；页面内点「生成这份报告」可重建，用时 0.2 秒。
 - 在「数据」页点「运行」走通抖音 L0：**215/215 条，108 秒**，快照 `20261217_1103`，运行记录 `succeeded` / exit 0。
 
+**2026-12-17 P1/P2/P3 实测**
+
+- 九条链路已声明；把测试工作区的 `ps=1`、详情/评论 `limit=1` 后跑了一次**缩小样本的完整周更**：九条链路依次执行，6 条成功，`youtube-peers`、`douyin-l1`、`douyin-l2` 被守卫拦下，周更正确标为 **partial**，没有把失败伪装成成功。缩小样本触发的守卫同时验证了「不覆盖固定名」的真实行为。
+- 恢复 30 位对标全量数据后，六份报告一次生成、六项自检全部通过（契约层 491 条作品 / 416 个内容）。
+- `facts.json` 导出 20 条事实（每条带样本量与口径提示）；`topics.json` 导出 19 条缺口（抖音 6 / B站 7 / YouTube 6），每条带前三证据；选题页可直接下载 `lwb.topic-handoff/1`。
+- 真实抖音 L1 守卫复测：页面显示「部分完成」并保留守卫日志，而不是「失败」。
+- 周更计划保存为「每周一 08:00」，下次 `2026-12-21 08:00`；工作台重启后计划仍在。
+- 测试 37 个全绿；`check-syntax` 360 个文件通过；两个 edition 的包清单都包含 `account-review`。
+
 ---
 
 ## 9. 测试
@@ -765,9 +774,9 @@ lwb/packs/account-review/
   test/engine.test.mjs
 ```
 
-**当前已落地（2026-12-17）**：`lwb-pack.json`、`package.json`、`index.mjs`、`gateway.mjs`、`client.js`、`account-review-paths.mjs`、`account-review-reports.mjs`、`account-review-workspace.mjs`、`account-review-engine.mjs`、`account-review-collect.mjs`、`account-review-runs.mjs`、`test/{manifest,paths,reports,workspace,engine,collect,runs}.test.mjs`。
+**当前已落地（2026-12-17）**：`lwb-pack.json`、`package.json`、`index.mjs`、`gateway.mjs`、`client.js`、`account-review-paths.mjs`、`account-review-reports.mjs`、`account-review-workspace.mjs`、`account-review-engine.mjs`、`account-review-collect.mjs`、`account-review-runs.mjs`、`account-review-weekly.mjs`、`account-review-schedule.mjs`、`engine/export_facts.py`、`engine/export_topics.py`、`test/{manifest,paths,reports,workspace,engine,collect,runs,weekly,schedule,exporters}.test.mjs`。
 
-**待落地**：其余 8 条链路（`account-review-collect.mjs` 的 `CHAINS` 目前只有抖音 L0）、守卫判定、周更编排与 `account-review-schedule.mjs`、`account-review-topics.mjs`（选题与 handoff）、`facts.json`。
+**待落地**：AI 解读（fact sheet + 数字回查 + 只读工具）、账号档案与分桶规则的页面编辑、全量样本的 77 分钟周更实测、Windows 的 Python 运行时方案、口播包的「从复盘导入选题」端、B站穿透 TOP20、缩小样本时 `r_topics.py` 的健壮性（当前 1 位对标时会取空题材而中止选题报告；全量 30 位正常）。
 
 其中：
 
