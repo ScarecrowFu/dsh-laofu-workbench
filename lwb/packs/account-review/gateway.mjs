@@ -198,6 +198,14 @@ export class AccountReviewGateway extends LwbPackGateway {
       const platform = String(request?.platform || '').trim()
       const reviewPlatform = reviewPlatformFor(platform)
       if (!reviewPlatform) throw new Error('这个平台不在账号复盘支持范围内。')
+      if (request?.action === 'reject') {
+        links[runId] = {
+          runId, platform, reviewPlatform, decision: 'rejected',
+          contentId: null, mappingWorkId: null, title: null, confirmedAt: new Date().toISOString(),
+        }
+        await writeReceiptLinks(workspace, links)
+        return { rejected: true, decision: links[runId], confirmedCount: Object.keys(links).length }
+      }
       const contentId = String(request?.contentId || '').trim()
       if (!contentId) throw new Error('需要要确认的内容ID。')
       const file = join(projectRoot(workspace.workspacePath), '数据', '契约', '内容映射.csv')
@@ -209,7 +217,7 @@ export class AccountReviewGateway extends LwbPackGateway {
       const row = parseMappingCsv(csv).find(entry => entry.contentId === contentId && entry.platform === reviewPlatform)
       if (!row) throw new Error('这条内容ID不在当前内容映射里；请重新生成映射后再确认。')
       links[runId] = {
-        runId, platform, reviewPlatform, contentId,
+        runId, platform, reviewPlatform, decision: 'confirmed', contentId,
         mappingWorkId: row.workId, title: row.title, confirmedAt: new Date().toISOString(),
       }
       await writeReceiptLinks(workspace, links)

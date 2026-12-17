@@ -286,16 +286,32 @@ window.__ModuleLoader__.load({
         try { await refresh(); } catch (cause) { setError(cause?.message || '对账失败。'); }
         setBusy(false);
       };
-      const decide = async (row, contentId, clear = false) => {
+      const act = async (payload) => {
         setBusy(true); setError('');
-        try {
-          await api('confirmReceiptLink', {
-            runId: row.runId, platform: row.platform, contentId,
-            ...(clear ? { clear: true } : {}),
-          });
-          await refresh();
-        } catch (cause) { setError(cause?.message || '保存确认失败。'); }
+        try { await api('confirmReceiptLink', payload); await refresh(); }
+        catch (cause) { setError(cause?.message || '保存人工判断失败。'); }
         setBusy(false);
+      };
+      const decide = (row, contentId, clear = false) => act({
+        runId: row.runId, platform: row.platform, contentId,
+        ...(clear ? { clear: true } : {}),
+      });
+      const rejectCandidate = (row) => act({ runId: row.runId, platform: row.platform, action: 'reject' });
+      const downloadDecisions = () => {
+        const decisions = result.results.filter(row => row.humanConfirmed || row.humanRejected).map(row => ({
+          runId: row.runId, platform: row.platform, title: row.title,
+          decision: row.humanConfirmed ? 'confirmed' : 'rejected',
+          contentId: row.humanConfirmed ? row.confirmedContentId : null,
+          candidates: row.status === 'candidate' ? row.candidates.map(candidate => ({
+            contentId: candidate.contentId, workId: candidate.workId, title: candidate.title, similarity: candidate.similarity,
+          })) : [],
+          decidedAt: row.confirmedAt || null,
+        }));
+        const blob = new Blob([JSON.stringify({ schema: 'lwb.receipt-review-decisions/1', generatedAt: new Date().toISOString(), decisions }, null, 2)], { type: 'application/json;charset=utf-8' });
+        const href = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = href; anchor.download = 'lwb-receipt-review-decisions.json'; anchor.click();
+        setTimeout(() => URL.revokeObjectURL(href), 5_000);
       };
       let body = null;
       if (result?.available === false) body = h('p', { className: 'ar-note', style: { marginTop: 10 } }, result.reason);
@@ -313,14 +329,19 @@ window.__ModuleLoader__.load({
           if (row.humanConfirmed) {
             decisionCell = h('div', null, h('b', null, '人工已确认'),
               h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void decide(row, row.confirmedContentId || row.contentId, true) }, '撤销确认'));
+          } else if (row.humanRejected) {
+            decisionCell = h('div', null, h('b', null, '人工已排除（候选都不对）'),
+              h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void decide(row, null, true) }, '撤销排除'));
           } else if (row.status === 'candidate') {
             decisionCell = h('div', null, (row.candidates || []).slice(0, 3).map(candidate =>
               h('button', {
                 key: candidate.contentId, type: 'button', className: 'ar-button', disabled: busy,
                 title: candidate.title, onClick: () => void decide(row, candidate.contentId),
-              }, `确认 ${candidate.contentId}`)));
+              }, `确认 ${candidate.contentId}`)),
+              h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void rejectCandidate(row) }, '都不对，排除'));
           }
-          const displayLabel = row.humanConfirmed ? '人工已确认（标题/时间）' : (labels[row.status] || row.status);
+          const displayLabel = row.humanConfirmed ? '人工已确认（标题/时间）'
+            : row.humanRejected ? '人工已排除（候选都不对）' : (labels[row.status] || row.status);
           return h('tr', { key: row.runId || `${row.platform}-${row.title}` },
             h('td', null, row.platformName || row.platform),
             h('td', null, h('b', null, row.title || '（无标题）'),
@@ -335,7 +356,7 @@ window.__ModuleLoader__.load({
         });
         body = h('div', null,
           h('p', { className: 'ar-note', style: { marginTop: 10 } },
-            `回执 ${counts.receipts} 条：精确 ${counts.exact} · 候选 ${counts.candidates} · 未对上 ${counts.unmatched} · 不参与 ${counts.unsupported} · 已确认 ${counts.confirmed || 0}；复盘映射 ${result.mappingRows} 行。`),
+            `回执 ${counts.receipts} 条：精确 ${counts.exact} · 候选 ${counts.candidates} · 未对上 ${counts.unmatched} · 不参与 ${counts.unsupported} · 已确认 ${counts.confirmed || 0} · 已排除 ${counts.rejected || 0}；复盘映射 ${result.mappingRows} 行。`),
           result.results.length
             ? h('div', { style: { overflowX: 'auto', marginTop: 10 } },
               h('table', { className: 'ar-table' },
@@ -348,7 +369,10 @@ window.__ModuleLoader__.load({
         h('h3', null, '发布回执对账'),
         h('p', { className: 'ar-muted' }, '把「多平台自动发布」已确认的回执和这里的「内容映射」只读对照：有平台作品 ID 的按 ID 精确匹配；没有 ID 的只给标题/时间候选。确认候选只记录在账号复盘自己的状态里，不改内容映射、旧库或报告；候选也不会自动变成 exact。'),
         h('div', { className: 'ar-actions', style: { marginTop: 12 } },
-          h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void run() }, busy ? '正在对账…' : '开始只读对账')),
+          h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void run() }, busy ? '正在对账…' : '开始只读对账'),
+          (result?.counts?.confirmed || 0) + (result?.counts?.rejected || 0) > 0
+            ? h('button', { type: 'button', className: 'ar-button', onClick: downloadDecisions }, '下载人工判断')
+            : null),
         error ? h('p', { className: 'ar-error', role: 'alert', style: { marginTop: 10 } }, error) : null,
         body);
     }

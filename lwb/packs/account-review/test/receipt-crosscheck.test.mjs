@@ -39,7 +39,7 @@ test('only a matching work id is exact; title/time lookup stays a manual candida
   const result = buildReceiptCrossCheck({ mapping, receipts, now: Date.parse('2026-12-17T14:30:00.000Z') })
   assert.equal(result.schema, 'lwb.receipt-review-crosscheck/1')
   assert.equal(result.mappingRows, 3)
-  assert.deepEqual(result.counts, { receipts: 4, exact: 1, candidates: 1, unmatched: 1, unsupported: 1, confirmed: 0 })
+  assert.deepEqual(result.counts, { receipts: 4, exact: 1, candidates: 1, unmatched: 1, unsupported: 1, confirmed: 0, rejected: 0 })
   const bili = result.results.find(row => row.runId === 'r-bili')
   assert.equal(bili.status, 'exact')
   assert.equal(bili.contentId, 'C1')
@@ -70,6 +70,21 @@ test('a person can confirm a candidate, but it stays a candidate annotation and 
   assert.equal(row.confirmedContentId, 'C2')
   assert.equal(row.matchMethod, 'title-time-candidate')
   assert.equal(row.confirmedAt, '2026-12-17T14:20:00.000Z')
+})
+
+test('a rejected candidate is recorded as humanRejected and is still not exact or confirmed', () => {
+  const mapping = parseMappingCsv(mappingCsv)
+  const receipts = [{ runId: 'r-dy', platform: 'douyin', title: '抖音标题 实测', state: 'submitted', workId: null, observedAt: '2026-12-16T11:45:00.000Z' }]
+  const result = buildReceiptCrossCheck({
+    mapping, receipts,
+    decisions: { 'r-dy': { platform: 'douyin', decision: 'rejected', confirmedAt: '2026-12-17T14:20:00.000Z' } },
+  })
+  const row = result.results[0]
+  assert.equal(result.counts.rejected, 1)
+  assert.equal(result.counts.confirmed, 0)
+  assert.equal(row.status, 'candidate')
+  assert.equal(row.humanRejected, true)
+  assert.equal(row.humanConfirmed, false)
 })
 
 test('receiptCrossCheck reads 内容映射.csv and does not fail with no exported mapping', async t => {
@@ -112,5 +127,13 @@ test('receiptCrossCheck reads 内容映射.csv and does not fail with no exporte
     { runId: 'r-dy', platform: 'douyin', title: '抖音标题 实测', state: 'submitted', observedAt: '2026-12-16T11:45:00.000Z' },
   ] })
   assert.equal(cleared.counts.confirmed, 0)
+  const rejected = await gateway.confirmReceiptLink({ runId: 'r-dy', platform: 'douyin', action: 'reject' })
+  assert.equal(rejected.rejected, true)
+  const rejectedCross = await gateway.receiptCrossCheck({ receipts: [
+    { runId: 'r-dy', platform: 'douyin', title: '抖音标题 实测', state: 'submitted', observedAt: '2026-12-16T11:45:00.000Z' },
+  ] })
+  assert.equal(rejectedCross.counts.rejected, 1)
+  assert.equal(rejectedCross.results[0].humanRejected, true)
+  assert.equal(await readFile(join(contract, '内容映射.csv'), 'utf8'), before, 'rejection must not rewrite 内容映射.csv')
   await assert.rejects(gateway.confirmReceiptLink({ runId: 'r-dy', platform: 'douyin', contentId: 'NOPE' }), /不在当前内容映射/u)
 })
