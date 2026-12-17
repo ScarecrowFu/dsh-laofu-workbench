@@ -1,11 +1,18 @@
 import { LwbPackGateway, declareRemotes } from '@scitiger-ai/lwb-pack-sdk/gateway'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { buildReport, exportDerived } from './account-review-engine.mjs'
 import { projectRoot } from './account-review-paths.mjs'
 import { archiveReports, listReportHistory, readReport } from './account-review-reports.mjs'
-import { buildReceiptCrossCheck, parseMappingCsv, reviewPlatformFor } from './account-review-receipts.mjs'
+import {
+  RECEIPT_FEEDBACK_SCHEMA,
+  buildReceiptCrossCheck,
+  buildReceiptFeedback,
+  parseMappingCsv,
+  receiptSupplementCsv,
+  reviewPlatformFor,
+} from './account-review-receipts.mjs'
 
 function receiptLinksPath(workspace) {
   return join(workspace.state || join(workspace.workspacePath, 'state'), 'receipt-links.json')
@@ -25,6 +32,41 @@ async function writeReceiptLinks(workspace, links) {
   const file = receiptLinksPath(workspace)
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   await writeFile(file, JSON.stringify({ schemaVersion: 1, updatedAt: new Date().toISOString(), links }, null, 2), { mode: 0o600 })
+}
+
+function receiptFeedbackPath(workspace) {
+  return join(workspace.state || join(workspace.workspacePath, 'state'), 'receipt-feedback.json')
+}
+
+function receiptSupplementPath(workspace) {
+  return join(projectRoot(workspace.workspacePath), '数据', '契约', '回执映射.csv')
+}
+
+async function readReceiptFeedback(workspace) {
+  try {
+    const parsed = JSON.parse(await readFile(receiptFeedbackPath(workspace), 'utf8'))
+    return parsed?.schema === RECEIPT_FEEDBACK_SCHEMA ? parsed : null
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error instanceof SyntaxError) return null
+    throw error
+  }
+}
+
+async function writeTextIfChanged(file, content, mode) {
+  try {
+    if (await readFile(file, 'utf8') === content) return false
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  await writeFile(file, content, { mode })
+  return true
+}
+
+async function removeReceiptFeedback(workspace) {
+  for (const file of [receiptFeedbackPath(workspace), receiptSupplementPath(workspace)]) {
+    try { await unlink(file) } catch (error) { if (error?.code !== 'ENOENT') throw error }
+  }
 }
 
 /**
@@ -167,6 +209,7 @@ export class AccountReviewGateway extends LwbPackGateway {
       const previous = await readReceiptLinks(workspace)
       const cleared = Object.keys(previous).length
       await writeReceiptLinks(workspace, {})
+      await removeReceiptFeedback(workspace)
       return { cleared, total: 0 }
     })
   }
@@ -235,7 +278,56 @@ export class AccountReviewGateway extends LwbPackGateway {
         throw error
       }
       const decisions = await readReceiptLinks(this.ctx.accountReviewWorkspace)
-      return buildReceiptCrossCheck({ mapping: parseMappingCsv(csv), receipts, decisions, now: Date.now() })
+      const feedback = await readReceiptFeedback(this.ctx.accountReviewWorkspace)
+      return buildReceiptCrossCheck({ mapping: parseMappingCsv(csv), receipts, decisions, feedback, now: Date.now() })
+    })
+  }
+
+  /**
+   * Apply the human-confirmed receipt links into derived feedback artifacts.
+   *
+   * Only writes state/receipt-feedback.json and 数据/契约/回执映射.csv; the
+   * original 内容映射.csv, reports and imported databases stay untouched.
+   * Repeated calls with the same inputs are idempotent.
+   */
+  async applyReceiptLinks(request) {
+    return this.ctx.accountReviewScope.request(async () => {
+      const workspace = this.ctx.accountReviewWorkspace
+      const receipts = Array.isArray(request?.receipts) ? request.receipts : []
+      const mappingFile = join(projectRoot(workspace.workspacePath), '数据', '契约', '内容映射.csv')
+      let csv
+      try {
+        csv = await readFile(mappingFile, 'utf8')
+      } catch (error) {
+        if (error?.code === 'ENOENT') throw new Error('还没有 数据/契约/内容映射.csv；请先在「报告」里生成一次报告，再应用已确认回执。')
+        throw error
+      }
+      const previous = await readReceiptFeedback(workspace)
+      const decisions = await readReceiptLinks(workspace)
+      const draft = buildReceiptFeedback({ mapping: parseMappingCsv(csv), receipts, decisions, now: Date.now(), previous })
+      const supplementCsv = receiptSupplementCsv(draft)
+      const feedbackChanged = await writeTextIfChanged(receiptFeedbackPath(workspace), JSON.stringify(draft, null, 2) + '\n', 0o600)
+      const supplementChanged = await writeTextIfChanged(receiptSupplementPath(workspace), supplementCsv, 0o600)
+      return {
+        ...draft,
+        changed: feedbackChanged || supplementChanged,
+        supplementCsv,
+        artifacts: { feedback: 'state/receipt-feedback.json', supplement: '数据/契约/回执映射.csv' },
+      }
+    })
+  }
+
+  /** Read the latest applied receipt feedback (derived, never a write path). */
+  async receiptFeedback() {
+    return this.ctx.accountReviewScope.request(async () => {
+      const doc = await readReceiptFeedback(this.ctx.accountReviewWorkspace)
+      if (!doc) return { available: false, reason: '还没有应用已确认回执；先在回执对账里点「应用已确认回执」。' }
+      return {
+        available: true,
+        ...doc,
+        supplementCsv: receiptSupplementCsv(doc),
+        artifacts: { feedback: 'state/receipt-feedback.json', supplement: '数据/契约/回执映射.csv' },
+      }
     })
   }
 
@@ -288,6 +380,7 @@ const remotes = declareRemotes(AccountReviewGateway.prototype, [
   'startCollect', 'runStatus', 'runs', 'cancelRun',
   'startWeekly', 'weeklyStatus', 'weeklyRuns', 'cancelWeekly', 'reportHistory',
   'schedule', 'saveSchedule', 'receiptCrossCheck', 'confirmReceiptLink', 'importReceiptDecisions', 'clearReceiptLinks',
+  'applyReceiptLinks', 'receiptFeedback',
   'importProject', 'dependencies',
 ])
 

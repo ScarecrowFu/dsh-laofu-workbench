@@ -278,11 +278,13 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('');
       const [flash, setFlash] = React.useState('');
       const decisionInput = React.useRef(null);
+      const receiptsRef = React.useRef([]);
       const dialog = ui.useDialog();
       const labels = { exact: 'ID 精确匹配', candidate: '标题/时间候选（待确认）', unmatched: '未对上', unsupported: '该平台不参与复盘' };
       const refresh = async () => {
         const index = await auto('receiptWorkIndex');
-        setResult(await api('receiptCrossCheck', { receipts: index.rows || [] }));
+        receiptsRef.current = Array.isArray(index?.rows) ? index.rows : [];
+        setResult(await api('receiptCrossCheck', { receipts: receiptsRef.current }));
       };
       const run = async () => {
         setBusy(true); setError('');
@@ -310,10 +312,31 @@ window.__ModuleLoader__.load({
         setBusy(true); setError(''); setFlash('');
         try {
           const result = await api('clearReceiptLinks');
-          setFlash(`已清空人工判断：${result.cleared} 条。`);
+          setFlash(`已清空人工判断：${result.cleared} 条；已应用的回执补充映射也一并移除。`);
           await refresh();
         } catch (cause) { setError(cause?.message || '清空人工判断失败。'); }
         setBusy(false);
+      };
+      const applyReceipts = async () => {
+        setBusy(true); setError(''); setFlash('');
+        try {
+          const applied = await api('applyReceiptLinks', { receipts: receiptsRef.current });
+          await refresh();
+          setFlash(`已应用 ${applied.counts?.applied ?? 0} 条已确认回执${applied.counts?.invalid ? `；${applied.counts.invalid} 条确认未通过当前映射校验` : ''}。回执补充映射已更新，内容映射.csv 未改动。`);
+        } catch (cause) { setError(cause?.message || '应用已确认回执失败。'); }
+        setBusy(false);
+      };
+      const downloadSupplement = async () => {
+        setError('');
+        try {
+          const doc = await api('receiptFeedback');
+          if (!doc?.available) throw new Error(doc?.reason || '还没有可下载的回执补充映射。');
+          const blob = new Blob([doc.supplementCsv || ''], { type: 'text/csv;charset=utf-8' });
+          const href = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          anchor.href = href; anchor.download = 'lwb-receipt-supplement-map.csv'; anchor.click();
+          setTimeout(() => URL.revokeObjectURL(href), 5_000);
+        } catch (cause) { setError(cause?.message || '下载回执补充映射失败。'); }
       };
       const downloadEvidence = () => {
         const blob = new Blob([result.evidenceCsv || ''], { type: 'text/csv;charset=utf-8' });
@@ -351,10 +374,16 @@ window.__ModuleLoader__.load({
         anchor.href = href; anchor.download = 'lwb-receipt-review-decisions.json'; anchor.click();
         setTimeout(() => URL.revokeObjectURL(href), 5_000);
       };
+      const feedbackState = result?.receiptFeedback || null;
+      const canApply = Boolean(feedbackState && (feedbackState.status === 'stale' || (feedbackState.status === 'none' && feedbackState.confirmed > 0)));
+      const canDownloadSupplement = Boolean(feedbackState && feedbackState.status === 'applied' && feedbackState.applied > 0);
       let body = null;
       if (result?.available === false) body = h('p', { className: 'ar-note', style: { marginTop: 10 } }, result.reason);
       else if (result?.available === true) {
         const counts = result.counts || {};
+        const feedback = result.receiptFeedback || null;
+        const invalidRows = feedback?.invalidRows || [];
+        const suggestions = feedback?.suggestions || [];
         const rows = result.results.map((row) => {
           const confirmedCandidate = row.humanConfirmed && row.confirmedContentId
             ? (row.candidates || []).find(candidate => candidate.contentId === row.confirmedContentId) || null
@@ -397,20 +426,48 @@ window.__ModuleLoader__.load({
         body = h('div', null,
           h('p', { className: 'ar-note', style: { marginTop: 10 } },
             `回执 ${counts.receipts} 条：精确 ${counts.exact} · 候选 ${counts.candidates} · 未对上 ${counts.unmatched} · 不参与 ${counts.unsupported} · 已确认 ${counts.confirmed || 0} · 已排除 ${counts.rejected || 0}；复盘映射 ${result.mappingRows} 行。${result.truncated ? ` 回执超过 ${result.receiptLimit} 条，本页只对账前 ${result.receiptLimit} 条。` : ''}`),
+          feedback
+            ? h('div', { style: { marginTop: 8 } },
+              h('p', { className: 'ar-note' }, feedback.summary),
+              invalidRows.length
+                ? h('div', { className: 'ar-note', style: { marginTop: 8 } },
+                  h('b', null, `未应用的已确认回执（${invalidRows.length} 条）`),
+                  h('ul', { className: 'ar-list', style: { marginTop: 6 } }, invalidRows.map((item, index) => h('li', { key: `${item.runId || index}-${item.code}`, style: { display: 'block' } },
+                    h('div', null, h('b', null, `${item.contentId || '—'} · ${item.platformName || item.platform || '—'}`),
+                      h('span', { className: 'ar-muted' }, ` · 回执 ${item.runId || '—'} · ${item.code}`)),
+                    h('div', { className: 'ar-muted' }, item.reason)))))
+                : null)
+            : null,
           result.results.length
             ? h('div', { style: { overflowX: 'auto', marginTop: 10 } },
               h('table', { className: 'ar-table' },
                 h('thead', null, h('tr', null, ['平台', '回执', '对账结果', '复盘内容', '人工确认'].map(name => h('th', { key: name }, name)))),
                 h('tbody', null, rows)))
             : null,
-          h('p', { className: 'ar-note' }, result.note));
+          suggestions.length
+            ? h('div', { style: { marginTop: 12 } },
+              h('h4', { style: { margin: '0 0 6px' } }, '反馈建议（以已确认回执为证据）'),
+              suggestions.map((item, index) => h('div', { key: `${item.runId}-${item.contentId}-${index}`, className: 'ar-note', style: { marginTop: 8 } },
+                h('div', null,
+                  h('b', null, `${item.contentId} ↔ ${item.workId}`),
+                  h('span', { className: 'ar-muted' }, ` · ${item.platformName} · 回执 ${item.runId} · ${item.receiptStateLabel || '状态未知'} · ${item.applied ? '已应用' : '待应用'}`)),
+                h('p', { style: { margin: '6px 0 0' } }, item.suggestion),
+                h('details', { style: { marginTop: 6 } },
+                  h('summary', { className: 'ar-muted' }, '能证明 / 不能证明'),
+                  h('ul', { style: { margin: '6px 0 0', paddingLeft: 20 } },
+                    h('li', null, h('b', null, '能证明：'), (item.canProve || []).join(' ')),
+                    h('li', null, h('b', null, '不能证明：'), (item.cannotProve || []).join(' ')))))))
+            : null,
+          h('p', { className: 'ar-note', style: { marginTop: 10 } }, result.note));
       }
       return h('div', { className: 'ar-card' },
         h('h3', null, '发布回执对账'),
-        h('p', { className: 'ar-muted' }, '把「多平台自动发布」已确认的回执和这里的「内容映射」只读对照：有平台作品 ID 的按 ID 精确匹配；没有 ID 的只给标题/时间候选，若多条相似会标「多个候选」并列出切片，需人工选择。确认候选只记录在账号复盘自己的状态里，不改内容映射、旧库或报告；候选也不会自动变成 exact。'),
+        h('p', { className: 'ar-muted' }, '把「多平台自动发布」已确认的回执和这里的「内容映射」只读对照：有平台作品 ID 的按 ID 精确匹配；没有 ID 的只给标题/时间候选，若多条相似会标「多个候选」并列出切片，需人工选择。确认候选只记录在账号复盘自己的状态里；点「应用已确认回执」只生成 state/receipt-feedback.json 与 数据/契约/回执映射.csv 两份派生结果，不改内容映射、旧库或报告；候选也不会自动变成 exact。'),
         h('div', { className: 'ar-actions', style: { marginTop: 12 } },
-          h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void run() }, busy ? '正在对账…' : '开始只读对账'),
+          h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void run() }, busy ? '正在处理…' : '开始只读对账'),
           result?.available === true ? h('button', { type: 'button', className: 'ar-button', onClick: downloadEvidence }, '下载对账对照 CSV') : null,
+          canApply ? h('button', { type: 'button', className: 'ar-button primary', disabled: busy, onClick: () => void applyReceipts() }, feedbackState?.status === 'stale' ? '重新应用已确认回执' : '应用已确认回执') : null,
+          canDownloadSupplement ? h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void downloadSupplement() }, '下载回执补充映射') : null,
           (result?.counts?.confirmed || 0) + (result?.counts?.rejected || 0) > 0
             ? h('button', { type: 'button', className: 'ar-button', onClick: downloadDecisions }, '下载人工判断')
             : null,
