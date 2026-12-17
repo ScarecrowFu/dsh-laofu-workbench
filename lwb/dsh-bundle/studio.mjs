@@ -10,6 +10,9 @@ function clean(value, size = 160) {
   return typeof value === 'string' ? value.trim().slice(0, size) : ''
 }
 
+/** A target that accepts {handoffId, key} must never create the same thing twice. */
+const HANDOFF_UNCERTAIN = '上次交接可能已完成，请在目标核对。这条待确认记录已保留，不会自动重复交接；核对后可在工作室清除它。'
+
 export class Studio {
   constructor(root) {
     this.root = join(root, 'studio')
@@ -30,11 +33,26 @@ export class Studio {
   }
 
   async read() {
-    try { return await readJson(this.file) }
+    let state
+    try { state = await readJson(this.file) }
     catch (e) {
       if (e.code !== 'ENOENT') throw e
-      return { schema: 1, revision: 0, briefs: [], profile: {}, links: [] }
+      state = { schema: 1, revision: 0, briefs: [], profile: {}, links: [] }
     }
+    // Older studio files have no pending log; keep the shape stable without
+    // rewriting until the next real change.
+    return { ...state, pendingHandoffs: Array.isArray(state.pendingHandoffs) ? state.pendingHandoffs : [] }
+  }
+
+  /** The file is shared by every studio operation; tests may replace this seam to simulate a failed write. */
+  async writeState(state) {
+    await mkdir(this.root, { recursive: true, mode: 0o700 })
+    await writeJsonAtomic(this.file, state)
+  }
+
+  /** The handoffs that were started but have neither a link nor a dismissal yet. */
+  async pendingHandoffs() {
+    return (await this.read()).pendingHandoffs ?? []
   }
 
   async overview() {
@@ -103,6 +121,11 @@ export class Studio {
         if (!actions || !Object.hasOwn(actions, input.action)) throw new Error('请先加载目标能力。')
         const action = actions[input.action]
         const from = this.providers.get(input.from)
+        const instruction = clean(input.instruction, 500)
+        const key = JSON.stringify([input.from, input.id, input.version, input.to, input.action, instruction])
+        // Fail closed before even asking the source again: a target that
+        // cannot deduplicate a handoff must not be called twice for this key.
+        if (state.pendingHandoffs.some(row => row.key === key) && action.handoffIdempotent !== true) throw new Error(HANDOFF_UNCERTAIN)
         const read = async () => {
           if (input.from !== 'studio') {
             if (!from?.provider.export) throw new Error('来源已卸载，请重新加载。')
@@ -115,15 +138,52 @@ export class Studio {
         if (!artifact || artifact.version !== input.version || !action.accepts.includes(artifact.type)) {
           throw new Error('来源已变更或不适用，请刷新后重新选择。')
         }
-        const key = JSON.stringify([input.from, input.id, artifact.version, input.to, input.action, clean(input.instruction, 500)])
         const existing = state.links.find(link => link.key === key)
         if (existing) return existing.result
-        result = await target.request(context => action.receive(context, artifact, clean(input.instruction, 500)))
+
+        // Persist the intent before calling the target. The handoffId is the
+        // idempotency key the receiver keeps on its own record, so a crash
+        // between receive and the link write can be retried without creating a
+        // second task/project. The pending write deliberately leaves revision
+        // alone: the success path still bumps it exactly once, as before.
+        let pending = state.pendingHandoffs.find(row => row.key === key)
+        if (!pending) {
+          pending = {
+            key, handoffId: randomUUID(), from: input.from, id: input.id, version: artifact.version,
+            to: input.to, action: input.action, label: action.label, instruction,
+            createdAt: now, updatedAt: now, attempts: 0,
+          }
+          state.pendingHandoffs.unshift(pending)
+          await this.writeState(state)
+        }
+        const handoffId = pending.handoffId
+        try {
+          result = await target.request(context => action.receive(context, artifact, instruction, { handoffId, key }))
+        } catch (error) {
+          // Keep the pending record; record the last failure only as best
+          // effort, because the durable pending record is what matters.
+          const current = state.pendingHandoffs.find(row => row.handoffId === handoffId)
+          if (current) {
+            current.attempts = (current.attempts ?? 0) + 1
+            current.lastError = clean(error?.message, 300)
+            current.updatedAt = new Date().toISOString()
+            await this.writeState(state).catch(() => {})
+          }
+          throw error
+        }
+        state.pendingHandoffs = state.pendingHandoffs.filter(row => row.key !== key && row.handoffId !== handoffId)
         state.links.unshift({ key, from: input.from, id: input.id, to: input.to, at: now, label: action.label, result })
+      } else if (op === 'handoff-dismiss') {
+        const key = typeof input.key === 'string' ? input.key : ''
+        const handoffId = typeof input.handoffId === 'string' ? input.handoffId : ''
+        if (!key && !handoffId) throw new Error('请指定要清除的待确认交接。')
+        const index = state.pendingHandoffs.findIndex(row => (key && row.key === key) || (handoffId && row.handoffId === handoffId))
+        if (index === -1) throw new Error('没有找到这条待确认交接。')
+        const [removed] = state.pendingHandoffs.splice(index, 1)
+        result = { dismissed: true, key: removed.key, handoffId: removed.handoffId }
       } else throw new Error('未知的工作室操作。')
       state.revision++
-      await mkdir(this.root, { recursive: true, mode: 0o700 })
-      await writeJsonAtomic(this.file, state)
+      await this.writeState(state)
       return result ?? { saved: true }
     })
   }

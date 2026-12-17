@@ -164,6 +164,20 @@ function coversDerivedOf(input, previous, task) {
   return out
 }
 
+/**
+ * Provenance for a task created by a studio handoff. The id is the receiver's
+ * idempotency key: replaying the same handoff must return this task instead of
+ * freezing the video again. Older records simply do not have the field.
+ */
+function sourceHandoffOf(input, previous) {
+  const raw = input === undefined ? previous : input
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const handoffId = typeof raw.handoffId === 'string' ? raw.handoffId.trim().slice(0, 128) : ''
+  if (!handoffId) return null
+  const key = typeof raw.key === 'string' ? raw.key.slice(0, 4000) : ''
+  return { handoffId, ...(key ? { key } : {}) }
+}
+
 /** A blank task: nothing filled, every platform on, nothing scheduled. */
 export function blankTask(now = new Date()) {
   const at = now.toISOString()
@@ -224,6 +238,8 @@ const task = {
   }
   task.sourceAssets = sourceAssetsOf(input.sourceAssets, previous?.sourceAssets ?? null, task)
   task.coversDerived = coversDerivedOf(input.coversDerived, previous?.coversDerived ?? null, task)
+  const sourceHandoff = sourceHandoffOf(input.sourceHandoff, previous?.sourceHandoff ?? null)
+  if (sourceHandoff) task.sourceHandoff = sourceHandoff
 
   for (const platform of PLATFORM_ORDER) {
     const rule = PLATFORMS[platform]

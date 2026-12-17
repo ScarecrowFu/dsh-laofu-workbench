@@ -10,6 +10,14 @@ import { auditLibrary, importLibrary, readCatalog } from './engine/library.mjs'
 import { analyzeEpisodeAssets } from './engine/analyze.mjs'
 import { buildEpisodeScenes, hyperframes } from './engine/scene-compiler.mjs'
 import { buildStoryboardDraft } from './engine/draft.mjs'
+import {
+  SemanticError,
+  buildSemanticInput,
+  buildSemanticPrompt,
+  checkSuggestionProject,
+  parseSemanticAnswer,
+} from './engine/semantic.mjs'
+import { askSemanticSelector } from './engine/semantic-agent.mjs'
 import { assertNumbersSourced } from './engine/numbers.mjs'
 import { synthesizeVoiceover } from './engine/tts.mjs'
 import { validateStoryboard } from './engine/storyboard.mjs'
@@ -76,6 +84,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
         ...project,
         delivery: entry?.delivery ?? null,
         proposal: await this.store.readProposal(request.id),
+        suggestion: await this.store.readSuggestion(request.id),
         plan: await this.planFor(request.id),
       }
     })
@@ -390,6 +399,135 @@ export class ReviewFilmGateway extends LwbPackGateway {
         await this.store.saveProposal(id, proposal)
         return { proposal }
       })
+    })
+  }
+
+  /**
+   * Ask the scene model for a semantic shot selection suggestion.
+   *
+   * Read-only with respect to the confirmed storyboard and the deterministic
+   * proposal: a valid answer is written to its own suggestion file and never
+   * approved or applied here. Any model/schema/validation failure throws an
+   * explicit `SemanticError` and leaves all previous state untouched.
+   */
+  async suggestStoryboard(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      if (this.runs?.active?.(id)) throw new SemanticError('这一期已有任务在跑，请稍后再做 AI 语义选镜。', 'SEMANTIC_BUSY')
+      const project = await this.store.readProject(id)
+      const plan = planProject(project)
+      if (!plan.rows.length) {
+        const scriptError = plan.diagnostics.find((item) => item.level === 'error' && item.code === 'SCRIPT')
+        throw new SemanticError(
+          scriptError ? `口播稿需要先修正，再做 AI 语义选镜：${scriptError.message}` : '还没有口播稿，先保存稿件再生成 AI 语义选镜建议。',
+          'SEMANTIC_NO_SCRIPT',
+        )
+      }
+      const baseRevision = project.episode.revision
+      let media
+      try {
+        ({ media } = await analyzeEpisodeAssets({
+          episodeDir: project.dir,
+          assets: project.assets ?? {},
+          signal: this.scope.signal,
+        }))
+      } catch (error) {
+        throw new SemanticError(`素材分析失败，无法生成 AI 建议：${error?.message ?? String(error)}`, 'SEMANTIC_ANALYZE')
+      }
+      let draft
+      try {
+        draft = buildStoryboardDraft({
+          rows: plan.rows,
+          chapters: plan.chapters,
+          media,
+          episode: project.episode,
+        })
+      } catch (error) {
+        if (error?.code === 'DRAFT_NO_ASSET') throw new SemanticError(error.message, 'SEMANTIC_NO_ASSET')
+        if (error?.code === 'DRAFT_NO_SCRIPT') throw new SemanticError(error.message, 'SEMANTIC_NO_SCRIPT')
+        throw new SemanticError(`无法生成确定性草案摘要：${error?.message ?? String(error)}`, 'SEMANTIC_NO_DRAFT')
+      }
+      const input = buildSemanticInput({
+        rows: plan.rows,
+        chapters: plan.chapters,
+        media,
+        draft,
+        episode: project.episode,
+      })
+      const prompt = buildSemanticPrompt(input)
+      let answer
+      try {
+        answer = await askSemanticSelector({
+          ctx: this.ctx,
+          scope: this.scope,
+          prompt,
+          signal: this.scope.signal,
+        })
+      } catch (error) {
+        if (error instanceof SemanticError) throw error
+        throw new SemanticError(`场景模型调用失败：${error?.message ?? String(error)}`, 'SEMANTIC_UNAVAILABLE')
+      }
+      const suggestion = parseSemanticAnswer(answer, {
+        rows: plan.rows,
+        chapters: plan.chapters,
+        media,
+        assets: project.assets ?? {},
+        episode: project.episode,
+        baseRevision,
+      })
+      checkSuggestionProject({ project, suggestion })
+      const current = await this.store.readProject(id)
+      if (Number(current.episode.revision) !== Number(baseRevision)) {
+        throw new SemanticError('稿件或素材在选镜期间有更新，建议未保存，请重新生成。', 'SEMANTIC_STALE')
+      }
+      const saved = await this.store.saveSuggestion(id, suggestion, baseRevision)
+      return { suggestion: saved }
+    })
+  }
+
+  /**
+   * Explicitly adopt a stored suggestion. This is the only path that writes a
+   * model suggestion into the confirmed storyboard, and it re-validates
+   * against the current script/assets and requires the suggestion's base
+   * revision to still be current before writing.
+   */
+  async applyStoryboardSuggestion(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      if (this.runs?.active?.(id)) throw new SemanticError('这一期已有任务在跑，请稍后再采用 AI 建议。', 'SEMANTIC_BUSY')
+      const project = await this.store.readProject(id)
+      const suggestion = await this.store.readSuggestion(id)
+      if (!suggestion) throw new SemanticError('还没有可采用的 AI 语义选镜建议，请先生成。', 'SUGGESTION_MISSING')
+      if (suggestion.status !== 'suggested') {
+        throw new SemanticError('这份 AI 建议已经采用或已失效，不能重复采用；可以重新生成。', 'SUGGESTION_APPLIED')
+      }
+      if (Number(suggestion.baseRevision) !== Number(project.episode.revision)) {
+        throw new SemanticError('稿件或素材已更新，这份 AI 建议已过期，请重新生成。', 'SUGGESTION_STALE')
+      }
+      const plan = planProject(project)
+      const check = validateStoryboard({ shots: suggestion.shots }, { rows: plan.rows, assets: project.assets ?? {} })
+      const errors = check.diagnostics.filter((item) => item.level === 'error')
+      if (!Array.isArray(suggestion.shots) || suggestion.shots.length === 0 || errors.length > 0) {
+        throw new SemanticError(`这份 AI 建议未通过当前分镜校验：${errors[0]?.message ?? '没有镜头'}`, 'SUGGESTION_INVALID')
+      }
+      checkSuggestionProject({ project, suggestion })
+      const result = await this.store.applySuggestion(id, request?.expectedRevision)
+      return { episode: result.episode, suggestion: result.suggestion, plan: await this.planFor(id) }
+    })
+  }
+
+  /** Dismiss an unused suggestion without touching the current storyboard. */
+  async discardStoryboardSuggestion(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const suggestion = await this.store.readSuggestion(request?.id)
+      if (suggestion?.status === 'applied') {
+        throw new SemanticError('这份 AI 建议已经采用；如需替换当前分镜，请重新生成建议。', 'SUGGESTION_APPLIED')
+      }
+      await this.store.discardSuggestion(request?.id)
+      return { suggestion: null }
     })
   }
 
@@ -776,6 +914,9 @@ const remotes = declareRemotes(ReviewFilmGateway.prototype, [
   'voiceStatus',
   'voiceAccount',
   'startDraft',
+  'suggestStoryboard',
+  'applyStoryboardSuggestion',
+  'discardStoryboardSuggestion',
   'proposal',
   'approveChapter',
   'approveAll',

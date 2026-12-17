@@ -50,6 +50,15 @@ function optionalText(value, label, maxLength, options) {
   return text(value, label, maxLength, options)
 }
 
+/** The studio handoff that created this project, kept for idempotent replay. */
+function sourceHandoff(value, label = '交接来源') {
+  if (value === undefined || value === null) return null
+  const input = object(value, label)
+  const handoffId = text(input.handoffId, `${label}.handoffId`, 128)
+  const key = typeof input.key === 'string' ? input.key.slice(0, 4000) : ''
+  return { handoffId, ...(key ? { key } : {}) }
+}
+
 function projectId(value) {
   const normalized = text(value, '项目标识', 36)
   if (!PROJECT_ID.test(normalized)) throw failure('SPOKEN_VIDEO_INVALID_INPUT', '项目标识无效。')
@@ -180,6 +189,7 @@ function projectRecord(value) {
       source: approvalInput.source === 'automation' ? 'automation' : 'manual',
     }
     : null
+  const handoff = sourceHandoff(input.sourceHandoff, '项目文件.sourceHandoff')
   return {
     schemaVersion: PROJECT_SCHEMA_VERSION,
     id,
@@ -192,6 +202,7 @@ function projectRecord(value) {
     history: input.history.slice(-100),
     receipts: input.receipts.slice(-64),
     scriptApproval,
+    ...(handoff ? { sourceHandoff: handoff } : {}),
     // Older projects predate this field and stay eligible for writing.
     topicSelected: input.topicSelected !== false,
   }
@@ -602,6 +613,7 @@ function projectSummary(project) {
     completedStages: STAGES.filter((stage) => project.artifacts[stage] !== undefined),
     scriptApproval: project.scriptApproval ? { ...project.scriptApproval, current: scriptApproved } : null,
     topicSelected: project.topicSelected,
+    ...(project.sourceHandoff ? { sourceHandoff: project.sourceHandoff } : {}),
   }
 }
 
@@ -698,6 +710,7 @@ export class SpokenVideoProjectStore {
     const input = object(request, '创建项目请求')
     const workspace = await workspaceForAgent(agent)
     const id = randomUUID()
+    const handoff = sourceHandoff(input.sourceHandoff, '创建项目请求.sourceHandoff')
     const root = await projectDirectory(workspace, id)
     await directory(join(root, 'artifacts'))
     const now = new Date().toISOString()
@@ -713,6 +726,7 @@ export class SpokenVideoProjectStore {
       history: [],
       receipts: [],
       topicSelected: true,
+      ...(handoff ? { sourceHandoff: handoff } : {}),
     }
     await writeJson(join(root, 'project.json'), project)
     return projectSummary(project)

@@ -664,7 +664,54 @@ window.__ModuleLoader__.load({
         shots.map((shot) => h(ProposalShot, { key: `${shot.order}-${shot.line}`, shot })));
     }
 
-    function StoryboardTab({ detail, plan, busy, onSave, proposal, onApproveChapter, onApproveAll, onRedraft }) {
+    function SuggestionCard({ suggestion, stale, currentRevision, busy, onApply, onDiscard }) {
+      const [showShots, setShowShots] = React.useState(false);
+      const applied = suggestion.status === 'applied';
+      const editedAfterApply = applied && suggestion.appliedRevision !== undefined
+        && Number(suggestion.appliedRevision) !== Number(currentRevision);
+      const stats = suggestion.stats || {};
+      const shots = Array.isArray(suggestion.shots) ? suggestion.shots : [];
+      const exceptions = Array.isArray(suggestion.exceptions) ? suggestion.exceptions : [];
+      const tone = applied ? 'green' : stale ? 'red' : 'orange';
+      return h('div', { className: 'rf-card', style: { gap: 8 }, 'data-suggestion-status': suggestion.status },
+        h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+          h('div', null,
+            h('h3', null, 'AI 语义选镜建议'),
+            h('p', { className: 'rf-muted' }, suggestion.summary)),
+          h('div', { className: 'rf-actions' },
+            h(Chip, { tone: 'blue' }, '场景模型 · 建议'),
+            h(Chip, { tone }, applied ? (editedAfterApply ? '已采用 · 之后有修改' : '已采用') : stale ? '已过期' : '未采用'))),
+        h('p', { className: 'rf-muted' },
+          `${suggestion.chapters ? suggestion.chapters.length : 0} 章 · ${shots.length} 镜 · ${Number(stats.high || 0)} 镜有把握 / ${Number(stats.medium || 0)} 镜一般 / ${Number(stats.low || 0)} 镜需确认 · ${ago(suggestion.createdAt)}`),
+        stale ? h('p', { className: 'rf-error' }, '稿件或素材已更新，这份建议已过期，不能采用。请重新生成建议。') : null,
+        editedAfterApply ? h('p', { className: 'rf-muted' }, '采用之后又手动修改过当前分镜；以「分镜」里的当前内容为准。') : null,
+        exceptions.length
+          ? h('div', null,
+            h('p', { className: 'rf-muted' }, '模型标为需要核对：'),
+            h('ul', { className: 'rf-check-list' }, exceptions.map((item, index) => h('li', { key: index, className: 'rf-check', 'data-status': 'warn' },
+              h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+              h('div', null, h('b', null, item.chapterName || '全片'), h('span', null, item.reason))))))
+          : null,
+        h('div', { className: 'rf-actions' },
+          h('button', { className: 'rf-button', type: 'button', onClick: () => setShowShots((value) => !value) }, showShots ? '收起建议镜头' : `查看 ${shots.length} 个建议镜头`)),
+        showShots
+          ? h('div', null,
+            h('p', { className: 'rf-muted' }, '建议镜头按口播顺序排列；一个镜头从它绑定的句子起，覆盖到下一个建议镜头或本章结尾。'),
+            shots.slice().sort((left, right) => left.order - right.order).map((shot) => h(ProposalShot, { key: `${shot.order}-${shot.line}`, shot })))
+          : null,
+        !applied
+          ? h('div', null,
+            h('div', { className: 'rf-actions' },
+              h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || stale, onClick: onApply }, busy ? '处理中…' : '采用建议并替换分镜'),
+              h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onDiscard }, '忽略建议')),
+            h('p', { className: 'rf-muted' }, '只有点击「采用建议并替换分镜」才会替换当前分镜；采用后仍可在高级模式中手动修改。'))
+          : h('p', { className: 'rf-muted' }, '已采用为当前分镜；之后仍可在高级模式中手动修改。'));
+    }
+
+    function StoryboardTab({
+      detail, plan, busy, onSave, proposal, suggestion, semanticBusy, semanticMode, semanticError,
+      onSuggest, onApplySuggestion, onDiscardSuggestion, onApproveChapter, onApproveAll, onRedraft,
+    }) {
       const [showJson, setShowJson] = React.useState(false);
       const [text, setText] = React.useState(detail.storyboard);
       const dirty = text !== detail.storyboard;
@@ -672,7 +719,29 @@ window.__ModuleLoader__.load({
       try { JSON.parse(text); } catch (error) { parseError = error.message; }
       const pending = proposal && proposal.status !== 'approved';
       const approved = new Set((proposal && proposal.approvedChapters) || []);
+      const suggestionStale = Boolean(suggestion && suggestion.status === 'suggested'
+        && Number(suggestion.baseRevision) !== Number(detail.episode.revision));
       return h('div', { style: { display: 'grid', gap: 14 } },
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('div', null,
+              h('h3', null, 'AI 语义选镜'),
+              h('p', { className: 'rf-muted' }, '把逐句口播、章节、素材的标题/时长/打点与当前草案摘要交给场景模型（不发送文件路径、日志或缩略图），生成只作参考的选镜建议；不会自动采用或确认分镜。')),
+            h('button', { className: 'rf-button', type: 'button', disabled: busy || !plan.rows.length, onClick: onSuggest }, semanticMode === 'suggest' ? 'AI 正在选镜…' : 'AI 语义选镜')),
+          semanticError ? h('p', { className: 'rf-error', role: 'alert' }, `AI 语义选镜未生成建议：${semanticError}`) : null,
+          semanticMode === 'suggest' ? h('p', { className: 'rf-muted' }, '正在逐句阅读稿件并比对素材，可能需要一会儿；当前分镜不会改动。') : null,
+          suggestion
+            ? h(SuggestionCard, {
+              suggestion,
+              stale: suggestionStale,
+              currentRevision: detail.episode.revision,
+              busy,
+              onApply: onApplySuggestion,
+              onDiscard: onDiscardSuggestion,
+            })
+            : (!semanticBusy && !semanticError
+              ? h('p', { className: 'rf-muted' }, '模型不可用或输出不合格时不会保存建议，也不会改动当前分镜。')
+              : null)),
         pending
           ? h('div', { className: 'rf-card' },
             h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
@@ -704,7 +773,9 @@ window.__ModuleLoader__.load({
             h('div', { className: 'rf-actions' },
               proposal && proposal.status === 'approved'
                 ? h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onRedraft }, '重新提案')
-                : null,
+                : !proposal
+                  ? h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onRedraft }, '生成确定性草案')
+                  : null,
               h('button', { className: 'rf-button', type: 'button', onClick: () => setShowJson((value) => !value) }, showJson ? '收起 JSON' : '高级：编辑 JSON'),
               h('span', { className: 'rf-muted' }, dirty ? '有未保存改动' : '已保存'))),
           proposal && proposal.status === 'approved' ? h('p', { className: 'rf-notice' }, '分镜已确认。改稿或改素材后可以重新提案。') : null,
@@ -725,7 +796,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'rf-card' },
           h('h3', null, '镜头'),
           plan.shots.length === 0
-            ? h('p', { className: 'rf-muted' }, '还没有镜头。生成提案或直接编辑 JSON 后，这里会列出引擎实际会编译的镜头。')
+            ? h('p', { className: 'rf-muted' }, '还没有镜头。生成 AI 建议或草案并采用，或直接编辑 JSON 保存，这里会列出引擎实际会编译的镜头。')
             : h('table', { className: 'rf-table' },
               h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, '句'), h('th', null, '版式'), h('th', null, '素材'))),
               h('tbody', null, plan.shots.map((shot) => h('tr', { key: shot.index },
@@ -829,6 +900,10 @@ window.__ModuleLoader__.load({
       const [archive, setArchive] = React.useState(null);
       const [archiveCheck, setArchiveCheck] = React.useState(null);
       const [proposal, setProposal] = React.useState(null);
+      const [suggestion, setSuggestion] = React.useState(null);
+      const [semanticMode, setSemanticMode] = React.useState('');
+      const [semanticError, setSemanticError] = React.useState('');
+      const semanticBusy = semanticMode !== '';
       const [voiceAccount, setVoiceAccount] = React.useState(null);
       const [advanced, setAdvanced] = React.useState(false);
 
@@ -852,6 +927,7 @@ window.__ModuleLoader__.load({
         setDetail(data);
         setPlan(data.plan);
         setProposal(data.proposal ?? null);
+        setSuggestion(data.suggestion ?? null);
         setError('');
         return data;
       }, [api]);
@@ -871,6 +947,9 @@ window.__ModuleLoader__.load({
         setArchiveCheck(null);
         setLastProduce(null);
         setProposal(null);
+        setSuggestion(null);
+        setSemanticMode('');
+        setSemanticError('');
         setAdvanced(false);
         setStage('storyboard');
         load(episodeId)
@@ -1116,6 +1195,54 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const suggestStoryboard = async () => {
+        setSemanticMode('suggest');
+        setSemanticError('');
+        setNotice('');
+        try {
+          await api('suggestStoryboard', { id: episodeId });
+          await load(episodeId);
+          setNotice('AI 语义选镜建议已生成，尚未采用。请核对后再决定是否替换当前分镜。');
+        } catch (cause) {
+          setSemanticError(cause.message);
+        } finally {
+          setSemanticMode('');
+        }
+      };
+
+      const applySuggestion = async () => {
+        setSemanticMode('apply');
+        setSemanticError('');
+        setNotice('');
+        try {
+          await api('applyStoryboardSuggestion', {
+            id: episodeId,
+            expectedRevision: detail.episode.revision,
+          });
+          await load(episodeId);
+          setNotice('已采用 AI 语义选镜建议，当前分镜已替换；之后仍可在高级模式中手动修改。');
+        } catch (cause) {
+          setSemanticError(cause.message);
+        } finally {
+          setSemanticMode('');
+        }
+      };
+
+      const discardSuggestion = async () => {
+        setSemanticMode('discard');
+        setSemanticError('');
+        setNotice('');
+        try {
+          await api('discardStoryboardSuggestion', { id: episodeId });
+          await load(episodeId);
+          setNotice('已忽略这份 AI 建议，当前分镜未改动。');
+        } catch (cause) {
+          setSemanticError(cause.message);
+        } finally {
+          setSemanticMode('');
+        }
+      };
+
       const generateVoice = async () => {
         setError('');
         setNotice('');
@@ -1269,9 +1396,16 @@ window.__ModuleLoader__.load({
             key: `b-${detail.episode.revision}`,
             detail,
             plan,
-            busy: busy || running,
+            busy: busy || running || semanticBusy,
             onSave: (kind, value) => save(kind, value, 'source'),
             proposal,
+            suggestion,
+            semanticBusy,
+            semanticMode,
+            semanticError,
+            onSuggest: suggestStoryboard,
+            onApplySuggestion: applySuggestion,
+            onDiscardSuggestion: discardSuggestion,
             onApproveChapter: approveChapter,
             onApproveAll: approveAll,
             onRedraft: startMaking,

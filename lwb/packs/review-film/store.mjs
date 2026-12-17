@@ -63,6 +63,25 @@ function initialSummary() {
   return { stage: 'script', chapters: 0, lines: 0, shots: 0, issues: 0, ready: false }
 }
 
+/** The studio handoff that created this episode, kept for idempotent replay. */
+function sourceHandoff(value) {
+  if (value === undefined || value === null) return null
+  const input = object(value, '交接来源')
+  const handoffId = typeof input.handoffId === 'string' ? input.handoffId.trim().slice(0, 128) : ''
+  if (!handoffId) throw new ReviewFilmStoreError('交接标识无效。', 'INVALID_INPUT')
+  const key = typeof input.key === 'string' ? input.key.slice(0, 4000) : ''
+  return { handoffId, ...(key ? { key } : {}) }
+}
+
+/** Tolerant read used while adopting episode directories: bad metadata must not hide an episode. */
+function storedSourceHandoff(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const handoffId = typeof value.handoffId === 'string' ? value.handoffId.trim().slice(0, 128) : ''
+  if (!handoffId) return null
+  const key = typeof value.key === 'string' ? value.key.slice(0, 4000) : ''
+  return { handoffId, ...(key ? { key } : {}) }
+}
+
 /** Durable state for one review-film series: an episode index plus one directory per episode. */
 export default class ReviewFilmStore {
   constructor(workspacePath) {
@@ -90,6 +109,7 @@ export default class ReviewFilmStore {
       if (!entry.isDirectory() || !EPISODE_ID.test(entry.name) || ids.has(entry.name)) continue
       const record = await readJsonOrNull(join(this.episodesRoot, entry.name, 'episode.json'))
       if (!record) continue
+      const handoff = storedSourceHandoff(record.sourceHandoff)
       this.index.push({
         id: record.id,
         number: record.number,
@@ -100,6 +120,7 @@ export default class ReviewFilmStore {
         // `record.summary` is the publish blurb, not the computed stage summary.
         // The index owns the latter; a restored episode starts as a draft.
         summary: initialSummary(),
+        ...(handoff ? { sourceHandoff: handoff } : {}),
       })
       changed = true
     }
@@ -125,8 +146,9 @@ export default class ReviewFilmStore {
     return this.list().map((entry) => ({ ...entry, summary: entry.summary ?? initialSummary() }))
   }
 
-  async create(title) {
+  async create(title, options = {}) {
     const text = String(title ?? '').trim()
+    const handoff = sourceHandoff(options?.sourceHandoff)
     return this.writes.run('review-film:store', async () => {
       const number = episodeNumber(this.index)
       const id = randomUUID()
@@ -148,6 +170,7 @@ export default class ReviewFilmStore {
         revision: 0,
         createdAt: stamp,
         updatedAt: stamp,
+        ...(handoff ? { sourceHandoff: handoff } : {}),
       }
       const dir = join(this.episodesRoot, id)
       await mkdir(dir, { recursive: true, mode: 0o700 })
@@ -164,6 +187,7 @@ export default class ReviewFilmStore {
         updatedAt: stamp,
         revision: 0,
         summary: initialSummary(),
+        ...(handoff ? { sourceHandoff: handoff } : {}),
       })
       await this.#writeIndex()
       return publicEpisode(record)
@@ -362,6 +386,80 @@ export default class ReviewFilmStore {
   async discardProposal(id) {
     return this.writes.run('review-film:store', async () => {
       await rm(join(this.#directory(id), 'storyboard.proposal.json'), { force: true })
+      return null
+    })
+  }
+
+  /**
+   * Save a model suggestion in its own file, apart from both the confirmed
+   * storyboard and the deterministic draft proposal. This never bumps the
+   * episode revision: producing a suggestion is not an edit to the episode.
+   */
+  async saveSuggestion(id, suggestion, expectedRevision) {
+    return this.writes.run('review-film:store', async () => {
+      const dir = this.#directory(id)
+      const record = await readJsonOrNull(join(dir, 'episode.json'))
+      if (!record) throw new ReviewFilmStoreError('这一期不存在或已被移除。', 'EPISODE_NOT_FOUND')
+      if (expectedRevision !== undefined && expectedRevision !== null && Number(expectedRevision) !== Number(record.revision)) {
+        throw new ReviewFilmStoreError('稿件或素材已更新，这份 AI 建议已过期，请重新生成。', 'SUGGESTION_STALE')
+      }
+      const value = object(suggestion, 'AI 语义选镜建议')
+      if (Buffer.byteLength(JSON.stringify(value), 'utf8') > JSON_LIMIT) {
+        throw new ReviewFilmStoreError('AI 语义选镜建议超过 1 MiB，无法保存。', 'INVALID_INPUT')
+      }
+      await writeJsonAtomic(join(dir, 'storyboard.suggestion.json'), value)
+      return value
+    })
+  }
+
+  async readSuggestion(id) {
+    return readJsonOrNull(join(this.#directory(id), 'storyboard.suggestion.json'))
+  }
+
+  /**
+   * Adopt a stored suggestion. This is the only code path that turns a
+   * suggestion into the confirmed storyboard and it is reached only through
+   * an explicit user request. The same revision guard used by edits applies;
+   * the suggestion must still belong to the current episode revision.
+   */
+  async applySuggestion(id, expectedRevision) {
+    let outcome = null
+    const episode = await this.#mutate(id, expectedRevision, async (dir, record) => {
+      const suggestion = await readJsonOrNull(join(dir, 'storyboard.suggestion.json'))
+      if (!suggestion) throw new ReviewFilmStoreError('还没有可采用的 AI 语义选镜建议，请先生成。', 'SUGGESTION_MISSING')
+      if (suggestion.status !== 'suggested') {
+        throw new ReviewFilmStoreError('这份 AI 建议已经采用或已失效，不能重复采用；可以重新生成。', 'SUGGESTION_APPLIED')
+      }
+      if (Number(suggestion.baseRevision) !== Number(record.revision)) {
+        throw new ReviewFilmStoreError('稿件或素材已更新，这份 AI 建议已过期，请重新生成。', 'SUGGESTION_STALE')
+      }
+      if (!Array.isArray(suggestion.shots) || suggestion.shots.length === 0) {
+        throw new ReviewFilmStoreError('这份 AI 建议没有可采用的镜头，请重新生成。', 'SUGGESTION_INVALID')
+      }
+      await writeJsonAtomic(join(dir, 'storyboard.json'), {
+        source: 'model',
+        adoptedAt: now(),
+        shots: suggestion.shots,
+      })
+      const applied = {
+        ...suggestion,
+        status: 'applied',
+        appliedAt: now(),
+        appliedRevision: Number(record.revision ?? 0) + 1,
+      }
+      await writeJsonAtomic(join(dir, 'storyboard.suggestion.json'), applied)
+      // Adopting a suggestion supersedes the deterministic draft proposal so
+      // a later "approve all" cannot silently overwrite the user's choice.
+      await rm(join(dir, 'storyboard.proposal.json'), { force: true })
+      outcome = applied
+      return record
+    })
+    return { episode, suggestion: outcome }
+  }
+
+  async discardSuggestion(id) {
+    return this.writes.run('review-film:store', async () => {
+      await rm(join(this.#directory(id), 'storyboard.suggestion.json'), { force: true })
       return null
     })
   }

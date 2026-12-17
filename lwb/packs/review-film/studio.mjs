@@ -4,6 +4,30 @@ import { createReadStream } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import { SIZES } from './engine/cover.mjs'
 
+function handoffOf(value) {
+  if (!value || typeof value !== 'object') return null
+  const handoffId = typeof value.handoffId === 'string' ? value.handoffId.trim().slice(0, 128) : ''
+  if (!handoffId) return null
+  const key = typeof value.key === 'string' ? value.key.slice(0, 4000) : ''
+  return { handoffId, ...(key ? { key } : {}) }
+}
+
+function projectFacts(material) {
+  const facts = { values: {}, prices: [0, 0, 0], runs: {}, expect: {} }
+  if (material.type === 'idea') facts.brief = { title: material.title, note: material.note, source: material.id }
+  if (material.type === 'experiment') {
+    // No pricing claim. Keep first and cumulative data separate and
+    // explicitly preserve cache writes, absent from the 3-price model.
+    facts.evidence = { task: material.id, version: material.version, runs: material.runs }
+    for (const [i, run] of material.runs.entries()) {
+      const t = run.first?.tokens
+      const counts = t && [t.uncachedInput, t.output, t.cacheRead, t.cacheWrite]
+      if (counts?.every(Number.isSafeInteger)) facts.values['实验' + (i + 1) + '首轮用量'] = counts.reduce((a, b) => a + b)
+    }
+  }
+  return facts
+}
+
 export function filmStudio(store, runs) {
   function entry(item) {
     const ready = item.delivery?.pass && item.revision === item.delivery.revision
@@ -36,22 +60,26 @@ export function filmStudio(store, runs) {
     },
     actions: {
       produce: {
-        accepts: ['experiment', 'idea'], label: '创建制片项目',
-        async receive(ctx, material) {
-          const facts = { values: {}, prices: [0, 0, 0], runs: {}, expect: {} }
-          if (material.type === 'idea') facts.brief = { title: material.title, note: material.note, source: material.id }
-          if (material.type === 'experiment') {
-            // No pricing claim. Keep first and cumulative data separate and
-            // explicitly preserve cache writes, absent from the 3-price model.
-            facts.evidence = { task: material.id, version: material.version, runs: material.runs }
-            for (const [i, run] of material.runs.entries()) {
-              const t = run.first?.tokens
-              const counts = t && [t.uncachedInput, t.output, t.cacheRead, t.cacheWrite]
-              if (counts?.every(Number.isSafeInteger)) facts.values['实验' + (i + 1) + '首轮用量'] = counts.reduce((a, b) => a + b)
+        accepts: ['experiment', 'idea'], label: '创建制片项目', handoffIdempotent: true,
+        async receive(ctx, material, _instruction, handoff) {
+          const sourceHandoff = handoffOf(handoff)
+          if (sourceHandoff) {
+            const existing = store.entries().find(entry => entry.sourceHandoff?.handoffId === sourceHandoff.handoffId)
+            if (existing) {
+              // A previous attempt may have written the episode but stopped
+              // before its facts. Revision 0 is the just-created state; any
+              // later save means someone already owns that file, so leave it.
+              const project = await store.readProject(existing.id)
+              if (project.episode.revision === 0) {
+                await store.saveFacts(existing.id, JSON.stringify(projectFacts(material)), 0).catch(error => {
+                  if (error?.code !== 'REVISION_CONFLICT') throw error
+                })
+              }
+              return { id: existing.id, title: existing.title, menu: 'studio' }
             }
           }
-          const item = await store.create(material.title)
-          await store.saveFacts(item.id, JSON.stringify(facts), item.revision)
+          const item = await store.create(material.title, sourceHandoff ? { sourceHandoff } : undefined)
+          await store.saveFacts(item.id, JSON.stringify(projectFacts(material)), item.revision)
           return { id: item.id, title: item.title, menu: 'studio' }
         },
       },

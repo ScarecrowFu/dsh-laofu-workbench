@@ -8,6 +8,14 @@ import { freezeTaskAssets, removeTaskAssets } from './auto-publish-assets.mjs'
 
 export { distributionPlan }
 
+function handoffOf(value) {
+  if (!value || typeof value !== 'object') return null
+  const handoffId = typeof value.handoffId === 'string' ? value.handoffId.trim().slice(0, 128) : ''
+  if (!handoffId) return null
+  const key = typeof value.key === 'string' ? value.key.slice(0, 4000) : ''
+  return { handoffId, ...(key ? { key } : {}) }
+}
+
 export function publishingStudio(store, runs) {
   return {
     async list() {
@@ -31,8 +39,13 @@ export function publishingStudio(store, runs) {
     },
     actions: {
       prepare: {
-        accepts: ['video'], label: '准备发布',
-        async receive(ctx, video, instruction) {
+        accepts: ['video'], label: '准备发布', handoffIdempotent: true,
+        async receive(ctx, video, instruction, handoff) {
+          const sourceHandoff = handoffOf(handoff)
+          if (sourceHandoff) {
+            const prior = (await store.listTasks()).find(task => task.sourceHandoff?.handoffId === sourceHandoff.handoffId)
+            if (prior) return { id: prior.id, title: prior.copy.title, menu: 'publish' }
+          }
           // Reserve the id first: the accepted video and covers are frozen
           // under data/assets/<taskId>/ before the task record exists, and
           // task.video.path / task.covers then point at those copies. Editing
@@ -49,6 +62,7 @@ export function publishingStudio(store, runs) {
             draft.sourceAssets = frozen.sourceAssets
             draft.coversDerived = frozen.coversDerived
             draft.instruction = instruction
+            if (sourceHandoff) draft.sourceHandoff = sourceHandoff
             const accounts = store.getAccounts()
             const intent = parseDistributionIntent(instruction, {
               now: new Date(), timezone: accounts.prefs?.timezone || undefined,
