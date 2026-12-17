@@ -538,6 +538,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
             h('h3', null, '分镜'),
             h('div', { className: 'rf-actions' },
+              proposal && proposal.status === 'approved'
+                ? h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onRedraft }, '重新提案')
+                : null,
               h('button', { className: 'rf-button', type: 'button', onClick: () => setShowJson((value) => !value) }, showJson ? '收起 JSON' : '高级：编辑 JSON'),
               h('span', { className: 'rf-muted' }, dirty ? '有未保存改动' : '已保存'))),
           proposal && proposal.status === 'approved' ? h('p', { className: 'rf-notice' }, '分镜已确认。改稿或改素材后可以重新提案。') : null,
