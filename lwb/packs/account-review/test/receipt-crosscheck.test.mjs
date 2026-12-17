@@ -137,3 +137,38 @@ test('receiptCrossCheck reads 内容映射.csv and does not fail with no exporte
   assert.equal(await readFile(join(contract, '内容映射.csv'), 'utf8'), before, 'rejection must not rewrite 内容映射.csv')
   await assert.rejects(gateway.confirmReceiptLink({ runId: 'r-dy', platform: 'douyin', contentId: 'NOPE' }), /不在当前内容映射/u)
 })
+
+test('an exported decisions file imports into state only after validating against the mapping', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ar-receipt-import-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const contract = join(root, 'project', '数据', '契约')
+  await mkdir(contract, { recursive: true })
+  await writeFile(join(contract, '内容映射.csv'), mappingCsv, 'utf8')
+  const before = await readFile(join(contract, '内容映射.csv'), 'utf8')
+  const gateway = Object.assign(Object.create(AccountReviewGateway.prototype), {
+    ctx: {
+      accountReviewScope: { request: operation => operation() },
+      accountReviewWorkspace: { workspacePath: root },
+    },
+  })
+  const document = {
+    schema: 'lwb.receipt-review-decisions/1', generatedAt: '2026-12-17T15:30:00.000Z',
+    decisions: [
+      { runId: 'r-dy', platform: 'douyin', decision: 'confirmed', contentId: 'C2', decidedAt: '2026-12-17T15:20:00.000Z' },
+      { runId: 'r-other', platform: 'douyin', decision: 'rejected', decidedAt: '2026-12-17T15:21:00.000Z' },
+      { runId: 'r-bad', platform: 'douyin', decision: 'confirmed', contentId: 'NOPE' },
+    ],
+  }
+  const imported = await gateway.importReceiptDecisions({ document })
+  assert.equal(imported.imported, 2)
+  assert.equal(imported.skipped, 1)
+  assert.equal(imported.errors[0].index, 2)
+  assert.equal(imported.total, 2)
+  assert.equal(await readFile(join(contract, '内容映射.csv'), 'utf8'), before, 'import must not rewrite 内容映射.csv')
+  const cross = await gateway.receiptCrossCheck({ receipts: [
+    { runId: 'r-dy', platform: 'douyin', title: '抖音标题 实测', state: 'submitted', observedAt: '2026-12-16T11:45:00.000Z' },
+  ] })
+  assert.equal(cross.counts.confirmed, 1)
+  assert.equal(cross.results[0].humanConfirmed, true)
+  await assert.rejects(gateway.importReceiptDecisions({ document: { schema: 'wrong', decisions: [] } }), /不是有效的人工判断文件/u)
+})

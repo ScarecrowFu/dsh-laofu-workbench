@@ -160,6 +160,51 @@ export class AccountReviewGateway extends LwbPackGateway {
     return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWorkspace.dependencies())
   }
 
+  /** Merge an exported receipt-review decisions file into the pack's own state only. */
+  async importReceiptDecisions(request) {
+    return this.ctx.accountReviewScope.request(async () => {
+      const document = request?.document
+      if (!document || document.schema !== 'lwb.receipt-review-decisions/1' || !Array.isArray(document.decisions)) {
+        throw new Error('不是有效的人工判断文件（需要 schema lwb.receipt-review-decisions/1）。')
+      }
+      const workspace = this.ctx.accountReviewWorkspace
+      const file = join(projectRoot(workspace.workspacePath), '数据', '契约', '内容映射.csv')
+      const mapping = parseMappingCsv(await readFile(file, 'utf8'))
+      const links = await readReceiptLinks(workspace)
+      let imported = 0
+      let skipped = 0
+      const errors = []
+      for (let index = 0; index < document.decisions.length; index += 1) {
+        const entry = document.decisions[index]
+        try {
+          if (!entry || typeof entry !== 'object') throw new Error('条目不是对象。')
+          const runId = String(entry.runId || '').trim()
+          if (!runId) throw new Error('缺少 runId。')
+          const platform = String(entry.platform || '').trim()
+          const reviewPlatform = reviewPlatformFor(platform)
+          if (!reviewPlatform) throw new Error('平台不在账号复盘支持范围内。')
+          const cameAt = typeof entry.decidedAt === 'string' && entry.decidedAt.length <= 50 ? entry.decidedAt : new Date().toISOString()
+          if (entry.decision === 'rejected') {
+            links[runId] = { runId, platform, reviewPlatform, decision: 'rejected', contentId: null, mappingWorkId: null, title: null, confirmedAt: cameAt, importedAt: new Date().toISOString() }
+            imported += 1
+            continue
+          }
+          if (entry.decision !== 'confirmed') throw new Error('decision 必须是 confirmed 或 rejected。')
+          const contentId = String(entry.contentId || '').trim()
+          const row = mapping.find(item => item.contentId === contentId && item.platform === reviewPlatform)
+          if (!row) throw new Error('确认的内容ID不在当前内容映射里。')
+          links[runId] = { runId, platform, reviewPlatform, decision: 'confirmed', contentId, mappingWorkId: row.workId, title: row.title, confirmedAt: cameAt, importedAt: new Date().toISOString() }
+          imported += 1
+        } catch (error) {
+          skipped += 1
+          if (errors.length < 20) errors.push({ index, message: error?.message || String(error) })
+        }
+      }
+      await writeReceiptLinks(workspace, links)
+      return { imported, skipped, errors, total: Object.keys(links).length }
+    })
+  }
+
   /** Read-only cross-check of auto-publish receipts against 内容映射.csv. */
   receiptCrossCheck(request) {
     return this.ctx.accountReviewScope.request(async () => {
@@ -231,7 +276,7 @@ const remotes = declareRemotes(AccountReviewGateway.prototype, [
   'facts', 'topics',
   'startCollect', 'runStatus', 'runs', 'cancelRun',
   'startWeekly', 'weeklyStatus', 'weeklyRuns', 'cancelWeekly', 'reportHistory',
-  'schedule', 'saveSchedule', 'receiptCrossCheck', 'confirmReceiptLink',
+  'schedule', 'saveSchedule', 'receiptCrossCheck', 'confirmReceiptLink', 'importReceiptDecisions',
   'importProject', 'dependencies',
 ])
 

@@ -276,6 +276,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [result, setResult] = React.useState(null);
       const [error, setError] = React.useState('');
+      const [flash, setFlash] = React.useState('');
+      const decisionInput = React.useRef(null);
       const labels = { exact: 'ID 精确匹配', candidate: '标题/时间候选（待确认）', unmatched: '未对上', unsupported: '该平台不参与复盘' };
       const refresh = async () => {
         const index = await auto('receiptWorkIndex');
@@ -297,6 +299,19 @@ window.__ModuleLoader__.load({
         ...(clear ? { clear: true } : {}),
       });
       const rejectCandidate = (row) => act({ runId: row.runId, platform: row.platform, action: 'reject' });
+      const importDecisions = async (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+        setBusy(true); setError(''); setFlash('');
+        try {
+          const document = JSON.parse(await file.text());
+          const resultImport = await api('importReceiptDecisions', { document });
+          setFlash(`已导入人工判断：${resultImport.imported} 条${resultImport.skipped ? `，跳过 ${resultImport.skipped} 条` : ''}。`);
+          if (result) await refresh();
+        } catch (cause) { setError(cause?.message || '导入人工判断失败。'); }
+        setBusy(false);
+      };
       const downloadDecisions = () => {
         const decisions = result.results.filter(row => row.humanConfirmed || row.humanRejected).map(row => ({
           runId: row.runId, platform: row.platform, title: row.title,
@@ -372,8 +387,11 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void run() }, busy ? '正在对账…' : '开始只读对账'),
           (result?.counts?.confirmed || 0) + (result?.counts?.rejected || 0) > 0
             ? h('button', { type: 'button', className: 'ar-button', onClick: downloadDecisions }, '下载人工判断')
-            : null),
+            : null,
+          h('input', { type: 'file', accept: '.json,application/json', hidden: true, ref: decisionInput, onChange: (event) => void importDecisions(event) }),
+          h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => decisionInput.current?.click() }, '导入人工判断')),
         error ? h('p', { className: 'ar-error', role: 'alert', style: { marginTop: 10 } }, error) : null,
+        flash ? h('p', { className: 'ar-note', role: 'status', style: { marginTop: 10 } }, flash) : null,
         body);
     }
 
