@@ -193,7 +193,7 @@
 
 用本地缓存的 Electron 44.7.0（本机 `127.0.0.1:4290` 静态镜像）执行 `npm run package:desktop:dir -- --unsigned`，成功把包含后续改动的 community macOS arm64 预览应用重建到 `.tooling/artifacts/community/mac-arm64/mac-arm64/LaoFuWorkbench.app`（主可执行文件时间 23:41:28）。打包流程报告 `Packaged pack acceptance passed: disabled/enabled upgrade links, 7 load/unload/restore lifecycle(s), 7 host imports, browser graph and persistent account.`，随后完成 ad-hoc 签名（未公证），没有发布产物。构建日志在 `.tooling/desktop4.log`；没有因此修改任何跟踪文件。
 
-- 第二次重建（2026-12-18 00:03）：`42233c3` 与 `6041471`（六平台身份守卫、抖音 no-submit 及三平台真实预演相关代码）之后再次运行同一构建命令，结果同样 `Packaged pack acceptance passed`，主可执行时间 00:03:18。第三次重建（2026-12-18 00:13）：`f73eeae`（视频号/YouTube 只读复查）之后再做同一构建，打包验收同样通过，主可执行时间 00:13:39。以下边界仍适用。
+- 第二次重建（2026-12-18 00:03）：`42233c3` 与 `6041471`（六平台身份守卫、抖音 no-submit 及三平台真实预演相关代码）之后再次运行同一构建命令，结果同样 `Packaged pack acceptance passed`，主可执行时间 00:03:18。第三次重建（2026-12-18 00:13）：`f73eeae`（视频号/YouTube 只读复查）之后再做同一构建，打包验收同样通过，主可执行时间 00:13:39。第四次重建（2026-12-18 01:23，`8e22ac5` 之后、含 M5 冻结与 derived cover、sharp 产品依赖、M6 事实回查与 M7 应用反馈）：`Packaged pack acceptance passed`，主可执行时间 01:23:45；重启后应用保留了真实首次复盘数据、277 行双平台映射和 LWB 登录状态。以下边界仍适用。
 - 边界：这两次都是目录构建 + 打包验收；没有重新打开 Electron 窗口做 UI 冒烟，也没有把该构建当成正式发行；正式签名/公证和 Windows/Intel 仍不在本轮范围。
 
 
