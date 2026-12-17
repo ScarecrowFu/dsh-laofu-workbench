@@ -606,6 +606,9 @@ async function pickSpace() {
   }
 
   // ---------- 11-a. 定时发布分支 ----------
+  // Last read-only account check after all form writes and before either
+  // the scheduled or immediate publish button is touched.
+  if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
   if (schedule) {
     stage("schedule_open_panel");
     // 「安排时间」默认是折叠的手风琴。判断依据：展开后才会出现 #datepicker-trigger。

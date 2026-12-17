@@ -8,17 +8,18 @@
  * never fills a form, uploads, clicks or writes; the current form page is left
  * untouched. A mismatch, login loss or unreadable account aborts BEFORE submit.
  *
- * Only the four platforms validated by real read-only probes are guarded here.
- * WeChat still needs a logged-in calibration and YouTube needs a channel URL and
- * reachable network; those keep the host-level check only until tested.
+ * All six platforms now have a real read-only identity calibration. YouTube
+ * needs the channel URL from the account defaults; without it the guard stays
+ * host-level only (guardExpectedIdentity returns null).
  */
-export const GUARDED_PLATFORMS = Object.freeze(['douyin', 'bilibili', 'xiaohongshu', 'kuaishou'])
+export const GUARDED_PLATFORMS = Object.freeze(['douyin', 'bilibili', 'xiaohongshu', 'kuaishou', 'wechat', 'youtube'])
 
 export const GUARD_HOME_URLS = Object.freeze({
   douyin: 'https://creator.douyin.com/creator-micro/home',
   bilibili: 'https://member.bilibili.com/platform/home',
   xiaohongshu: 'https://creator.xiaohongshu.com/new/home',
   kuaishou: 'https://cp.kuaishou.com/profile',
+  wechat: 'https://channels.weixin.qq.com/platform/post/list',
 })
 
 function clean(value, max = 120) {
@@ -38,7 +39,11 @@ export function guardExpectedIdentity(platform, accounts) {
   const lastExpected = clean(last?.expected)
   const verified = last?.status === 'verified' && lastExpected === expected
   const accountKey = verified && last?.accountKey != null ? String(last.accountKey) : null
-  return { platform, expected, accountKey, homeUrl: GUARD_HOME_URLS[platform] }
+  const homeUrl = platform === 'youtube'
+    ? clean(accounts?.defaults?.youtube?.channelUrl, 2000)
+    : GUARD_HOME_URLS[platform]
+  if (!homeUrl) return null
+  return { platform, expected, accountKey, homeUrl }
 }
 
 /** Runs inside the read-only comparison page in the browser; no outer closure. */
@@ -107,6 +112,25 @@ export async function browserIdentitySnapshot(platform) {
       const match = body.match(keyPattern)
       if (match) accountKey = match[1]
     }
+  }
+  if (!loginRequired && platform === 'wechat') {
+    for (const el of [...document.querySelectorAll('[class*="account-info" i]')].slice(0, 8)) {
+      const rect = el.getBoundingClientRect()
+      if (rect.width < 1 || rect.height < 1) continue
+      const text = norm(el.innerText || el.textContent || '')
+      if (text.length < 2 || text.length > 40) continue
+      account = text
+      break
+    }
+  }
+  if (!loginRequired && platform === 'youtube') {
+    const label = document.querySelector('#entity-label-container')
+    if (label) {
+      const lines = String(label.innerText || '').split(/\n+/).map(norm).filter(Boolean).filter(text => text !== '我的频道')
+      if (lines.length) account = lines[lines.length - 1] || null
+    }
+    const match = url.match(/\/channel\/(UC[0-9A-Za-z_-]{10,})/)
+    if (match) accountKey = match[1]
   }
   return { url, title, account, accountKey, loginRequired, loginReason }
 }

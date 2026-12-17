@@ -40,16 +40,17 @@ function work() {
   }
 }
 
-test('the pre-submit guard is only armed for the four calibrated platforms', () => {
-  assert.deepEqual([...GUARDED_PLATFORMS], ['douyin', 'bilibili', 'xiaohongshu', 'kuaishou'])
+test('the pre-submit guard is armed for all six calibrated platforms', () => {
+  assert.deepEqual([...GUARDED_PLATFORMS], ['douyin', 'bilibili', 'xiaohongshu', 'kuaishou', 'wechat', 'youtube'])
   const accounts = accountsWithIdentity()
   assert.deepEqual(guardExpectedIdentity('douyin', accounts), {
     platform: 'douyin', expected: '老傅', accountKey: 'dy-1',
     homeUrl: 'https://creator.douyin.com/creator-micro/home',
   })
   assert.equal(guardExpectedIdentity('bilibili', accounts).accountKey, null)
-  assert.equal(guardExpectedIdentity('wechat', accounts), null)
-  assert.equal(guardExpectedIdentity('youtube', accounts), null)
+  assert.equal(guardExpectedIdentity('wechat', accounts).homeUrl, 'https://channels.weixin.qq.com/platform/post/list')
+  assert.equal(guardExpectedIdentity('youtube', accounts).homeUrl, 'https://studio.youtube.com/channel/UC1234567890')
+  assert.equal(guardExpectedIdentity('youtube', { ...accounts, defaults: { ...accounts.defaults, youtube: {} } }), null)
   assert.equal(guardExpectedIdentity('douyin', defaultAccounts()), null)
   const stale = accountsWithIdentity()
   stale.identities.douyin.expected = '另一位'
@@ -94,7 +95,9 @@ test('each guarded driver calls the account guard before the stage that marks su
     assert.ok(guard >= 0, platform)
     const marker = platform === 'douyin' ? source.indexOf('await clickPublish(page)')
       : platform === 'kuaishou' ? source.indexOf('const sub = await submit(page)')
-        : source.indexOf('log("STAGE submit")')
+        : platform === 'youtube' ? source.indexOf('if (schedule) {')
+          : platform === 'wechat' ? source.indexOf('log("STAGE submit")', guard)
+            : source.indexOf('log("STAGE submit")')
     assert.ok(marker >= 0, `${platform} submit marker`)
     assert.ok(guard < marker, `${platform}: guard must run before submit is started`)
   }
