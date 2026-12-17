@@ -135,13 +135,20 @@ async function __lwbGuardIdentity(task) {
     if (!snap) throw new Error("没有读到平台账号页面。");
     if (snap.loginRequired) throw new Error("提交前登录已失效，已停在提交前：" + (snap.loginReason || "需要重新登录") + "。请重新登录后重新核对。");
     if (cfg.accountKey && snap.accountKey) {
-      if (String(snap.accountKey) === String(cfg.accountKey)) return;
+      if (String(snap.accountKey) === String(cfg.accountKey)) {
+        console.log("IDENTITY_GUARD " + JSON.stringify({ ok: true, platform: cfg.platform, account: snap.account || null, accountKey: snap.accountKey || null }));
+        return;
+      }
       throw new Error("提交前账号不一致：批准的是账号 " + cfg.expected + "，当前页面账号标识是 " + snap.accountKey + "。已停在提交前。");
     }
-    if (snap.account && __lwbGuardNameMatch(cfg.expected, snap.account)) return;
+    if (snap.account && __lwbGuardNameMatch(cfg.expected, snap.account)) {
+      console.log("IDENTITY_GUARD " + JSON.stringify({ ok: true, platform: cfg.platform, account: snap.account, accountKey: snap.accountKey || null }));
+      return;
+    }
     if (!snap.account) throw new Error("提交前未能读回平台当前账号，无法确认仍是「" + cfg.expected + "」。已停在提交前，请人工核对。");
     throw new Error("提交前账号不一致：批准的是「" + cfg.expected + "」，当前页面读到「" + snap.account + "」。已停在提交前。");
   } catch (error) {
+    try { console.log("IDENTITY_GUARD " + JSON.stringify({ ok: false, platform: cfg.platform, message: String(error && error.message || error) })); } catch (_) {}
     if (error && /已停在提交前/u.test(String(error.message || error))) throw error;
     throw new Error("提交前账号核对失败，已停在提交前：" + String(error && error.message || error));
   } finally {
