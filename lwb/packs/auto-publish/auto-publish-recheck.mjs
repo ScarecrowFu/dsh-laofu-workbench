@@ -10,16 +10,18 @@
  *
  * Bilibili (BV id + `.pubdate.is-success`), Douyin (title + time window; no
  * work id in the manage DOM), Kuaishou (title + time window with explicit
- * status/date) and Xiaohongshu (note id from `data-impression` + status filter
- * tabs) are calibrated. Other platforms still use the manual "去平台核实 /
- * 更新回执" path until their manage pages are calibrated.
+ * status/date), Xiaohongshu (note id from `data-impression` + status filter
+ * tabs), WeChat (title/short title/description keys on the post list) and
+ * YouTube (title lookup on the channel content page; video id + visibility)
+ * are calibrated. Other platforms still use the manual "去平台核实 / 更新回执"
+ * path until their manage pages are calibrated.
  */
 import { PLATFORMS } from './auto-publish-constraints.mjs'
 import { identityGate } from './auto-publish-identity.mjs'
 import { buildDriverInput, withInput } from './auto-publish-drivers.mjs'
 import { classifyReceipt } from './auto-publish-receipts.mjs'
 
-export const RECHECK_PLATFORMS = Object.freeze(['bilibili', 'douyin', 'kuaishou', 'xiaohongshu'])
+export const RECHECK_PLATFORMS = Object.freeze(['bilibili', 'douyin', 'kuaishou', 'xiaohongshu', 'wechat', 'youtube'])
 // A person's explicit "not found / rejected" decision is not overwritten by a
 // list readback that simply didn't see the card this time.
 const DECIDED_STATES = new Set(['not_found', 'rejected'])

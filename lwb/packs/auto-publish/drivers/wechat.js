@@ -1501,6 +1501,35 @@ async function main() {
   let page = null;
   let step = "初始化";
   try {
+    if (INPUT.verifyOnly) {
+      // 只读复查：先实时核对账号，再只看内容管理列表；不进入投稿页。
+      step = "核对";
+      if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
+      page = (await task.pages())[0] || await task.newPage();
+      const keys = [
+        ["短标题", SHORT_TITLE],
+        ["标题", TITLE],
+        ["正文首句", DESC.replace(/\s+/g, " ").trim().slice(0, 16)],
+        ["话题", HASHTAGS.slice(0, 3).join(" ")],
+      ].filter(([, value]) => value);
+      const verify = await verifyManage(page, keys);
+      const payload = {
+        platform: "wechat",
+        title: TITLE,
+        manageUrl: WX.manage,
+        card: verify.card,
+        cardHitBy: verify.hitBy || null,
+        matchedBy: verify.hitBy || null,
+        scheduledLabel: verify.scheduledLabel || null,
+        totalCount: verify.total,
+        unverified: !verify.card,
+        verifyOnly: true,
+        note: verify.card ? null : "视频号内容管理列表没有读到匹配这条作品的卡片；原回执保持不变。",
+      };
+      console.log("VERIFY " + JSON.stringify(payload));
+      await closeSpace(task);
+      return payload;
+    }
     step = "打开创作中心";
     page = await openCreatePage(task);
 

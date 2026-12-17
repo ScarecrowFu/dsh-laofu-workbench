@@ -171,13 +171,13 @@ test('a stale identity record is allowed because the verify driver runs the live
 })
 
 test('only calibrated platforms, submitted-looking runs and non-rehearsals can be rechecked', async t => {
-  assert.deepEqual([...RECHECK_PLATFORMS], ['bilibili', 'douyin', 'kuaishou', 'xiaohongshu'])
+  assert.deepEqual([...RECHECK_PLATFORMS], ['bilibili', 'douyin', 'kuaishou', 'xiaohongshu', 'wechat', 'youtube'])
   const env = await setup(t)
   await assert.rejects(env.rechecker.recheck('missing'), /ENOENT|no such file|not found/i)
   assert.equal(env.calls.length, 0)
 
   const other = await env.runs.create({
-    id: 'run-wechat', taskId: 'task-1', taskRevision: 1, platform: 'wechat', mode: 'now',
+    id: 'run-weibo', taskId: 'task-1', taskRevision: 1, platform: 'weibo', mode: 'now',
     status: 'unverified', possibleSubmission: true, result: { title: '旧标题' }, receipt: null,
   })
   await assert.rejects(env.rechecker.recheck(other.id), /自动复查尚未接通/u)

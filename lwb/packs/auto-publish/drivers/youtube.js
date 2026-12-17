@@ -132,10 +132,72 @@ async function pickSpace() {
   return await taskSpace("publish youtube " + INPUT.episode, INPUT.profileId ? { profileId: INPUT.profileId } : {});
 }
 
+/** Read-only delayed recheck: look at the channel content page, never the upload form. */
+async function verifyManagedYoutube(page, title) {
+  const contentUrl = INPUT.platforms.youtube.channelUrl.replace(/\/$/, "") + "/content";
+  await page.goto(contentUrl, { timeout: 60000 });
+  await page.waitForTimeout(6000);
+  const found = await page.evaluate((title) => {
+    const cards = [
+      ...document.querySelectorAll("ytcp-video-row"),
+      ...document.querySelectorAll("yt-lockup-view-model"),
+    ];
+    for (const card of cards) {
+      const txt = card.innerText || "";
+      if (/草稿|Draft/.test(txt)) continue;
+      if (!txt.includes(title.slice(0, 12))) continue;
+      const a = card.querySelector('a[href*="/video/"][href*="/edit"]');
+      if (!a) continue;
+      const m = a.getAttribute("href").match(/\/video\/([\w-]+)\/edit/);
+      if (!m) continue;
+      // The new grid hides visibility in text but its icon / row carries an
+      // aria-label such as “…、公开、8天前…”. Read attributes too, never guess.
+      const attrs = [...card.querySelectorAll("[aria-label], [title]")]
+        .map((el) => (el.getAttribute("aria-label") || el.getAttribute("title") || "")).join(" ");
+      const combined = txt + " " + attrs;
+      const sched = combined.match(/已排定时间\s*([\d年月日]+)/);
+      const pv = combined.match(/私享|不公开列出|公开/);
+      const visibility = sched ? "scheduled" : pv ? ({ "公开": "public", "私享": "private", "不公开列出": "unlisted" }[pv[0]] || null) : null;
+      return {
+        videoId: m[1], url: "https://youtu.be/" + m[1], visibility,
+        scheduledFor: sched ? sched[1] : null, scheduledLabel: sched ? sched[1] : null,
+        cardText: txt.replace(/\s+/g, " ").slice(0, 240),
+      };
+    }
+    return null;
+  }, title);
+  return { contentUrl, found };
+}
+
 (async () => {
   const task = await pickSpace();
   const page = (await task.pages())[0] || (await task.adopt((await task.tabs())[0].page));
   log(JSON.stringify({ spaceId: task.spaceId, page: page.label }));
+
+  if (INPUT.verifyOnly) {
+    try {
+      if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
+      const { contentUrl, found } = await verifyManagedYoutube(page, INPUT.title);
+      const payload = {
+        platform: "youtube",
+        title: INPUT.title,
+        manageUrl: contentUrl,
+        card: found ? found.cardText : null,
+        ...(found ? {
+          workId: found.videoId, videoId: found.videoId, url: found.url,
+          visibility: found.visibility, scheduledFor: found.scheduledFor, scheduledLabel: found.scheduledLabel,
+        } : {}),
+        matchedBy: found ? "title" : null,
+        unverified: !found || !found.videoId,
+        verifyOnly: true,
+        note: found ? null : "YouTube Studio 频道内容页没有读到匹配的已发布视频；原回执保持不变。",
+      };
+      console.log("VERIFY " + JSON.stringify(payload));
+    } finally {
+      try { await task.finish({ keep: [] }); } catch (_) {}
+    }
+    return;
+  }
 
   const yt = INPUT.platforms.youtube;
   const coverPath = INPUT.covers["16:9"];

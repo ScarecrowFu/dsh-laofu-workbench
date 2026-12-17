@@ -458,7 +458,7 @@ window.__ModuleLoader__.load({
       const recheckable = runs.filter((run) => {
         const view = run.receiptView;
         return view?.canVerify === true &&
-          ['bilibili', 'douyin', 'kuaishou', 'xiaohongshu'].includes(run.platform) &&
+          ['bilibili', 'douyin', 'kuaishou', 'xiaohongshu', 'wechat', 'youtube'].includes(run.platform) &&
           ['unverified', 'submitted', 'reviewing', 'scheduled'].includes(view.state);
       });
       const hasReceiptIndex = runs.some((run) => ['published', 'scheduled', 'reviewing', 'submitted'].includes(run.receiptView?.state));
@@ -924,7 +924,7 @@ window.__ModuleLoader__.load({
       const tone = receipt?.tone || runTone(run);
       const detail = receipt?.detail || run.failure?.message || runLine(run);
       const canEditReceipt = !ACTIVE.has(run.status) && Boolean(receipt);
-      const canRecheck = !ACTIVE.has(run.status) && ['bilibili', 'douyin', 'kuaishou', 'xiaohongshu'].includes(run.platform) && receipt?.canVerify === true &&
+      const canRecheck = !ACTIVE.has(run.status) && ['bilibili', 'douyin', 'kuaishou', 'xiaohongshu', 'wechat', 'youtube'].includes(run.platform) && receipt?.canVerify === true &&
         ['unverified', 'submitted', 'reviewing', 'scheduled'].includes(receipt?.state);
       const setField = (key, value) => setForm({ ...form, [key]: value });
       const saveReceipt = async () => {
