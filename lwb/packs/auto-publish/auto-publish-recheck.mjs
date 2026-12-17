@@ -191,7 +191,9 @@ export class ReceiptRechecker {
     })
     const ok = verify.unverified !== true
     const message = ok
-      ? `平台列表回读：${classified.label}。`
+      ? (run.platform === 'douyin'
+        ? '抖音作品管理列表读到这张作品卡片；列表没有公开状态文字，只能确认列表里已有，不能当作已公开。'
+        : `平台列表回读：${classified.label}。`)
       : `平台列表这次没有读到可确认的这条作品（${verify.matchedBy || '未匹配'}）。`
     const saved = await this.runs.update(runId, {
       status: classified.status,
