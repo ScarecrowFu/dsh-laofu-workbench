@@ -39,7 +39,7 @@ export function defaultAccounts() {
       wechatCourses: [],
     },
     lastCheck: {},
-    prefs: { leadMinutes: 60, timezone: DEFAULT_TIMEZONE },
+    prefs: { leadMinutes: 60, timezone: DEFAULT_TIMEZONE, autoRecheck: false },
   }
 }
 

@@ -7,6 +7,7 @@ import { AutoPublishStore } from './auto-publish-store.mjs'
 import { AutoPublishRunStore, PublishEngine } from './auto-publish-runs.mjs'
 import { AutoPublishBatchStore } from './auto-publish-batches.mjs'
 import { ReceiptRechecker } from './auto-publish-recheck.mjs'
+import { AutoRecheckScheduler } from './auto-publish-recheck-scheduler.mjs'
 import { readDriverSource } from './auto-publish-drivers.mjs'
 import { createAdapter } from './auto-publish-adapt.mjs'
 import { contractOf } from './auto-publish-task.mjs'
@@ -72,6 +73,12 @@ export async function apply(ctx, config = {}) {
     spawn: engine.spawn,
   })
   ctx.provide('autoPublishRecheck', rechecker)
+  // Opt-in only: the scheduler does nothing unless accounts.prefs.autoRecheck
+  // is true. Its tick is the same read-only recheck as the UI button.
+  const recheckScheduler = new AutoRecheckScheduler({ runs, rechecker, store, engine })
+  recheckScheduler.start()
+  scope.onStop?.(() => recheckScheduler.stop())
+  ctx.provide('autoPublishRecheckScheduler', recheckScheduler)
   ctx.provide('autoPublishAdapter', createAdapter({ ctx, packId: manifest.id }))
   ctx.provide('autoPublishIdentity', {
     /** One read-only browser round. It never clicks, uploads or submits. */

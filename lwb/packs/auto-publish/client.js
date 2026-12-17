@@ -1189,6 +1189,17 @@ window.__ModuleLoader__.load({
             field('快手合集', listToText(draft.lists?.ksCollections), (value) => setList('ksCollections', value)),
             field('视频号课程', listToText(draft.lists?.wechatCourses), (value) => setList('wechatCourses', value)))),
 
+        h('div', { className: 'ap-step', style: { padding: '16px 18px' } },
+          h('h2', { style: { margin: 0, fontSize: 15, fontWeight: 650 } }, '后台只读复查（可选）'),
+          h('label', { className: 'ap-row', style: { marginTop: 8 } },
+            h('input', {
+              type: 'checkbox', checked: draft.prefs?.autoRecheck === true,
+              onChange: (event) => setDraft({ ...draft, prefs: { ...(draft.prefs || {}), autoRecheck: event.target.checked } }),
+            }),
+            '开启自动只读复查（默认关闭）'),
+          h('p', { className: 'ap-faint', style: { margin: 0 } },
+            '开启后，工作台运行期间大约每 5 分钟复查最多 2 条到期的待核实 / 已提交 / 审核中 / 已排期回执（B站、抖音、快手、小红书）；排期回执只在平台目标时间过后才查。只读内容管理页，不上传、不提交、不新建 run；发布进行中或有平台正在复查时会跳过。需要保持工作台运行。')),
+
         h('div', { className: 'ap-row' },
           h('button', { type: 'button', className: 'lwb-primary-button', disabled: busy, onClick: () => void save() }, busy ? '正在保存…' : '保存'),
           saved ? h(Badge, { tone: 'ok' }, saved) : null));
