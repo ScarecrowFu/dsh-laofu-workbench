@@ -9,7 +9,7 @@
 - 六平台只读身份、六平台提交前守卫（真实只读干跑）；抖音/小红书/快手真实预演与 B站合成预演，全部停在提交前、未发布。
 - 视频号 / YouTube `verifyOnly` 与合成 receipt 的 `recheckReceipt` 端到端（旧逻辑）在 00:14 通过；真实 DeepSeek 会话（list+inspect）与 `studioSuggest`。
 - M4 窗口/歧义保护（`8be1410`、`05ee9e5`）；M5 交接冻结与派生封面（`225e019`、`66e2694`）；M6 逐句事实回查（`740faba`）；M7 应用已确认回执/派生反馈（`37eb7d3`）。
-- 全量测试 1,900 项通过（439 + 1,461）、`check-syntax` 479 files、`test:integration` 通过；M3 交接 pending/idempotency 与 M6 AI 语义选镜建议已加（`6e3d926`，未真实模型调用）。
+- 全量测试 1,900 项通过（439 + 1,461）、`check-syntax` 479 files、`test:integration` 通过；M3 交接 pending/idempotency 与 M6 AI 语义选镜建议已加（`6e3d926`）；语义选镜已用真实 LWB 场景模型生成 2 镜建议（未采用）。
 
 ## 仍需完成 / 复验
 
