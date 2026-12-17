@@ -92,6 +92,11 @@ window.__ModuleLoader__.load({
       return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
     };
 
+    const archiveStampText = (stamp) => {
+      const match = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})$/u.exec(String(stamp || ''));
+      return match ? `${match[1]}/${Number(match[2])}/${Number(match[3])} ${match[4]}:${match[5]}` : String(stamp || '—');
+    };
+
     const numberText = (value) => typeof value === 'number' && Number.isFinite(value)
       ? value.toLocaleString('zh-CN')
       : '—';
@@ -484,6 +489,7 @@ window.__ModuleLoader__.load({
       const data = useAsync(() => api('status'), []);
       const [kind, setKind] = React.useState('');
       const report = useAsync(() => kind ? api('reportContent', { kind }) : Promise.resolve(null), [api, kind]);
+      const history = useAsync(() => api('reportHistory'), []);
       const [url, setUrl] = React.useState('');
       const [building, setBuilding] = React.useState(false);
       const [buildNote, setBuildNote] = React.useState('');
@@ -499,6 +505,7 @@ window.__ModuleLoader__.load({
           if (!result?.ok) throw new Error(`生成失败（退出码 ${result?.code ?? '—'}）。`);
           setBuildNote(`生成完成，用时 ${result.seconds ?? '—'} 秒。`);
           data.reload();
+          history.reload();
           if (kind === targetKind) report.reload();
           else setKind(targetKind);
         } catch (error) {
@@ -568,7 +575,14 @@ window.__ModuleLoader__.load({
           report.loading ? h(Loading, { label: '正在打开报告…' }) : null,
           report.error ? h('p', { className: 'ar-error', role: 'alert' }, report.error) : null,
           url ? h('iframe', { className: 'ar-report-frame', src: url, sandbox: 'allow-scripts', title: current.label }) : null),
-        h('p', { className: 'ar-note' }, '报告在 iframe 沙箱里运行：图表能动，但访问不到工作台。'));
+        h('p', { className: 'ar-note' }, '报告在 iframe 沙箱里运行：图表能动，但访问不到工作台。'),
+        history.value?.length ? h('div', { className: 'ar-card' },
+          h('h3', null, '历史构建'),
+          h('p', { className: 'ar-muted' }, '每次重新生成前会把上一版复制到 报告/历史/，保留最近 12 次。'),
+          h('ul', { className: 'ar-list', style: { marginTop: 10 } },
+            history.value.slice(0, 6).map((item) => h('li', { key: item.stamp },
+              h('span', null, h('b', null, archiveStampText(item.stamp)), h('span', { className: 'ar-muted' }, ` · ${item.files.length} 份`)),
+              h('span', { className: 'ar-muted', style: { maxWidth: '52%', textAlign: 'right' } }, item.files.join('、')))))) : null);
     }
 
     function Topics({ openPackMenu }) {

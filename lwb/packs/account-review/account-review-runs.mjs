@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
@@ -34,6 +34,7 @@ export class AccountReviewRuns {
     this.activeRun = null
     this.controller = null
     this.waiters = new Map()
+    this.logChains = new Map()
   }
 
   async init() {
@@ -117,6 +118,7 @@ export class AccountReviewRuns {
     this.records.set(record.id, record)
     this.activeRun = record
     this.controller = new AbortController()
+    await writeFile(join(this.dir, `${record.id}.log`), '', 'utf8')
     await this.save(record)
     this.scope.background(this._run(record, options).catch(() => {}))
     return this.public(record)
@@ -145,6 +147,9 @@ export class AccountReviewRuns {
         signal: this.controller.signal,
         onChunk: (chunk) => {
           record.output = `${record.output}${chunk}`.slice(-MAX_LOG_BYTES)
+          const path = join(this.dir, `${record.id}.log`)
+          const previous = this.logChains.get(record.id) || Promise.resolve()
+          this.logChains.set(record.id, previous.then(() => appendFile(path, chunk)).catch(() => {}))
         },
       })
       record.exitCode = result.code ?? null
@@ -171,6 +176,8 @@ export class AccountReviewRuns {
       record.endedAt = this.now().toISOString()
       this.activeRun = null
       this.controller = null
+      await (this.logChains.get(record.id) || Promise.resolve()).catch(() => {})
+      this.logChains.delete(record.id)
       await writeFile(join(this.dir, `${record.id}.log`), record.output || '', 'utf8').catch(() => {})
       await this.save(record)
       const waiter = this.waiters.get(record.id)
