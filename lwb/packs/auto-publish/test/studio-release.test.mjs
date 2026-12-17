@@ -127,3 +127,18 @@ test('a cancelled batch does not start a later destination, and an unverified re
   history.push({ platform: 'xiaohongshu', mode: 'now', status: 'unverified' })
   await assert.rejects(Gateway.prototype.startTask.call({ ctx }, request), /核实/)
 })
+
+test('file picker copies chunks in order and discards cancelled uploads', async t => {
+  const { MediaInbox } = await import('../auto-publish-media.mjs')
+  const { readFile } = await import('node:fs/promises')
+  const inbox = new MediaInbox(await dir(t))
+  const { id } = await inbox.begin({ name: '视频.mp4', size: 6 })
+  const part = { id, data: Buffer.from('abc').toString('base64'), offset: 0 }
+  assert.equal((await inbox.part(part)).offset, 3)
+  await assert.rejects(inbox.part(part), /分片/)
+  const result = await inbox.part({ ...part, offset: 3 })
+  assert.equal(await readFile(result.path, 'utf8'), 'abcabc')
+  const second = await inbox.begin({ name: '封面.jpg', size: 4 })
+  await inbox.close()
+  await assert.rejects(inbox.part({ ...part, id: second.id }), /结束/)
+})

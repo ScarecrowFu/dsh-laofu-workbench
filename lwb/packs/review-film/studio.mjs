@@ -11,6 +11,7 @@ export function filmStudio(store) {
       updatedAt: item.updatedAt, title: item.title, status: ready ? '成片已验收' : '制作中' }
   }
   return {
+    planner: true,
     list: () => store.entries().map(entry),
     async export(ctx, id) {
       const item = store.entries().find(row => row.id === id)

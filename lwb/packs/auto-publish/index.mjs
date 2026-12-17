@@ -1,3 +1,4 @@
+import { MediaInbox } from './auto-publish-media.mjs'
 import { publishingStudio } from './studio.mjs'
 import manifest from './lwb-pack.json' with { type: 'json' }
 import { registerLwbPack } from '@scitiger-ai/lwb-pack-sdk'
@@ -28,6 +29,9 @@ export async function apply(ctx, config = {}) {
   const store = await new AutoPublishStore(context.workspacePath).init()
   const runs = await new AutoPublishRunStore(context.workspacePath).init()
 
+  const inbox = new MediaInbox(context.workspacePath)
+  ctx.provide('autoPublishInbox', inbox)
+  scope.onStop?.(() => inbox.close())
   const engine = new PublishEngine({
     runs,
     // The rules and the drivers read the flat contract; the task is the user's view.

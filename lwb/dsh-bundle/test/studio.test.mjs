@@ -76,3 +76,30 @@ test('ambiguous platform instructions stay unselected', () => {
     assert.equal(Object.values(distributionPlan(text)).some(p => p.enabled), false)
   }
 })
+
+test('AI can only suggest a host-provided transfer and cannot submit to a platform', async () => {
+  const { parseSuggestion } = await import('../studio-assistant.mjs')
+  const actions = [{ action: 'write', id: 'owned' }]
+  assert.equal(parseSuggestion('{"summary":"跳过","choice":5,"id":"untrusted"}', actions).choice, null)
+  assert.equal(parseSuggestion('{"choice":0,"action":"submit"}', actions).choice, actions[0])
+  assert.throws(() => parseSuggestion('not-json', actions), /方案/)
+})
+test('planning remains read only until acceptance, limits titles and stops the listener', async t => {
+  const { studio, root } = await setup(t)
+  let handler, stopped = false
+  const ctx = { on(_, fn) { handler = fn; return () => { stopped = true } } }
+  const scope = { request: fn => fn({workspacePath:root}), signal: new AbortController().signal,
+    withAgent: async (fn, signal, options) => {
+      assert.equal(options.policy.tools, 'none')
+      return fn({ id: 'planner', followup() {}, whenIdle() {
+        handler({ id: 'planner' }, { type: 'assistant/message', data: { message: { content: '{"ideas":[{"title":"第一条"}]}' } } })
+        handler({ id: 'planner' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+      } })
+    } }
+  studio.register({ id: 'test', name: 'test' }, scope, { planner: true, list: () => [] })
+  const { ideas } = await studio.suggest(ctx, { prompt: '准备一期' })
+  assert.equal(stopped, true)
+  assert.equal((await studio.read()).briefs.length, 0)
+  await studio.change({ op: 'plan', ideas, revision: 0 })
+  assert.equal((await studio.read()).briefs[0].title, '第一条')
+})

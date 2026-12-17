@@ -322,6 +322,61 @@ window.__ModuleLoader__.load({
 
     /* -------------------------------------------------------------- Task view */
 
+    async function importFile(file, onProgress) {
+      const { id } = await api('beginMedia', { name: file.name, size: file.size });
+      try {
+        let offset = 0;
+        while (offset < file.size) {
+          const data = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result.split(',')[1]);
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file.slice(offset, offset + 512 * 1024));
+          });
+          const result = await api('putMedia', { id, offset, data });
+          if (!(result.offset > offset)) throw new Error('素材没有写入。');
+          offset = result.offset;
+          onProgress(Math.round(offset * 100 / file.size));
+          if (result.path) return result.path;
+        }
+        throw new Error('导入尚未完成。');
+      } catch (e) {
+        await api('putMedia', { id, cancel: true }).catch(() => {});
+        throw e;
+      }
+    }
+
+    function CoverEditor({ image, onApply, onCancel }) {
+      const [center, setCenter] = React.useState({ '16:9': 50, '4:3': 50, '3:4': 50 });
+      const [selected, setSelected] = React.useState({ '16:9': true, '4:3': true, '3:4': true });
+      const canvases = React.useRef({});
+      React.useEffect(() => {
+        for (const [ratio, pos] of Object.entries(center)) {
+          const canvas = canvases.current[ratio];
+          const scale = Math.max(canvas.width / image.width, canvas.height / image.height);
+          const w = canvas.width / scale, height = canvas.height / scale;
+          canvas.getContext('2d').drawImage(image, (image.width - w) * pos / 100, (image.height - height) * pos / 100, w, height, 0, 0, canvas.width, canvas.height);
+        }
+      }, [image, center]);
+      const apply = async () => {
+        const files = {};
+        for (const [ratio, canvas] of Object.entries(canvases.current)) {
+          if (!selected[ratio]) continue;
+          const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.94));
+          files[ratio] = new File([blob], '封面-' + ratio.replace(':','比') + '.jpg', { type: 'image/jpeg' });
+        }
+        onApply(files);
+      };
+      return h(Panel, { title: '检查封面裁切', hint: '移动滑块调整取景，仅替换勾选的画幅。', onClose: onCancel,
+        footer: [h('button', { key: 'cancel', className: 'lwb-plain-button', onClick: onCancel }, '取消'),
+          h('button', { key: 'save', className: 'lwb-primary-button', disabled: !Object.values(selected).some(Boolean), onClick: apply }, '使用所选封面')] },
+        h('div', { className: 'ap-fields' }, Object.entries({ '16:9': 1920, '4:3': 1440, '3:4': 1080 }).map(([ratio, width]) =>
+          h('div', { className: 'ap-field', key: ratio },
+            h('label', null, h('input', { type: 'checkbox', checked: selected[ratio], onChange: e => setSelected({ ...selected, [ratio]: e.target.checked }) }), ratio),
+            h('canvas', { width, height: ratio === '3:4' ? 1440 : 1080, ref: node => { canvases.current[ratio] = node; }, style: { width: '100%', borderRadius: 6 } }),
+            h('input', { type: 'range', 'aria-label': ratio + ' 裁切位置', min: 0, max: 100, value: center[ratio], onChange: e => setCenter({ ...center, [ratio]: Number(e.target.value) }) })))));
+    }
+
     function TokenInput({ value, hashtags, onChange, placeholder }) {
       const [raw, setRaw] = React.useState(null);
       return h('input', { className: 'ap-input', placeholder, value: raw ?? listToText(value),
@@ -343,6 +398,34 @@ window.__ModuleLoader__.load({
       const [folder, setFolder] = React.useState('');
       const [showFolder, setShowFolder] = React.useState(false);
       const [viewRun, setViewRun] = React.useState(null);
+      const coverInput = React.useRef(null);
+      const videoInput = React.useRef(null);
+      const [editingCover, setEditingCover] = React.useState(null);
+      const [movie, setMovie] = React.useState(null);
+      const [progress, setProgress] = React.useState('');
+      React.useEffect(() => () => { if (movie) URL.revokeObjectURL(movie); }, [movie]);
+      React.useEffect(() => () => editingCover?.close(), [editingCover]);
+      const chooseCover = async file => {
+        if (!file) return;
+        try { setEditingCover(await createImageBitmap(file)); } catch { setError('无法读取图片，请换一张封面。'); }
+      };
+      const applyFiles = async files => {
+        setEditingCover(null); setSaving('media'); setError('');
+        const covers = { ...draft.covers };
+        try {
+          for (const [kind, file] of Object.entries(files)) {
+            const path = await importFile(file, value => setProgress('导入 ' + file.name + ' · ' + value + '%'));
+            if (kind === 'video') {
+              setMovie(URL.createObjectURL(file));
+              patch({ video: { name: file.name, path, bytes: file.size } });
+            } else covers[kind] = path;
+          }
+          if (!files.video) patch({ covers });
+          setNote('已导入本机工作区，原件未改动。');
+        } catch (e) { setError(errorText(e)); }
+        finally { setSaving(''); setProgress(''); }
+      };
+
 
       React.useEffect(() => {
         if (query.value) { setDraft(query.value.task); setIssues(query.value.issues || []); setRuns(query.value.runs || []); }
@@ -493,7 +576,7 @@ window.__ModuleLoader__.load({
           h('input', {
             className: 'ap-input', value: draft.video?.path || '', placeholder: '/Users/你/Movies/这期视频.mp4',
             onChange: (event) => {
-              const path = event.target.value;
+              setMovie(null); const path = event.target.value;
               patch({ video: { ...draft.video, path, name: path.split('/').pop() || '' } });
             },
           }),
@@ -522,7 +605,10 @@ window.__ModuleLoader__.load({
             h('label', null, '话题（空格分隔）'),
             h(TokenInput, { hashtags: true, value: draft.copy.hashtags, placeholder: '#AI #科技', onChange: hashtags => patch({ copy: { ...draft.copy, hashtags } }) }))));
 
-      const stepCovers = h(Step, { key: 'covers', index: '3', title: '封面', hint: '请准备选中平台所需的画幅' },
+      const stepCovers = h(Step, { key: 'covers', index: '3', title: '封面', hint: '选一张图片调整三种画幅，或分别指定',
+        action: h('button', { className: 'lwb-plain-button', type: 'button', onClick: () => coverInput.current.click() }, '选择图片并裁切') },
+        h('input', { hidden: true, type: 'file', accept: 'image/png,image/jpeg,image/webp', ref: coverInput,
+          onChange: e => { void chooseCover(e.target.files[0]); e.target.value = ''; } }),
         h('div', { className: 'ap-fields' }, ['16:9', '4:3', '3:4'].map((ratio) => h('div', { key: ratio, className: 'ap-field' },
           h('label', null, h('span', null, ratio), h('span', { className: 'ap-count' }, draft.covers?.[ratio] ? '已选' : '缺')),
           h('input', {
@@ -652,6 +738,8 @@ window.__ModuleLoader__.load({
         draft.instruction && h('p', { className: 'ap-note' }, '原始要求 · ' + draft.instruction + '。请逐项核对平台和时间，未识别的要求需手动设置。'),
         h('fieldset', { disabled: Boolean(saving || live), style: { display: 'grid', gap: 16, minWidth: 0, margin: 0, padding: 0, border: 0 } },
           stepVideo, stepCopy, stepCovers, stepPlatforms, stepDiff),
+        editingCover && h(CoverEditor, { image: editingCover, onApply: applyFiles, onCancel: () => setEditingCover(null) }),
+        progress && h('p', { className: 'ap-note', role: 'status' }, progress),
         stepRuns,
         footer,
         confirm ? h(ConfirmPanel, { draft, plan: confirm, busy: Boolean(saving), onClose: () => setConfirm(false), onStart: () => void startTask() }) : null,

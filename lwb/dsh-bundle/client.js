@@ -2031,6 +2031,16 @@ window.__ModuleLoader__.load({
       const [editor, setEditor] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
       const [limit, setLimit] = React.useState(10);
+      const [suggestion, setSuggestion] = React.useState(null);
+      const [includeTitles, setIncludeTitles] = React.useState(false);
+      const propose = async () => {
+        setBusy(true); setError(''); setNotice('');
+        try {
+          const answer = await packOperation('studioSuggest', { prompt, includeTitles });
+          setSuggestion({ ...answer, instruction: prompt });
+        } catch (e) { setError(e.message); }
+        finally { setBusy(false); }
+      };
       const ticket = React.useRef(0);
       const reload = React.useCallback(async () => {
         const n = ++ticket.current;
@@ -2058,7 +2068,7 @@ window.__ModuleLoader__.load({
         setBusy(true); setError('');
         try {
           const result = await packOperation('studioChange', { revision: data.revision, ...request });
-          setEditor(null); setNotice(''); setPrompt(''); setQuery(''); setTab('全部');
+          setEditor(null); setSuggestion(null); setNotice(''); setPrompt(''); setQuery(''); setTab('全部');
           if (request.op === 'handoff') open(request.to, result.menu, result.id);
           else await reload();
         } catch (e) { setError(e.message); }
@@ -2067,7 +2077,7 @@ window.__ModuleLoader__.load({
       if (!data) return h('div', { className: 'studio-info' }, error || '正在读取工作室…', error && btn('重试', reload));
       const actions = data.sources.flatMap(source => source.actions.map(action => ({ ...action, to: source.id })));
       const items = [
-        ...data.briefs.map(row => ({ ...row, from: 'studio', type: 'idea', name: row.series || '灵感', status: row.archived ? '已归档' : '待策划' })),
+        ...data.briefs.map(row => ({ ...row, from: 'studio', type: 'idea', name: row.series || '灵感', status: row.archived ? '已归档' : row.day ? '计划 ' + row.day : '待策划' })),
         ...data.sources.flatMap(source => source.rows.map(row => ({ ...row, from: source.id, name: source.name }))),
       ].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
       const tabs = { '全部': () => true, '灵感与选题': row => row.type === 'idea', '制作': row => ['project','experiment','running'].includes(row.type), '成片': row => row.type === 'video', '发布': row => row.type === 'distribution', '归档': row => row.archived };
@@ -2102,7 +2112,7 @@ window.__ModuleLoader__.load({
         setEditor({ op: 'brief', title: text.slice(0, 160), note: text.length > 160 ? text : '' });
       };
       const field = (key, label, max, multi = false) => h('label', { className: 'studio-field', key }, label,
-        h(multi ? 'textarea' : 'input', { className: 'lwb-input', maxLength: max, value: editor[key] || '',
+        h(multi ? 'textarea' : 'input', { className: 'lwb-input', type: key === 'day' ? 'date' : undefined, maxLength: max, value: editor[key] || '',
           onChange: e => setEditor({ ...editor, [key]: e.target.value }) }));
       const profile = editor?.op === 'profile';
       const heading = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
@@ -2118,7 +2128,7 @@ window.__ModuleLoader__.load({
               row.note && h('p', null, row.note),
               linked.map(link => btn(link.label + ' · ' + link.result.title, () => open(link.to, link.result.menu, link.result.id), false, { key: link.key })))),
           h('div', { className: 'studio-line' },
-            local ? btn('编辑', () => setEditor({ op: 'brief', id: row.id, title: row.title, note: row.note, series: row.series })) :
+            local ? btn('编辑', () => setEditor({ op: 'brief', id: row.id, title: row.title, day: row.day, note: row.note, series: row.series })) :
               btn('打开', () => open(row.from, row.menu, row.id)),
             !row.archived && next.map(action => btn(action.label, () => invoke(row, action, row.type === 'video' ? prompt : ''), false, { key: action.to + action.key }))));
       };
@@ -2131,7 +2141,7 @@ window.__ModuleLoader__.load({
         editor ? h('section', { className: 'studio-composer' },
           h('h2', null, profile ? '创作偏好' : editor.id ? '编辑内容' : '记下一个想法'),
           profile ? [field('name', '怎么称呼你', 60), field('audience', '目标观众', 300), field('style', '写稿偏好 · 加入待写稿时带入', 500, true)] :
-            [field('title', '内容标题', 160), field('series', '系列（可选）', 80), field('note', '想法、参考资料或制作要求', 4000, true)],
+            [field('title', '内容标题', 160), field('series', '系列（可选）', 80), field('day', '计划创作日期（可选）', 10), field('note', '想法、参考资料或制作要求', 4000, true)],
           h('div', { className: 'studio-line' }, btn('保存', () => change(editor), true), btn('取消', () => setEditor(null)),
             editor.id && btn(tab === '归档' ? '恢复内容' : '归档', () => change({ op: 'archive', id: editor.id })))) :
           h('section', { className: 'studio-composer' },
@@ -2139,7 +2149,18 @@ window.__ModuleLoader__.load({
               'aria-label': '工作室指令', onChange: e => setPrompt(e.target.value),
               onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); ask(); } } }),
             h('div', { className: 'studio-head' }, h('span', { className: 'studio-date' }, '本地快捷指令 · 只准备草稿，发布前另行确认'),
-              h('div', { className: 'studio-line' }, btn('AI 对话', () => showConversation()), btn('继续  ↗', ask, true, { disabled: busy || !prompt.trim() })))) ,
+              h('div', { className: 'studio-line' }, btn('AI 策划', () => setSuggestion({ consent: true }), false, { disabled: busy || !prompt.trim() }), btn('继续  ↗', ask, true, { disabled: busy || !prompt.trim() })))) ,
+        suggestion && h('section', { className: 'studio-composer' },
+          h('h2', null, suggestion.consent ? '使用场景模型制定内容计划' : 'AI 建议'),
+          suggestion.consent ? h(React.Fragment, null,
+            h('p', null, '将把本次文字和创作偏好发送给场景模型，按所选服务计费。只返回建议，不执行发布或排期。'),
+            h('label', { className: 'studio-line' }, h('input', { type: 'checkbox', checked: includeTitles, onChange: e => setIncludeTitles(e.target.checked) }), '附上最近 12 项的标题和状态，匹配可接续的工作'),
+            h('div', { className: 'studio-line' }, btn(busy ? '正在规划…' : '生成方案', propose, true), btn('取消', () => setSuggestion(null)))) :
+            h(React.Fragment, null, h('p', null, suggestion.summary),
+              suggestion.choice && btn(suggestion.choice.label + ' · ' + suggestion.choice.title, () => change({ ...suggestion.choice, op: 'handoff', instruction: suggestion.instruction }), true),
+              suggestion.ideas.map((idea, index) => h('article', { key: index, className: 'studio-detail' },
+                h('strong', null, [idea.day, idea.title].filter(Boolean).join(' · ')), h('p', null, idea.note))),
+              h('div', { className: 'studio-line' }, suggestion.ideas.length > 0 && btn('保存为创作计划', () => change({ op: 'plan', ideas: suggestion.ideas }), true), btn('关闭', () => setSuggestion(null))))),
         notice && h('div', { role: 'status', className: 'studio-info' }, notice),
         h('div', { className: 'studio-layout' },
           h('section', { className: 'studio-stack' },

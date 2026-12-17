@@ -2,6 +2,7 @@ import { deliveryForStudio } from './spoken-video-publish-host.mjs'
 
 export function spokenStudio(projects) {
   return {
+    planner: true,
     async list(ctx) {
       return (await projects.list(ctx)).map(item => ({
         id: item.id, title: item.title, version: item.revision, updatedAt: item.updatedAt,

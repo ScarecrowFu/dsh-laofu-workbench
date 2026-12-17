@@ -40,7 +40,7 @@ export function recoverSpace(history, item) {
 }
 
 export class AutoPublishGateway extends LwbPackGateway {
-  static inject = ['autoPublishScope', 'autoPublishStore', 'autoPublishRuns', 'autoPublishEngine', 'autoPublishAdapter']
+  static inject = ['autoPublishInbox', 'autoPublishScope', 'autoPublishStore', 'autoPublishRuns', 'autoPublishEngine', 'autoPublishAdapter']
 
   constructor(ctx) {
     super(ctx, 'autoPublish', remotes)
@@ -77,6 +77,14 @@ export class AutoPublishGateway extends LwbPackGateway {
       for (const platform of PLATFORM_ORDER) options[platform] = this.ctx.autoPublishStore.optionsFor(platform)
       return { task, runs, activeBatch: this.ctx.autoPublishEngine.batch?.id === id, issues: issuesOf(task), options }
     })
+  }
+
+  beginMedia(request) {
+    return this.ctx.autoPublishScope.request(() => this.ctx.autoPublishInbox.begin(request))
+  }
+
+  putMedia(request) {
+    return this.ctx.autoPublishScope.request(() => this.ctx.autoPublishInbox.part(request))
   }
 
   async createTask() {
@@ -275,7 +283,7 @@ export class AutoPublishGateway extends LwbPackGateway {
 }
 
 const remotes = declareRemotes(AutoPublishGateway.prototype, [
-  'overview', 'task', 'createTask', 'saveTask', 'deleteTask', 'fillFromFolder', 'adaptTask',
+  'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'deleteTask', 'fillFromFolder', 'adaptTask',
   'previewTask', 'startTask', 'cancelTask', 'run',
   'accounts', 'saveAccounts', 'browserStatus',
 ])
