@@ -182,3 +182,8 @@
 - 测试与 UI：gateway 测试先确认再排除，再清空 → `cleared=1, total=0`，随后对账的 `confirmed/rejected` 均为 0；隔离 scratch UI 实测先有 1 条确认（已确认 1）→ 点「清空人工判断」→ 对话框点「清空」→「已清空人工判断：1 条」「已确认 0」；状态文件 links 为空、`内容映射.csv` 逐字未变；390×844 无溢出、无 pageerror。
 - 新增用户指南 [receipt-reconciliation.md](receipt-reconciliation.md)，把台账 → 对账状态 → 确认/排除/清空 → 导出/导入/CSV → 限制写在一处；指南明确仍未自动应用。
 - **仍未完成**：清空与人工判断都局限在账号复盘 state；没有自动应用/统计回写，也没有真实复盘项目验证。
+
+
+## 两个阻塞平台的只读复查 · 2026-12-17 23:45
+
+用默认 ego 档案对视频号、YouTube 重跑了只读 `checkIdentity` 探测（脚本 `.tooling/identity-real/probe.mjs`，只读）：**视频号**仍为 `login_required`（URL 在登录页，0 个候选）；**YouTube**仍为 `unavailable`（`ERR_CONNECTION_RESET`）。与 `ed0a128` 时状态一致；没有新的真实账号/真实网络证据，也没有做任何提交或上传。下一步需要用户重新登录视频号、恢复 YouTube 网络并配置频道地址；详见 [NEXT_REAL_CHECKS.md](NEXT_REAL_CHECKS.md)。
