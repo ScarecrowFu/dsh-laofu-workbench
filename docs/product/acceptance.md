@@ -134,8 +134,8 @@
 - `auto_publish_list({})`：工具返回 `count=1, total=1, tasks=1`（scratch 中 1 条合成任务），并把任务/回执摘要回给模型；随后 mock 成功响应给出结束文本。
 - `auto_publish_inspect({taskId: <scratch task>})`：工具返回 `status=ok`、task 与 3 条 runs 的详细回执；没有提交、没有改回执。
 - `auto_publish_prepare_draft({instruction: "发到B站，立即发布"})`：scratch 工作室没有可发布成片，真实工具返回 `status=no_video`、0 个候选，未创建草稿、未提交；该失败结果被模型正确接收。成功准备草稿的路径仍只由既有单测/工作室后端测试覆盖。
-- **自动化**：`0012dcc` 把这条路径做成 `lwb/upgrade/session-smoke.mjs`，`npm run test:session` 可独立运行，也已接入 `npm run test:integration`。脚本在全新临时产品根启动隔离 Host 与随机端口 mock，加载 auto-publish，经真实 `session/create`→`selectModel`→`prompt` 断言：首请求向模型提供 35 个工具（含三个 auto-publish 工具）、会话出现 `auto_publish_list` 的 tool/call 与 tool/result、全新根返回 `count=0,total=0,tasks=[]` 与 hint、最后收到脚本化的成功文本。
-- **仍未验证**：真实模型 provider 的会话质量、模型是否会在自然提示下选择正确工具、真实多轮工具选择；`prepare_draft` 在会话中的成功草稿生成；没有真实公开投稿或扣费。手工 3 会话数据都在 `.tooling/model-session-e2e` 隔离根，模型服务已关闭。
+- **自动化（0012dcc、f81aeda）**：`lwb/upgrade/session-smoke.mjs`，`npm run test:session` 可独立运行，也已接入 `npm run test:integration`。脚本在全新临时产品根启动隔离 Host 与随机端口 mock，加载 auto-publish，经真实 `session/create`→`selectModel`→`prompt` 断言：首请求向模型提供 35 个工具（含三个 auto-publish 工具）、会话出现 `auto_publish_list` 的 tool/call 与 tool/result、全新根返回 `count=0,total=0,tasks=[]` 与 hint、最后收到脚本化的成功文本。`f81aeda` 又加载 spoken-video、用 `SpokenVideoProjectStore` 在临时根推进一条合成已质检成片（1 KB 占位 mp4），重启同端口 mock 发出 `auto_publish_prepare_draft` 调用并断言：studio 出现该 video 候选；工具返回 `draft_ready`、video.from=spoken-video、B站对应，创建 1 条未提交草稿（tasks 0→1、runs=0、batch=null，仍有缺 4:3 封面 blocker）；没有新建 run/上传/提交。
+- **仍未验证**：真实模型 provider 的会话质量、模型是否会在自然提示下选择正确工具、真实多轮工具选择；真实成片（非合成占位）的成功草稿生成；没有真实公开投稿或扣费。手工 3 会话数据都在 `.tooling/model-session-e2e` 隔离根，模型服务已关闭。
 
 
 ## 对账对照 CSV 导出 · 2026-12-17 00:30
