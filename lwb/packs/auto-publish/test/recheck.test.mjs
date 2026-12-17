@@ -171,7 +171,7 @@ test('a stale identity record is allowed because the verify driver runs the live
 })
 
 test('only calibrated platforms, submitted-looking runs and non-rehearsals can be rechecked', async t => {
-  assert.deepEqual([...RECHECK_PLATFORMS], ['bilibili', 'douyin'])
+  assert.deepEqual([...RECHECK_PLATFORMS], ['bilibili', 'douyin', 'kuaishou'])
   const env = await setup(t)
   await assert.rejects(env.rechecker.recheck('missing'), /ENOENT|no such file|not found/i)
   assert.equal(env.calls.length, 0)

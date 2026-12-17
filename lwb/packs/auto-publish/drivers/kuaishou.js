@@ -1012,6 +1012,68 @@ async function verifyManage(page, titleHead) {
   return card;
 }
 
+/**
+ * 只读复查：按原运行的标题 + 提交窗口匹配作品管理卡片。快手卡片明确给出
+ * 状态（已发布/审核中/待发布/未通过）与日期（含定时时间），不用作品 ID。
+ */
+async function verifyManaged(page, options = {}) {
+  const windowFrom = options.window?.fromMs ?? null;
+  const windowTo = options.window?.toMs ?? null;
+  await page.goto(KS.manage, { timeout: 90000 });
+  await page.waitForTimeout(4500);
+  await waitFor(page, "快手作品卡片", () => document.querySelectorAll(".video-item").length > 0, { timeout: 30000, interval: 1000 }).catch(() => {});
+  const info = await page.evaluate(({ wantTitle, windowFrom, windowTo }) => {
+    const norm = (s) => String(s || "").replace(/\s+/g, "");
+    const wanted = norm(wantTitle).slice(0, 12);
+    const items = [...document.querySelectorAll(".video-item")];
+    const parseDate = (text) => {
+      const m = String(text || "").match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s*(\d{1,2}):(\d{2})/);
+      if (!m) return { label: null, epoch: null };
+      return { label: m[0], epoch: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() };
+    };
+    const read = (c) => {
+      const rawText = c.innerText || "";
+      const text = rawText.replace(/\s+/g, " ").trim();
+      const titleEl = c.querySelector(".video-item__detail__row__title") || c.querySelector('[class*="title"]');
+      const title = ((titleEl ? titleEl.innerText : rawText.split("\n")[0] || "") || "").trim();
+      const status = ((c.querySelector(".video-item__detail__row__status") || {}).innerText || "").trim() || null;
+      const date = ((c.querySelector(".video-item__detail__row__date") || {}).innerText || "").trim() || null;
+      const parsed = parseDate(date || text);
+      return { title, status, date, epoch: parsed.epoch, dateLabel: parsed.label, text: text.slice(0, 500) };
+    };
+    const all = items.map(read);
+    const byTitle = all.filter((c) => c.title && norm(c.title).includes(wanted));
+    const inWindow = byTitle.filter((c) => c.epoch !== null &&
+      (windowFrom === null || c.epoch >= windowFrom) &&
+      (windowTo === null || c.epoch <= windowTo));
+    let hit = null;
+    let matchedBy = null;
+    let ambiguous = false;
+    if (inWindow.length === 1) { hit = inWindow[0]; matchedBy = "title-window"; }
+    else if (inWindow.length > 1) { hit = inWindow[0]; matchedBy = "title-window-ambiguous"; ambiguous = true; }
+    else if (byTitle.length) { matchedBy = "title-stale"; }
+    return {
+      found: hit, matchedBy, ambiguous, sameTitleCount: byTitle.length,
+      total: all.length, listedTitles: all.slice(0, 3).map((c) => c.title),
+    };
+  }, { wantTitle: INPUT.title, windowFrom, windowTo });
+  if (info.found) {
+    log("  作品卡片", JSON.stringify({ status: info.found.status, date: info.found.date }));
+    if (info.matchedBy !== "title-window") log("  ⚠️  没有唯一命中本次复核窗口，不能当作本次回执");
+  } else {
+    log("  作品卡片 (列表前三)", JSON.stringify(info.listedTitles));
+  }
+  const hit = info.found && info.matchedBy === "title-window" ? info.found : null;
+  return {
+    card: hit ? { status: hit.status, date: hit.date, total: info.total } : null,
+    cardFresh: info.matchedBy === "title-window",
+    matchedBy: info.matchedBy,
+    ambiguous: info.ambiguous === true,
+    sameTitleCount: info.sameTitleCount,
+    count: info.total,
+  };
+}
+
 /** 关掉浏览器空间（不留给用户，避免每跑一次多一个 space） */
 async function closeSpace(task) {
   try {
@@ -1033,7 +1095,10 @@ async function main() {
   const SPACE_ID = INPUT.spaceId || null;
   const entry = SPACE_ID === null ? undefined : (await listTaskSpaces()).find((s) => s.id === SPACE_ID);
   const task = !entry
-    ? await taskSpace("kuaishou publish " + (INPUT.title || "").slice(0, 12), INPUT.profileId ? { profileId: INPUT.profileId } : {})
+    ? await taskSpace(INPUT.verifyOnly
+      ? ("kuaishou verify " + (INPUT.title || "").slice(0, 16)).trim()
+      : ("kuaishou publish " + (INPUT.title || "").slice(0, 12)).trim(),
+      INPUT.profileId ? { profileId: INPUT.profileId } : {})
     : entry.ownership === "user"
       ? await claimTaskSpace(SPACE_ID)
       : entry.ownership === "agentDelegatedToUser"
@@ -1043,6 +1108,25 @@ async function main() {
   const pages = await task.pages();
   const page = pages[0] || (await task.adopt((await task.tabs())[0].page));
   log(`SPACE ${task.spaceId} page=${page.label}`);
+
+  if (INPUT.verifyOnly) {
+    try {
+      // 只读复查：先实时核对账号，再仅打开作品管理列表。
+      if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
+      const info = await verifyManaged(page, { window: INPUT.verifyWindow || null });
+      const payload = {
+        platform: "kuaishou", title: INPUT.title, manageUrl: KS.manage,
+        card: info.card, cardFresh: info.cardFresh, matchedBy: info.matchedBy, ambiguous: info.ambiguous,
+        sameTitleCount: info.sameTitleCount, totalCount: info.count,
+        unverified: !info.card || info.ambiguous, verifyOnly: true,
+        note: info.ambiguous ? "快手作品管理有多张同标题卡片落在复核窗口内，不能确认是哪一张。" : null,
+      };
+      console.log("VERIFY " + JSON.stringify(payload));
+    } finally {
+      await closeSpace(task);
+    }
+    return;
+  }
 
   const result = {
     platform: "kuaishou",

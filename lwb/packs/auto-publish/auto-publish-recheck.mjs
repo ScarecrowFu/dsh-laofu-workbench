@@ -8,17 +8,17 @@
  * a weaker result, and failures are recorded as failed checks rather than as
  * proof that nothing was submitted.
  *
- * Bilibili (BV id + `.pubdate.is-success`) and Douyin (title + publication
- * window; no work id in the manage DOM) are calibrated. Other platforms still
- * use the manual "去平台核实 / 更新回执" path until their manage pages are
- * calibrated.
+ * Bilibili (BV id + `.pubdate.is-success`), Douyin (title + time window; no
+ * work id in the manage DOM) and Kuaishou (title + time window with explicit
+ * status/date) are calibrated. Other platforms still use the manual "去平台
+ * 核实 / 更新回执" path until their manage pages are calibrated.
  */
 import { PLATFORMS } from './auto-publish-constraints.mjs'
 import { identityGate } from './auto-publish-identity.mjs'
 import { buildDriverInput, withInput } from './auto-publish-drivers.mjs'
 import { classifyReceipt } from './auto-publish-receipts.mjs'
 
-export const RECHECK_PLATFORMS = Object.freeze(['bilibili', 'douyin'])
+export const RECHECK_PLATFORMS = Object.freeze(['bilibili', 'douyin', 'kuaishou'])
 // A person's explicit "not found / rejected" decision is not overwritten by a
 // list readback that simply didn't see the card this time.
 const DECIDED_STATES = new Set(['not_found', 'rejected'])
