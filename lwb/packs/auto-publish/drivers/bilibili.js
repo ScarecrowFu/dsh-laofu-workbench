@@ -1632,7 +1632,11 @@ async function submit(page) {
  * 11. 到内容管理页核对
  * ------------------------------------------------------------------ */
 
-async function verifyManage(page) {
+async function verifyManage(page, options = {}) {
+  const sinceMin = Number.isFinite(options.sinceMin) ? options.sinceMin : 10;
+  const windowFrom = options.window?.fromMs ?? null;
+  const windowTo = options.window?.toMs ?? null;
+  const wantedWorkId = options.workId ? String(options.workId) : null;
   log("STEP 到内容管理核对");
   await page.goto(BILI.manage, { timeout: 60000 });
   await page.waitForTimeout(ri(3000, 4000));
@@ -1643,7 +1647,8 @@ async function verifyManage(page) {
   // ⚠️ 只按标题匹配会撞上同名的旧稿（EP11 就撞到 11月30日那条同名测评，
   //    卡片读出来是旧稿的创建时间，误判成「没发出去」）。
   //    所以再叠一条时间条件：只认「刚投出去」的那张卡，用投递前后几分钟做窗口。
-  const info = await page.evaluate(({ wantTitle, sinceMin }) => {
+  //    Delayed recheck passes the original submission window, or a known BV id.
+  const info = await page.evaluate(({ wantTitle, sinceMin, windowFrom, windowTo, wantedWorkId }) => {
     const cards = [...document.querySelectorAll(".article-card")];
     const norm = (s) => (s || "").replace(/\s+/g, "");
     const wanted = norm(wantTitle).slice(0, 12);
@@ -1653,23 +1658,64 @@ async function verifyManage(page) {
       return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime();
     };
     const cutoff = Date.now() - sinceMin * 60000;
-    const read = (c) => ({
-      title: ((c.querySelector(".meta-title .name") || {}).innerText || "").trim(),
-      createdAt: ((c.querySelector(".pubdate .date") || {}).innerText || "").trim(),
-      statusTag: ((c.querySelector(".status-tag") || {}).innerText || "").trim() || null,
-      statusText: ((c.querySelector(".text-content") || {}).innerText || "").trim() || null,
-    });
+    const read = (c) => {
+      const links = [...c.querySelectorAll("a[href]")].map((a) => a.getAttribute("href") || "");
+      const href = links.find((v) => /BV[0-9A-Za-z]+/u.test(v)) || "";
+      const bv = (href.match(/BV[0-9A-Za-z]+/u) || [null])[0];
+      const pub = c.querySelector(".pubdate");
+      const pubdateClass = pub ? String(pub.className || "") : "";
+      const legacyText = ((c.querySelector(".text-content") || {}).innerText || "").trim();
+      const infoText = ((c.querySelector(".status-info") || {}).innerText || "").trim();
+      const success = /(?:^|\s)is-success(?:\s|$)/u.test(pubdateClass);
+      const statusTag = ((c.querySelector(".status-tag") || {}).innerText || "").trim() || null;
+      return {
+        title: ((c.querySelector(".meta-title .name") || {}).innerText || "").trim(),
+        createdAt: ((c.querySelector(".pubdate .date") || {}).innerText || "").trim(),
+        statusTag,
+        // Current B站 layout exposes a successful publication as `.pubdate.is-success`;
+        // older layout used `.text-content`. Keep reading both.
+        // Do not let the date's success class overwrite a scheduled/reviewing
+        // status tag; only use it when no explicit status was shown.
+        statusText: legacyText || infoText || (success && !statusTag ? "已发布" : null),
+        pubdateClass: pubdateClass || null,
+        ...(bv ? { workId: bv, url: "https://www.bilibili.com/video/" + bv + "/" } : {}),
+      };
+    };
     const byTitle = cards.filter((c) => {
       const t = c.querySelector(".meta-title .name");
       return t && norm(t.innerText).includes(wanted);
     });
-    // 优先取最近 X 分钟内创建的；没有就退回标题命中的第一张（并标注 stale）
-    const fresh = byTitle.find((c) => {
+    const inRunWindow = (c) => {
       const ts = parseCn(read(c).createdAt);
-      return ts !== null && ts >= cutoff;
-    });
-    const hit = fresh || byTitle[0] || null;
-    const isFresh = !!fresh;
+      if (ts === null) return false;
+      if (windowFrom !== null && ts < windowFrom) return false;
+      if (windowTo !== null && ts > windowTo) return false;
+      return true;
+    };
+    let hit = null;
+    let matchedBy = null;
+    let ambiguous = false;
+    let workIdMatches = 0;
+    if (wantedWorkId) {
+      const same = cards.filter((c) => read(c).workId === wantedWorkId);
+      workIdMatches = same.length;
+      hit = same[0] || null;
+      matchedBy = hit ? "workId" : "workId-miss";
+    } else if (windowFrom !== null || windowTo !== null) {
+      const inWindow = byTitle.filter(inRunWindow);
+      if (inWindow.length === 1) { hit = inWindow[0]; matchedBy = "title-window"; }
+      else if (inWindow.length > 1) { hit = inWindow[0]; matchedBy = "title-window-ambiguous"; ambiguous = true; }
+      else { hit = byTitle[0] || null; matchedBy = hit ? "title-stale" : null; }
+    } else {
+      const fresh = byTitle.filter((c) => {
+        const ts = parseCn(read(c).createdAt);
+        return ts !== null && ts >= cutoff;
+      });
+      hit = fresh[0] || byTitle[0] || null;
+      matchedBy = fresh.length ? "title-fresh" : hit ? "title-stale" : null;
+      ambiguous = fresh.length > 1;
+    }
+    const isFresh = matchedBy === "workId" || matchedBy === "title-window" || matchedBy === "title-fresh";
     return {
       total: (() => {
         const m = (document.body.innerText || "").match(/全部稿件\s*(\d+)/);
@@ -1677,19 +1723,23 @@ async function verifyManage(page) {
       })(),
       found: hit ? read(hit) : null,
       isFresh,
+      matchedBy,
+      ambiguous,
+      workIdMatches,
       sameTitleCount: byTitle.length,
       firstThree: cards.slice(0, 3).map(read),
     };
-  }, { wantTitle: TITLE, sinceMin: 10 });
+  }, { wantTitle: TITLE, sinceMin, windowFrom, windowTo, wantedWorkId });
 
   if (info.found) {
     log("  稿件卡片", JSON.stringify(info.found));
     if (!info.isFresh) {
       log(
-        `  ⚠️  这张卡不是刚投出去的（同标题共 ${info.sameTitleCount} 条）——` +
-          "列表可能有延迟，以「全部稿件」总数变化和编辑页为准"
+        `  ⚠️  没有命中本次复核窗口（同标题共 ${info.sameTitleCount} 条，匹配 ${info.matchedBy || "无"}）——` +
+          "列表可能有延迟，或匹配的是旧稿，以「全部稿件」总数变化和编辑页为准"
       );
     }
+    if (info.ambiguous) log("  ⚠️  有多张同标题卡片落在复核窗口内，不能确认是哪一张。");
     if (SCHEDULE && info.found.statusTag === "定时发布") {
       log("  定时标签", info.found.statusTag, info.found.statusText);
     }
@@ -1701,7 +1751,11 @@ async function verifyManage(page) {
     card: info.found ? JSON.stringify(info.found) : null,
     cardInfo: info.found,
     cardFresh: info.isFresh,
+    matchedBy: info.matchedBy,
+    ambiguous: info.ambiguous === true,
     sameTitleCount: info.sameTitleCount,
+    workId: info.found?.workId || null,
+    url: info.found?.url || null,
     listed: info.firstThree,
     count: info.total,
   };
@@ -1738,13 +1792,47 @@ async function main() {
   const epTag = [INPUT.episode || "", (VIDEO || "").split("/").pop() || ""]
     .filter(Boolean)
     .join(" ");
-  const spaceName = ("bilibili publish " + epTag + " " + (TITLE || "").slice(0, 12)).trim();
+  const spaceName = INPUT.verifyOnly
+    ? ("bilibili verify " + (TITLE || "").slice(0, 16)).trim()
+    : ("bilibili publish " + epTag + " " + (TITLE || "").slice(0, 12)).trim();
   const task = await taskSpace(spaceName, INPUT.profileId ? { profileId: INPUT.profileId } : {});
   log("TaskSpace", task.spaceId, "ownership:", task.ownership);
 
   let page = null;
   let step = "初始化";
   try {
+    if (INPUT.verifyOnly) {
+      // 只读复查：不进入投稿页、不上传、不点提交，只看内容管理列表。
+      step = "核对";
+      if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
+      page = (await task.pages())[0] || await task.newPage();
+      const verify = await verifyManage(page, {
+        window: INPUT.verifyWindow || null,
+        workId: INPUT.verifyWorkId || null,
+      });
+      const ambiguous = verify.ambiguous === true;
+      const payload = {
+        platform: "bilibili",
+        title: TITLE,
+        manageUrl: BILI.manage,
+        card: verify.card,
+        cardInfo: verify.cardInfo,
+        cardFresh: verify.cardFresh,
+        sameTitleCount: verify.sameTitleCount,
+        totalCount: verify.count,
+        matchedBy: verify.matchedBy || null,
+        workId: verify.workId || null,
+        url: verify.url || null,
+        ambiguous,
+        unverified: !verify.cardInfo || verify.cardFresh === false || ambiguous,
+        verifyOnly: true,
+        note: ambiguous ? "B站内容管理有多张同标题卡片落在复核窗口内，不能确认是哪一张。" : null,
+      };
+      console.log("VERIFY " + JSON.stringify(payload));
+      await closeSpace(task);
+      return payload;
+    }
+
     step = "打开投稿页";
     page = await openUploadPage(task, task.spaceId);
 
@@ -1834,7 +1922,7 @@ async function main() {
       verify = await verifyManage(page);
     }
     const cardInfo = verify.cardInfo || null;
-    const unverified = submitResult !== "skipped" && (!cardInfo || verify.cardFresh === false);
+    const unverified = submitResult !== "skipped" && (!cardInfo || verify.cardFresh === false || verify.ambiguous === true);
     const statusText = cardInfo?.statusText || "";
     const scheduleHit = statusText.match(/(\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2})|(\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2})/u);
     const scheduledLabel = SCHEDULE && scheduleHit ? scheduleHit[0] : null;
@@ -1866,6 +1954,8 @@ async function main() {
       manageUrl: BILI.manage,
       card: verify.card,
       cardInfo: verify.cardInfo,
+      workId: verify.workId || cardInfo?.workId || null,
+      url: verify.url || cardInfo?.url || null,
       totalCount: verify.count,
       unverified,
       scheduledLabel,

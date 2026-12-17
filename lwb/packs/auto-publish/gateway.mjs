@@ -166,7 +166,7 @@ async function recordBlocked(ctx, task, item, mode, gate, batchId, authorization
 
 export class AutoPublishGateway extends LwbPackGateway {
   static inject = ['autoPublishInbox', 'autoPublishScope', 'autoPublishStore', 'autoPublishRuns',
-    'autoPublishBatches', 'autoPublishEngine', 'autoPublishAdapter', 'autoPublishIdentity']
+    'autoPublishBatches', 'autoPublishEngine', 'autoPublishAdapter', 'autoPublishIdentity', 'autoPublishRecheck']
 
   constructor(ctx) {
     super(ctx, 'autoPublish', remotes)
@@ -603,11 +603,20 @@ export class AutoPublishGateway extends LwbPackGateway {
       return { run: withReceiptView(saved, nowMs()) }
     })
   }
+
+  /** One read-only platform list check; never a retry or a second submission. */
+  async recheckReceipt(request) {
+    return this.ctx.autoPublishScope.request(async () => {
+      const runId = text(request?.runId || request?.id, '记录标识')
+      const result = await this.ctx.autoPublishRecheck.recheck(runId)
+      return { run: withReceiptView(result.run, nowMs()), verify: result.verify || null }
+    })
+  }
 }
 
 const remotes = declareRemotes(AutoPublishGateway.prototype, [
   'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'deleteTask', 'fillFromFolder', 'adaptTask',
-  'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'checkIdentity',
+  'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'recheckReceipt', 'checkIdentity',
   'accounts', 'saveAccounts', 'browserStatus',
 ])
 

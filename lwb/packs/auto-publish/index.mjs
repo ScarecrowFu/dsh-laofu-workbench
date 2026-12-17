@@ -6,6 +6,7 @@ import AutoPublishGateway from './gateway.mjs'
 import { AutoPublishStore } from './auto-publish-store.mjs'
 import { AutoPublishRunStore, PublishEngine } from './auto-publish-runs.mjs'
 import { AutoPublishBatchStore } from './auto-publish-batches.mjs'
+import { ReceiptRechecker } from './auto-publish-recheck.mjs'
 import { readDriverSource } from './auto-publish-drivers.mjs'
 import { createAdapter } from './auto-publish-adapt.mjs'
 import { contractOf } from './auto-publish-task.mjs'
@@ -61,6 +62,16 @@ export async function apply(ctx, config = {}) {
   ctx.provide('autoPublishRuns', runs)
   ctx.provide('autoPublishBatches', batches)
   ctx.provide('autoPublishEngine', engine)
+  // A delayed recheck reuses the same browser spawn seam and read-only drivers;
+  // it never starts a publish run and never touches the submit boundary.
+  const rechecker = new ReceiptRechecker({
+    runs,
+    loadTask: async (id) => contractOf(await store.getTask(id)),
+    loadAccounts: () => store.getAccounts(),
+    sourceFor: readDriverSource,
+    spawn: engine.spawn,
+  })
+  ctx.provide('autoPublishRecheck', rechecker)
   ctx.provide('autoPublishAdapter', createAdapter({ ctx, packId: manifest.id }))
   ctx.provide('autoPublishIdentity', {
     /** One read-only browser round. It never clicks, uploads or submits. */

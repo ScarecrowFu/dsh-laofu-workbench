@@ -871,6 +871,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('');
       const [editing, setEditing] = React.useState(false);
       const [savingReceipt, setSavingReceipt] = React.useState(false);
+      const [rechecking, setRechecking] = React.useState(false);
       const [form, setForm] = React.useState({ state: 'published', note: '', url: '', workId: '', scheduledFor: '', confirmed: false });
       const view = query.value;
       const run = view?.run;
@@ -884,6 +885,8 @@ window.__ModuleLoader__.load({
       const tone = receipt?.tone || runTone(run);
       const detail = receipt?.detail || run.failure?.message || runLine(run);
       const canEditReceipt = !ACTIVE.has(run.status) && Boolean(receipt);
+      const canRecheck = !ACTIVE.has(run.status) && run.platform === 'bilibili' && receipt?.canVerify === true &&
+        ['unverified', 'submitted', 'reviewing', 'scheduled'].includes(receipt?.state);
       const setField = (key, value) => setForm({ ...form, [key]: value });
       const saveReceipt = async () => {
         setSavingReceipt(true); setError('');
@@ -900,6 +903,14 @@ window.__ModuleLoader__.load({
           await query.reload(); onChanged?.();
         } catch (cause) { setError(errorText(cause)); }
         setSavingReceipt(false);
+      };
+      const recheckReceipt = async () => {
+        setRechecking(true); setError('');
+        try {
+          await api('recheckReceipt', { runId: run.id });
+          await query.reload(); onChanged?.();
+        } catch (cause) { setError(errorText(cause)); }
+        setRechecking(false);
       };
       const lines = (view.log || []).map((event) => {
         if (event.type === 'stage') return `STAGE ${event.name}`;
@@ -948,6 +959,8 @@ window.__ModuleLoader__.load({
         footer: [
           h('small', { key: 's' }, `第 ${run.round?.n || 0} 轮${run.round?.spaceId ? ` · 浏览器空间 ${run.round.spaceId}` : ''}`),
           h('div', { key: 'a', className: 'ap-row' },
+            canRecheck ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: rechecking, onClick: () => void recheckReceipt() },
+              rechecking ? '正在查平台…' : '重新查平台') : null,
             canEditReceipt ? h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setEditing(!editing) }, editing ? '收起回执' : '更新回执') : null,
             h('button', { type: 'button', className: 'lwb-plain-button', onClick: onClose }, '关闭')),
         ],
@@ -959,6 +972,9 @@ window.__ModuleLoader__.load({
         receipt?.observedAt ? h('span', { className: 'ap-faint' }, '检测于 ' + fmt(receipt.observedAt)) : null,
         manageUrl ? h('a', { className: 'lwb-plain-button', href: manageUrl, target: '_blank', rel: 'noreferrer' }, '去平台核实') : null),
       detail ? h('p', { className: receipt?.tone === 'warm' || receipt?.tone === 'bad' ? 'ap-note' : 'ap-muted' }, detail) : null,
+      run.lastVerify ? h('p', { className: run.lastVerify.ok ? 'ap-faint' : 'ap-note' },
+        '上次只读复查：' + fmt(run.lastVerify.at) + (run.lastVerify.message ? ' · ' + run.lastVerify.message : '')) : null,
+      canRecheck ? h('p', { className: 'ap-faint', style: { margin: 0 } }, '「重新查平台」只读打开 B站内容管理列表核对，不会上传或提交；结果会自动更新回执。') : null,
       receipt?.targetPassedUnverified ? h('p', { className: 'ap-error' }, '目标时间已经过了，但还没有平台确认公开的证据。请点「去平台核实」或更新回执；确认前不要重发。') : null,
       receipt?.needsVerification && receipt?.state === 'submitted' ? h('p', { className: 'ap-faint' }, '平台只确认已提交，没有确认公开。') : null,
       identity ? h('p', { className: 'ap-faint' }, '提交账号：' + (identity.actual || identity.expected || '—') + (identity.checkedAt ? ' · 核对于 ' + fmt(identity.checkedAt) : '')) : null,
