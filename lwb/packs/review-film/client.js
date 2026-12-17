@@ -116,6 +116,54 @@ window.__ModuleLoader__.load({
       return h('span', { className: 'rf-chip', 'data-tone': tone }, children);
     }
 
+    const FACT_STATUS = {
+      ok: { label: '事实一致', tone: 'green' },
+      mismatch: { label: '与事实不符', tone: 'red' },
+      'no-source': { label: '无事实来源', tone: 'orange' },
+      'needs-review': { label: '需人工确认', tone: 'orange' },
+      'no-number': { label: '无数字', tone: null },
+    };
+
+    function FactBadge({ status }) {
+      const meta = FACT_STATUS[status] || FACT_STATUS['needs-review'];
+      return h('span', { className: 'rf-chip', 'data-tone': meta.tone }, meta.label);
+    }
+
+    function factSummaryText(summary) {
+      if (!summary || !summary.numbered) return '稿件里还没有需要回查的数字。';
+      const parts = [`${summary.ok} 句一致`];
+      if (summary.mismatch) parts.push(`${summary.mismatch} 句与事实不符`);
+      if (summary.noSource) parts.push(`${summary.noSource} 句无事实来源`);
+      if (summary.needsReview) parts.push(`${summary.needsReview} 句需人工确认`);
+      return `逐句事实回查：${parts.join('，')}。`;
+    }
+
+    function factTone(summary) {
+      if (!summary) return 'green';
+      if (summary.mismatch) return 'red';
+      if (summary.noSource || summary.needsReview) return 'orange';
+      return 'green';
+    }
+
+    function FactIssueList({ rows, limit }) {
+      const issues = (rows || []).filter((row) => row.status !== 'ok' && row.status !== 'no-number');
+      if (!issues.length) return null;
+      const shown = limit ? issues.slice(0, limit) : issues;
+      return h('ul', { className: 'rf-check-list' }, shown.map((row) => h('li', {
+        key: row.stableId || row.index,
+        className: 'rf-check',
+        'data-status': row.status === 'mismatch' ? 'error' : 'warn',
+      },
+      h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+      h('div', { style: { display: 'grid', gap: 4 } },
+        h('div', { className: 'rf-inline' }, h(FactBadge, { status: row.status }), h('b', null, row.text)),
+        h('span', null, row.explanation),
+        row.provenance && row.provenance.source ? h('span', null, `手填来源：${row.provenance.source}`) : null,
+        (row.references || []).length
+          ? h('span', null, `引用：${row.references.map((ref) => `${ref.factKey} = ${ref.factValue}`).join('；')}`)
+          : null))));
+    }
+
     function Diagnostics({ items }) {
       if (!items || items.length === 0) return h('p', { className: 'rf-muted' }, '没有发现问题。');
       return h('ul', { className: 'rf-diagnostics' }, items.map((item, index) => h('li', {
@@ -242,6 +290,10 @@ window.__ModuleLoader__.load({
     function ScriptTab({ detail, plan, busy, onSave }) {
       const [text, setText] = React.useState(detail.script);
       const dirty = text !== detail.script;
+      const factCheck = plan.factCheck || { rows: [], summary: null };
+      const factSummary = factCheck.summary;
+      const factByLine = {};
+      for (const check of factCheck.rows || []) if (check.stableId) factByLine[check.stableId] = check;
       return h('div', { className: 'rf-split' },
         h('div', { className: 'rf-card' },
           h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
@@ -259,19 +311,35 @@ window.__ModuleLoader__.load({
             onChange: (event) => setText(event.target.value),
           })),
         h('div', { className: 'rf-card' },
-          h('h3', null, '句子'),
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, '句子'),
+            factSummary && factSummary.numbered
+              ? h(Chip, { tone: factTone(factSummary) }, factSummary.pass ? '事实已对齐' : '有数字待确认')
+              : null),
+          factSummary && factSummary.numbered
+            ? h('p', { className: 'rf-muted' }, factSummaryText(factSummary))
+            : null,
           plan.rows.length === 0
             ? h('p', { className: 'rf-muted' }, '保存后会在这里看到句子、稳定 ID 和数字标记。')
             : h('div', null, plan.chapters.map((chapter) => h('div', { key: chapter.index, style: { marginBottom: 12 } },
               h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
                 h('b', null, `${String(chapter.index + 1).padStart(2, '0')} ${chapter.name}`),
                 h('span', { className: 'rf-muted' }, `${chapter.lines} 句 · ${chapter.chars} 字`)),
-              plan.rows.filter((row) => row.chapterIndex === chapter.index).map((row) => h('div', { className: 'rf-row', key: row.stableId },
-                h('code', null, row.stableId),
-                h('div', null,
-                  h('p', null, row.sub),
-                  row.text !== row.sub ? h('p', { className: 'rf-row-sub' }, `朗读：${row.text}`) : null,
-                  row.hasNumber ? h('p', { className: 'rf-row-sub' }, '含数字，需核对来源') : null))))))));
+              plan.rows.filter((row) => row.chapterIndex === chapter.index).map((row) => {
+                const fact = factByLine[row.stableId];
+                return h('div', { className: 'rf-row', key: row.stableId },
+                  h('code', null, row.stableId),
+                  h('div', null,
+                    h('p', null, row.sub),
+                    row.text !== row.sub ? h('p', { className: 'rf-row-sub' }, `朗读：${row.text}`) : null,
+                    fact
+                      ? (fact.hasNumber
+                        ? h('p', { className: 'rf-row-sub', style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' } },
+                          h(FactBadge, { status: fact.status }),
+                          h('span', null, fact.explanation))
+                        : null)
+                      : row.hasNumber ? h('p', { className: 'rf-row-sub' }, '含数字，需核对来源') : null));
+              }))))));
     }
 
     function safeJson(text, fallback) {
@@ -294,6 +362,9 @@ window.__ModuleLoader__.load({
       const checks = plan.numberChecks || [];
       const numbers = plan.summary.numbers || { total: 0, statistical: 0, descriptive: 0, unresolved: 0 };
       const unresolved = checks.filter((check) => !check.resolved);
+      const factCheck = plan.factCheck || { rows: [], summary: null };
+      const factSummary = factCheck.summary;
+      const factIssues = (factCheck.rows || []).filter((row) => row.status !== 'ok' && row.status !== 'no-number');
       const dirty = text !== detail.facts;
       let parseError = '';
       try { JSON.parse(text); } catch (error) { parseError = error.message; }
@@ -370,6 +441,19 @@ window.__ModuleLoader__.load({
                 h('button', { className: 'rf-button', type: 'button', style: { justifySelf: 'start' }, disabled: busy, onClick: () => onSaveNumbers({ [check.stableId]: { kind: 'descriptive' } }) }, '其实是描述性')))))
             : null,
           unresolved.length > 12 ? h('p', { className: 'rf-muted' }, `还有 ${unresolved.length - 12} 条，补齐后会继续减少。`) : null),
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, '逐句事实回查'),
+            factSummary && factSummary.numbered
+              ? h(Chip, { tone: factTone(factSummary) }, factSummary.pass ? '全部对上事实' : `${factIssues.length} 句待确认`)
+              : h(Chip, null, '暂无数字')),
+          h('p', { className: 'rf-muted' }, factSummary && factSummary.numbered
+            ? `${factSummaryText(factSummary)} 逐句把句内数值、单位与事实表比对；约数与区间只提示，无法解析时标“需人工确认”。`
+            : '稿子里出现数字后，这里会逐句把句内数值、单位与事实表比对，并列出引用的 factKey。'),
+          factIssues.length
+            ? h(FactIssueList, { rows: factIssues, limit: 12 })
+            : (factSummary && factSummary.numbered ? h('p', { className: 'rf-muted' }, '所有数字都能对上事实表；可以到「稿件」逐句查看引用。') : null),
+          factIssues.length > 12 ? h('p', { className: 'rf-muted' }, `还有 ${factIssues.length - 12} 句，请到「稿件」逐句查看。`) : null),
         h('div', { className: 'rf-split' },
           h('div', { className: 'rf-card' },
             h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },

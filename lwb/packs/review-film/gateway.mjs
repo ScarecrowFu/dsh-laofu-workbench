@@ -266,6 +266,15 @@ export class ReviewFilmGateway extends LwbPackGateway {
     })
   }
 
+  /** Read-only sentence-level fact check: script values against the fact table. */
+  factCheck(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const project = await this.store.readProject(request?.id)
+      return planProject(project).factCheck
+    })
+  }
+
   library() {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
@@ -761,6 +770,7 @@ const remotes = declareRemotes(ReviewFilmGateway.prototype, [
   'auditLibrary',
   'updateEpisode',
   'plan',
+  'factCheck',
   'library',
   'checkEnvironment',
   'voiceStatus',

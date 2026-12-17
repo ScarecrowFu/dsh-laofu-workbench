@@ -10,6 +10,7 @@ import { FactsError, computeFacts, factWarnings, fill } from './facts.mjs'
 import { ScriptError, parseScript, validateCuts } from './script.mjs'
 import { validateStoryboard } from './storyboard.mjs'
 import { numberChecks, numberSummary } from './numbers.mjs'
+import { checkFacts, factCheckSummaryText } from './fact-check.mjs'
 
 const ACCENT = /^#[a-fA-F0-9]{6}$/u
 
@@ -116,6 +117,18 @@ export function planProject(input = {}) {
     }
   }
 
+  // Sentence-level fact checking is read-only: it annotates the plan and adds
+  // a warning diagnostic, but never blocks a save or the existing number gate.
+  const factCheck = checkFacts({
+    rows: parsed.rows,
+    facts,
+    rawFacts: factsSource,
+    numbers: isObject(episode.numbers) ? episode.numbers : {},
+  })
+  if (factsOk && factCheck.summary.numbered > 0 && !factCheck.summary.pass) {
+    diagnostics.push(diagnostic('warning', 'FACT_CHECK', factCheckSummaryText(factCheck.summary)))
+  }
+
   const errors = diagnostics.filter((item) => item.level === 'error')
   const scriptIssues = errors.some((item) => item.code === 'SCRIPT' || item.code === 'EPISODE_CUTS' || item.code === 'EPISODE_ACCENT')
   const evidenceIssues = !factsOk
@@ -142,6 +155,7 @@ export function planProject(input = {}) {
     shots: shots.length,
     issues: errors.length,
     numbers,
+    factCheck: factCheck.summary,
     // "Ready to cut" means every stage is ready. Editing stages alone are not
     // enough: until voice and render land, an episode is never deliverable.
     ready: errors.length === 0 && parsed.rows.length > 0 && shots.length > 0
@@ -179,6 +193,7 @@ export function planProject(input = {}) {
     })),
     numbers: parsed.numbers,
     numberChecks: checks,
+    factCheck,
     facts,
     shots: shots.map((shot, index) => ({
       index: index + 1,
