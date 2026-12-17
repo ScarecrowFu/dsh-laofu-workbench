@@ -470,6 +470,7 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = React.useState(false);
       const [error, setError] = React.useState('');
       const [saved, setSaved] = React.useState('');
+      const [confirmDelete, setConfirmDelete] = React.useState(false);
 
       React.useEffect(() => {
         if (query.value?.work) { setDraft(query.value.work); setIssues(query.value.issues || []); }
@@ -488,8 +489,10 @@ window.__ModuleLoader__.load({
         } catch (cause) { setError(errorText(cause)); }
         setSaving(false);
       };
+      // Two clicks, not window.confirm: a native dialog blocks the page and has to be
+      // answered outside this component, which the host's dialog rules avoid.
       const remove = async () => {
-        if (!window.confirm('删除这条作品记录？平台上的作品不受影响。')) return;
+        if (!confirmDelete) { setConfirmDelete(true); return; }
         try { await api('deleteWork', { id: draft.id }); onBack(); onSaved?.(); } catch (cause) { setError(errorText(cause)); }
       };
 
@@ -529,7 +532,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ap-grow' }, h('h2', { style: { margin: 0 } }, draft.title || '未命名作品'), h('div', { className: 'ap-muted' }, `版本 ${draft.revision} · ${draft.episode || ''}`)),
           h('div', { className: 'ap-row' },
             h('button', { type: 'button', className: 'ap-btn', onClick: onBack }, '收起'),
-            h('button', { type: 'button', className: 'ap-btn danger', onClick: () => void remove() }, '删除'))),
+            h('button', { type: 'button', className: 'ap-btn danger', onClick: () => void remove() }, confirmDelete ? '真的删除？' : '删除'))),
         saved ? h('p', { className: 'ap-good' }, saved) : null,
         h(ErrorLine, { text: error || query.error }),
         h('div', { className: 'ap-tabs' },
@@ -646,6 +649,7 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [error, setError] = React.useState('');
       const [saved, setSaved] = React.useState('');
+      const [confirmDelete, setConfirmDelete] = React.useState(false);
 
       React.useEffect(() => { if (accountsQuery.value?.accounts) setDraft(accountsQuery.value.accounts); }, [accountsQuery.value]);
 
