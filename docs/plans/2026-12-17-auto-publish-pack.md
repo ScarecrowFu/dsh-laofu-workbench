@@ -834,7 +834,7 @@ cd ../.worktrees/auto-publish && npm run prepare:packs
 | `auto-publish-runs.mjs` | run 记录、协议解析、`PublishEngine` 轮次循环与状态机 |
 | `drivers/*.js` | 六个原脚本逐字复制，保留一个 `const INPUT = __INPUT__;` 注入点 |
 | `client.js` | 五个页面 + 确认页 + run 详情 |
-| `test/*.test.mjs` | 50 个测试（manifest 5 / constraints 14 / importer 8 / store 9 / runs 14） |
+| `test/*.test.mjs` | 58 个测试（manifest 5 / constraints 14 / importer 8 / store 9 / runs 15 / drivers 7） |
 
 ### 13.2 与设计稿的差异
 
@@ -850,7 +850,19 @@ cd ../.worktrees/auto-publish && npm run prepare:packs
   本地提前量与「错过补偿」属 P5。
 - 没有 `checkpoint` 的自动继续计时器：目前一轮到点后在同一 `drive()` 循环里立即续下一轮。
 
-### 13.3 已知缺口 / 下一步（按验收顺序）
+### 13.3 真实工作台里测出的问题（已修）
+
+在 worktree 的工作台里加载这个包，用 ego 打开它跑了一遍页面，抓到两个只看代码看不见的错：
+
+| 现象 | 根因 | 修法 |
+|---|---|---|
+| 「账号」页整页变成 “Capability page is temporarily unavailable” | 平台卡片那行多了一个 `)`，把 `map` 回调提前闭合，后面 `platform === 'youtube'` 落在回调外 → `ReferenceError: platform is not defined`。括号总数仍然平衡，所以 `--check` 不报 | 去掉多余的 `)`；这条写进了测试关注点（页面渲染只能靠真机验） |
+| 确认页所有按钮点不动（`<div> intercepts pointer events`） | 遮罩是 `position:absolute`、面板没有定位；同一层里定位元素盖在静态元素上，遮罩整块压在面板上 | `.ap-modal { position:relative; z-index:1 }`、`.ap-backdrop { z-index:0 }` |
+
+顺带改掉两处会误导读数的地方：快手在确认页只显示合计 500 字（不再并列一个「正文 / 500」）；
+日历写入越界时不再把平台名说两遍。
+
+### 13.4 已知缺口 / 下一步（按验收顺序）
 
 1. **真实平台跑一遍**：本轮只做了离线测试；六个驱动的 INPUT 组装、spaceId 解析（`{"spaceId":…}` / `SPACE` /
    `TaskSpace` 三种格式）需真机验证一次。

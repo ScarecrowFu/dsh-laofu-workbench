@@ -77,9 +77,12 @@ window.__ModuleLoader__.load({
       .ap-option { display:flex; gap:6px; align-items:center; padding:6px 10px; border:1px solid var(--lwb-line); border-radius:7px; cursor:pointer; background:var(--lwb-surface); }
       .ap-option[data-checked="true"] { border-color:var(--lwb-blue); background:var(--lwb-blue-soft); }
       .ap-option input { margin:0; }
-      .ap-modal { width:min(860px, 100%); max-height:88vh; overflow:auto; padding:20px 22px; border:1px solid var(--lwb-line-strong, var(--lwb-line)); border-radius:12px; background:var(--lwb-surface); box-shadow:var(--lwb-shadow-float, 0 12px 40px rgba(0,0,0,.18)); }
+      /* The backdrop is absolutely positioned and the panel is not: without an explicit
+         stacking order the backdrop paints OVER the panel and every button in it becomes
+         unclickable (found by clicking 关闭 in a real workbench). */
+      .ap-modal { position:relative; z-index:1; width:min(860px, 100%); max-height:88vh; overflow:auto; padding:20px 22px; border:1px solid var(--lwb-line-strong, var(--lwb-line)); border-radius:12px; background:var(--lwb-surface); box-shadow:var(--lwb-shadow-float, 0 12px 40px rgba(0,0,0,.18)); }
       .ap-modal h2 { margin:0 0 4px; font-size:var(--lwb-text-section,18px); }
-      .ap-backdrop { background:rgba(0,0,0,.35); }
+      .ap-backdrop { position:absolute; inset:0; z-index:0; background:rgba(0,0,0,.35); }
       .ap-log { margin:0; padding:10px 12px; max-height:260px; overflow:auto; border-radius:7px; background:var(--lwb-sunken); color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); line-height:1.6; white-space:pre-wrap; }
       .ap-kv { display:grid; grid-template-columns:110px minmax(0,1fr); gap:4px 10px; font-size:var(--lwb-text-sm,13px); }
       .ap-kv dt { color:var(--lwb-muted); }
@@ -164,6 +167,15 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ap-muted' }, `${issue.platform ? PLATFORM_NAME[issue.platform] || issue.platform : '通用'}${issue.action ? ` · ${issue.action}` : ''}`)))));
     }
 
+    /** The budget 快手 actually shows on screen: title + body + tags in one 500. */
+    function kuaishouChars(work) {
+      const title = (work.platforms?.kuaishou?.title || work.title || '');
+      const raw = String(work.platforms?.kuaishou?.description || work.description || '');
+      const body = raw.replace(/(?:^|\n)\s*(?:#[^\s#]+\s*)+$/u, '').trim();
+      const tags = (work.platforms?.kuaishou?.hashtags || work.hashtags || []).join(' ');
+      return charCount(title) + charCount(body) + charCount(tags) + 4;
+    }
+
     function runStage(run) { return run.stage ? run.stage.replace(/_/g, ' ') : ''; }
 
     function runSummary(run) {
@@ -244,10 +256,12 @@ window.__ModuleLoader__.load({
             blocked ? h('span', { className: 'ap-bad' }, `${blocked} 项阻塞，不能发`) : h('span', { className: 'ap-muted' }, cfg.schedule ? `定时 ${cfg.schedule.date} ${cfg.schedule.time}` : '立即')),
           !blocked ? h('div', { className: 'ap-muted' },
             `${platform === 'wechat' ? '短标题' : platform === 'kuaishou' ? '描述合计' : '标题'} `,
-            platform === 'kuaishou' ? h('span', { className: 'ap-count' }, `${charCount(work.title) + charCount(work.description) + tags.join(' ').length} / 500`)
+            platform === 'kuaishou' ? h('span', { className: 'ap-count' }, `${kuaishouChars(work)} / 500`)
               : platform === 'wechat' ? h('span', { className: 'ap-count' }, `${charCount(cfg.shortTitle || '')} / 10`)
                 : h('span', { className: 'ap-count' }, `${charCount(title)} / ${({ youtube: 100, douyin: 30, bilibili: 80, xiaohongshu: 20 })[platform] || '—'}`),
-            ` · 正文 ${charCount(desc)} / ${({ youtube: 5000, douyin: 1000, bilibili: 2000, wechat: 1000, xiaohongshu: 1000, kuaishou: 500 })[platform]} · 话题 ${tags.length} 个`) : null,
+            // 快手的 500 字是标题 + 正文 + 话题合计，再列一个「正文 / 500」会让人以为还有第二份额度。
+            platform === 'kuaishou' ? ` · 话题 ${tags.length} 个`
+              : ` · 正文 ${charCount(desc)} / ${({ youtube: 5000, douyin: 1000, bilibili: 2000, wechat: 1000, xiaohongshu: 1000 })[platform]} · 话题 ${tags.length} 个`) : null,
           blocked ? h('div', { className: 'ap-muted' }, (issues.find((i) => i.platform === platform && i.severity === 'blocker') || {}).message) : null);
       });
 
@@ -585,7 +599,8 @@ window.__ModuleLoader__.load({
         try {
           const result = await api('saveWork', { id: work.id, work: next, expectedRevision: work.revision });
           const blockers = result.issues.filter((issue) => issue.platform === platform && issue.severity === 'blocker');
-          if (blockers.length) setError(`${PLATFORM_NAME[platform]}：${blockers.map((i) => i.message).join(' ')}`);
+          // The constraint message already names the platform; prefixing it again reads like a stutter.
+          if (blockers.length) setError(blockers.map((i) => i.message).join(' '));
           await list.reload();
         } catch (cause) { setError(errorText(cause)); }
         setBusy(false);
