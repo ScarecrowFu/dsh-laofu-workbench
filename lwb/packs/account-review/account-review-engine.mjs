@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 
@@ -89,9 +90,17 @@ function runPython(cwd, args, options = {}) {
 export function buildReport(workspacePath, kinds, options = {}) {
   const list = Array.isArray(kinds) ? kinds : [kinds]
   if (list.length === 1 && list[0] === 'first') {
-    // The first report reads the contract layer, not platform CSVs; the user
-    // has only run L0, so build the contract before rendering it.
-    return runPython(projectRoot(workspacePath), ['scripts/契约/build_contract.py', '--platforms', 'douyin'], options)
+    // The first report reads the contract layer, not platform CSVs. Build the
+    // contract first and include every self-account platform that has a real
+    // L0 snapshot, so a first review after also collecting Bilibili does not
+    // silently drop those rows from the mapping.
+    const project = projectRoot(workspacePath)
+    const platforms = []
+    for (const platform of ['douyin', 'bili']) {
+      if (existsSync(join(project, '数据', platform, '采集状态.json'))) platforms.push(platform)
+    }
+    if (!platforms.length) platforms.push('douyin')
+    return runPython(project, ['scripts/契约/build_contract.py', '--platforms', platforms.join(',')], options)
       .then(async (contract) => {
         if (!contract.ok) return contract
         const first = await runExporter(workspacePath, 'first', options)

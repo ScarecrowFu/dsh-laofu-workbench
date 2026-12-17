@@ -51,3 +51,22 @@ test('buildReport reports a non-zero exit with its output', async (t) => {
     await rm(workspace, { recursive: true, force: true })
   }
 })
+
+test('first review contract includes Bilibili when its L0 snapshot exists', async (t) => {
+  if (process.platform === 'win32') return t.skip('the fake engine is a POSIX shell script')
+  const workspace = await mkdtemp(join(tmpdir(), 'ar-engine-first-'))
+  try {
+    await mkdir(join(workspace, 'project', '数据', 'douyin'), { recursive: true })
+    await mkdir(join(workspace, 'project', '数据', 'bili'), { recursive: true })
+    await writeFile(join(workspace, 'project', '数据', 'douyin', '采集状态.json'), '{}', 'utf8')
+    await writeFile(join(workspace, 'project', '数据', 'bili', '采集状态.json'), '{}', 'utf8')
+    const fake = join(workspace, 'fake-python')
+    await writeFile(fake, '#!/bin/sh\necho "fake engine: $*"\nexit 0\n', 'utf8')
+    await chmod(fake, 0o755)
+    const result = await buildReport(workspace, ['first'], { python: fake })
+    assert.equal(result.ok, true)
+    assert.match(result.output, /build_contract\.py --platforms douyin,bili/u)
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
