@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
 
     const css = `
-      .ar-page { display:grid; gap:16px; max-width:1120px; margin:0 auto; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
+      .ar-page { display:grid; gap:16px; width:100%; min-width:0; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
       .ar-head { display:flex; gap:16px; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; }
       .ar-kicker { margin:0 0 4px; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); letter-spacing:.08em; text-transform:uppercase; }
       .ar-title { margin:0; font-size:var(--lwb-text-heading,24px); font-weight:680; letter-spacing:-.02em; }
