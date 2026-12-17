@@ -17,7 +17,7 @@ window.__ModuleLoader__.load({
     const STAGE_LABEL = { script: '稿件', evidence: '证据', storyboard: '分镜', voice: '声音', cut: '成片' };
 
     const css = `
-      .rf-page { display:grid; gap:16px; max-width:1420px; margin:0 auto; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
+      .rf-page { display:grid; gap:16px; width:100%; max-width:none; margin:0; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
       .rf-page * { box-sizing:border-box; }
       .rf-top { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px; padding-bottom:14px; border-bottom:1px solid var(--lwb-line); }
       .rf-top h1 { margin:0; font-size:var(--lwb-text-section,18px); }
