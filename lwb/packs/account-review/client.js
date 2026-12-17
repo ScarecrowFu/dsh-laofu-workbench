@@ -98,10 +98,37 @@ window.__ModuleLoader__.load({
 
     const RUN_STATUS = Object.freeze({
       running: '采集中',
+      partial: '部分完成',
       succeeded: '已完成',
       failed: '失败',
       cancelled: '已取消',
       interrupted: '已中断',
+    });
+
+    const WEEKLY_STATUS = Object.freeze({
+      running: '进行中',
+      succeeded: '已完成',
+      partial: '部分成功',
+      failed: '失败',
+      cancelled: '已取消',
+    });
+
+    const CHAIN_STATUS = Object.freeze({
+      pending: '等待中',
+      running: '采集中',
+      succeeded: '完成',
+      partial: '被守卫拦下',
+      failed: '失败',
+      cancelled: '已取消',
+      interrupted: '已中断',
+    });
+
+    const PHASE_STATUS = Object.freeze({
+      pending: '等待中',
+      running: '进行中',
+      succeeded: '完成',
+      partial: '部分完成',
+      failed: '失败',
     });
 
     function Loading({ label = '读取中…' }) {
@@ -206,12 +233,37 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('');
       const [run, setRun] = React.useState(null);
       const [runError, setRunError] = React.useState('');
+      const [weekly, setWeekly] = React.useState(null);
+      const [weeklyError, setWeeklyError] = React.useState('');
       const dialog = ui.useDialog();
       const reload = data.reload;
 
       React.useEffect(() => {
         if (!run && data.value?.activeRun) setRun(data.value.activeRun);
       }, [data.value, run]);
+
+      React.useEffect(() => {
+        if (!weekly && data.value?.weeklyActive) setWeekly(data.value.weeklyActive);
+      }, [data.value, weekly]);
+
+      React.useEffect(() => {
+        const weeklyId = weekly?.id;
+        if (!weeklyId || weekly.status !== 'running') return undefined;
+        let live = true;
+        const timer = setInterval(async () => {
+          try {
+            const next = await api('weeklyStatus', { id: weeklyId });
+            if (!live) return;
+            setWeekly(next);
+            if (next.status !== 'running') { clearInterval(timer); reload(); }
+          } catch (cause) {
+            if (!live) return;
+            clearInterval(timer);
+            setWeeklyError(cause?.message || '读取周更状态失败。');
+          }
+        }, 3000);
+        return () => { live = false; clearInterval(timer); };
+      }, [api, reload, weekly?.id, weekly?.status]);
 
       React.useEffect(() => {
         const runId = run?.id;
@@ -279,6 +331,24 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const startWeekly = async () => {
+        setWeeklyError('');
+        try {
+          setWeekly(await api('startWeekly'));
+        } catch (cause) {
+          setWeeklyError(cause?.message || '启动周更失败。');
+        }
+      };
+
+      const cancelWeekly = async () => {
+        if (!weekly) return;
+        try {
+          setWeekly(await api('cancelWeekly'));
+        } catch (cause) {
+          setWeeklyError(cause?.message || '取消周更失败。');
+        }
+      };
+
       const groups = ['本号', '对标'];
       const chainRows = (group) => status.chains
         .filter((chain) => chain.group === group)
@@ -296,20 +366,25 @@ window.__ModuleLoader__.load({
             h('td', { className: 'num' }, chain.count === null ? '未采到' : numberText(chain.count)),
             h('td', null, state?.快照 || '—'),
             h('td', null, statusCell),
-            h('td', null, chain.id === 'douyin-l0'
-              ? h('button', {
-                type: 'button',
-                className: 'ar-button',
-                disabled: run?.status === 'running',
-                onClick: () => void start(chain.id),
-              }, run?.status === 'running' ? '采集中…' : '运行')
-              : h('span', { className: 'ar-muted' }, '待接入')));
+            h('td', null, h('button', {
+              type: 'button',
+              className: 'ar-button',
+              disabled: run?.status === 'running' || weekly?.status === 'running',
+              onClick: () => void start(chain.id),
+            }, run?.status === 'running' ? '采集中…' : '运行')));
         });
       return h(Frame, {
         kicker: '数据',
         title: '数据',
-        subtitle: '先把复盘项目接进来；采集执行、快照时间线与守卫结果在 P1/P2 接入。',
-        actions: h('button', { type: 'button', className: 'ar-button', onClick: data.reload }, '刷新'),
+        subtitle: '九条采集链路与六份报告。一次周更按依赖顺序跑完；单条链路可以单独重跑。',
+        actions: h(React.Fragment, null,
+          h('button', {
+            type: 'button',
+            className: 'ar-button primary',
+            disabled: !status.imported || weekly?.status === 'running' || run?.status === 'running',
+            onClick: () => void startWeekly(),
+          }, weekly?.status === 'running' ? '周更进行中…' : '一键周更'),
+          h('button', { type: 'button', className: 'ar-button', onClick: data.reload }, '刷新')),
       },
         h('div', { className: 'ar-card' },
           h('h3', null, status.imported ? '已导入项目' : '导入现有项目'),
@@ -330,6 +405,31 @@ window.__ModuleLoader__.load({
           notice ? h('p', { className: 'ar-note', style: { marginTop: 10 } }, notice) : null,
           error ? h('p', { className: 'ar-error', style: { marginTop: 10 }, role: 'alert' }, error) : null),
         runError ? h('p', { className: 'ar-error', role: 'alert' }, runError) : null,
+        weeklyError ? h('p', { className: 'ar-error', role: 'alert' }, weeklyError) : null,
+        weekly ? h('div', { className: 'ar-card' },
+          h('div', { className: 'ar-head' },
+            h('div', null,
+              h('h3', null, `一键周更 · ${WEEKLY_STATUS[weekly.status] || weekly.status}`),
+              h('p', { className: 'ar-muted' }, [
+                weekly.startedAt ? `开始于 ${stampText(weekly.startedAt)}` : null,
+                weekly.status === 'running' ? '可以离开这个页面' : weekly.endedAt ? `结束于 ${stampText(weekly.endedAt)}` : null,
+                weekly.error ? weekly.error : null,
+              ].filter(Boolean).join(' · '))),
+            h('div', { className: 'ar-actions' },
+              weekly.status === 'running'
+                ? h('button', { type: 'button', className: 'ar-button', onClick: () => void cancelWeekly() }, '取消周更')
+                : h('button', { type: 'button', className: 'ar-button', onClick: () => setWeekly(null) }, '收起'))),
+          h('ul', { className: 'ar-list' },
+            weekly.phases.map((phase) => h('li', { key: phase.id },
+              h('span', null,
+                h('b', null, phase.label),
+                phase.chains.length
+                  ? h('span', { className: 'ar-muted' }, ` · ${phase.chains.map((chain) => `${chain.label} ${CHAIN_STATUS[chain.status] || chain.status}`).join(' · ')}`)
+                  : h('span', { className: 'ar-muted' }, weekly.report ? ` · ${weekly.report.ok ? '已生成' : '生成失败'}` : ' · 等待中')),
+              h(StatusTag, { ok: phase.status === 'succeeded', warn: phase.status === 'partial' }, PHASE_STATUS[phase.status] || phase.status)))),
+          weekly.report?.output
+            ? h('details', null, h('summary', { className: 'ar-muted' }, '查看报告生成日志'), h('pre', { className: 'ar-log' }, weekly.report.output))
+            : null) : null,
         run ? h('div', { className: 'ar-card' },
           h('div', { className: 'ar-head' },
             h('div', null,

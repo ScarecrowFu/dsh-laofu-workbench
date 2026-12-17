@@ -80,3 +80,24 @@ test('a stale running record becomes interrupted on load', async () => {
     await rm(workspace, { recursive: true, force: true })
   }
 })
+
+test('a guarded collection is partial even when the process exits 0', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'ar-runs-'))
+  try {
+    await mkdir(join(workspace, 'project', '数据', 'douyin'), { recursive: true })
+    await writeFile(join(workspace, 'project', '数据', 'douyin', '采集状态.json'), JSON.stringify({ 被守卫拦下: true }), 'utf8')
+    const scope = fakeScope()
+    const runs = await new AccountReviewRuns({
+      workspacePath: workspace, scope,
+      collect: async () => ({ ok: true, code: 0, output: '' }),
+    }).init()
+    const started = await runs.start('douyin-l0')
+    await scope.tasks[0]
+    const record = runs.get(started.id)
+    assert.equal(record.status, 'partial')
+    assert.equal(record.guarded, true)
+    assert.match(record.error, /守卫/u)
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+})

@@ -2,7 +2,10 @@ import manifest from './lwb-pack.json' with { type: 'json' }
 import { registerLwbPack } from '@scitiger-ai/lwb-pack-sdk'
 
 import { AccountReviewGateway } from './gateway.mjs'
+import { buildReport } from './account-review-engine.mjs'
+import { archiveReports } from './account-review-reports.mjs'
 import { AccountReviewRuns } from './account-review-runs.mjs'
+import { AccountReviewWeekly } from './account-review-weekly.mjs'
 import { AccountReviewWorkspace } from './account-review-workspace.mjs'
 
 export const inject = ['lwbPackRegistry', 'lwbPackServices']
@@ -24,12 +27,20 @@ export async function apply(ctx, config = {}) {
   const context = await scope.context()
   const workspace = await new AccountReviewWorkspace(context.workspacePath).init()
   const runs = await new AccountReviewRuns({ workspacePath: context.workspacePath, scope }).init()
+  const weekly = await new AccountReviewWeekly({
+    workspacePath: context.workspacePath,
+    scope,
+    runs,
+    buildReport: (workspacePath, kinds) => buildReport(workspacePath, kinds, { signal: scope.signal }),
+    archiveReports: (workspacePath) => archiveReports(workspacePath),
+  }).init()
   ctx.provide('accountReviewScope', scope)
   ctx.provide('accountReviewWorkspace', workspace)
   ctx.provide('accountReviewRuns', runs)
+  ctx.provide('accountReviewWeekly', weekly)
   ctx.plugin(AccountReviewGateway)
   ctx.effect(() => {
-    const stop = () => runs.stopAll()
+    const stop = () => { weekly.stopAll(); runs.stopAll() }
     scope.onStop(stop)
     return stop
   }, 'account-review: stop collection runs on unload')

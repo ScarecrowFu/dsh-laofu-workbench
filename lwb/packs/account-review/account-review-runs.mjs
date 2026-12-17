@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { stateRoot } from './account-review-paths.mjs'
-import { CHAINS, runChain } from './account-review-collect.mjs'
+import { CHAINS, readChainState, runChain } from './account-review-collect.mjs'
 
 const MAX_LOG_BYTES = 200_000
 const TAIL_BYTES = 8_000
@@ -33,6 +33,7 @@ export class AccountReviewRuns {
     this.records = new Map()
     this.activeRun = null
     this.controller = null
+    this.waiters = new Map()
   }
 
   async init() {
@@ -93,6 +94,8 @@ export class AccountReviewRuns {
       exitCode: record.exitCode,
       error: record.error,
       outputTail: tail(record.output),
+      guarded: record.guarded === true,
+      warnings: Array.isArray(record.warnings) ? record.warnings : [],
     }
   }
 
@@ -119,6 +122,22 @@ export class AccountReviewRuns {
     return this.public(record)
   }
 
+  /**
+   * Resolve when one run settles. `start` returns immediately for the page;
+   * the weekly orchestrator needs to wait for each stage before the next.
+   */
+  waitFor(id) {
+    const record = this.get(id)
+    if (!record) return Promise.resolve(null)
+    if (record.status !== 'running') return Promise.resolve(this.public(record))
+    if (!this.waiters.has(id)) {
+      let resolve
+      const promise = new Promise((done) => { resolve = done })
+      this.waiters.set(id, { promise, resolve })
+    }
+    return this.waiters.get(id).promise.then(() => this.public(this.get(id)))
+  }
+
   async _run(record, options) {
     try {
       const result = await this.collect(this.workspacePath, record.chain, {
@@ -133,6 +152,18 @@ export class AccountReviewRuns {
       if (result.timedOut) record.error = '采集超时。'
       else if (result.error) record.error = String(result.error).slice(0, 1_000)
       record.status = result.cancelled ? 'cancelled' : result.ok ? 'succeeded' : 'failed'
+      if (result.ok && !result.cancelled) {
+        // A zero exit code is not the whole truth: a guard that kept the old
+        // fixed-name file still leaves exit 2, but a partial run may exit 0
+        // while writing a state file that says it was guarded. Trust the file.
+        const state = await readChainState(this.workspacePath, record.chain)
+        record.warnings = Array.isArray(state?.警告) ? state.警告 : []
+        record.guarded = state?.被守卫拦下 === true
+        if (record.guarded) {
+          record.status = 'partial'
+          record.error = '本次条数异常，被守卫拦下；固定名文件保留旧数据，快照已留档。'
+        }
+      }
     } catch (error) {
       record.status = this.controller.signal.aborted ? 'cancelled' : 'failed'
       record.error = String(error?.message || error).slice(0, 1_000)
@@ -142,6 +173,11 @@ export class AccountReviewRuns {
       this.controller = null
       await writeFile(join(this.dir, `${record.id}.log`), record.output || '', 'utf8').catch(() => {})
       await this.save(record)
+      const waiter = this.waiters.get(record.id)
+      if (waiter) {
+        this.waiters.delete(record.id)
+        waiter.resolve()
+      }
     }
   }
 

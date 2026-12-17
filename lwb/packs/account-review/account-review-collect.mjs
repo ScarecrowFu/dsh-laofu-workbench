@@ -5,16 +5,31 @@ import { join } from 'node:path'
 import { projectRoot } from './account-review-paths.mjs'
 
 /**
- * The chains this slice can run. Every entry names a script that already
- * exists in the imported project; the pack does not ship a second copy.
+ * The nine collection chains. Every entry names a script in the imported
+ * project and the state file that script rewrites when it finishes.
  */
 export const CHAINS = Object.freeze({
-  'douyin-l0': {
-    label: '抖音 L0 列表',
-    script: 'skills/douyin-self/l0_list.js',
-    timeoutMs: 5 * 60_000,
-  },
+  'douyin-l0': { label: '抖音 L0 列表', script: 'skills/douyin-self/l0_list.js', state: '数据/douyin/采集状态.json', timeoutMs: 5 * 60_000 },
+  'douyin-l1': { label: '抖音 L1 详情', script: 'skills/douyin-self/l1_detail.js', state: '数据/douyin/详情/采集状态.json', timeoutMs: 30 * 60_000 },
+  'douyin-l2': { label: '抖音 L2 评论', script: 'skills/douyin-self/l2_comments.js', state: '数据/douyin/评论/采集状态.json', timeoutMs: 30 * 60_000 },
+  'bili-l0': { label: 'B站 L0 列表', script: 'skills/bili-self/l0_list.js', state: '数据/bili/采集状态.json', timeoutMs: 5 * 60_000 },
+  'bili-l1': { label: 'B站 L1 详情', script: 'skills/bili-self/l1_detail.js', state: '数据/bili/详情/采集状态.json', timeoutMs: 30 * 60_000 },
+  'bili-l2': { label: 'B站 L2 评论', script: 'skills/bili-self/l2_comments.js', state: '数据/bili/评论/采集状态.json', timeoutMs: 30 * 60_000 },
+  'douyin-peers': { label: '抖音对标', script: 'skills/douyin-peers/l0_peers.js', state: '数据/douyin-对标/采集状态.json', timeoutMs: 30 * 60_000 },
+  'bili-peers': { label: 'B站对标', script: 'skills/bili-peers/l0_peers.js', state: '数据/bili-对标/采集状态.json', timeoutMs: 30 * 60_000 },
+  'youtube-peers': { label: 'YouTube 对标', script: 'skills/youtube-peers/l0_peers.js', state: '数据/youtube-对标/采集状态.json', timeoutMs: 40 * 60_000 },
 })
+
+/** Read the state file a chain writes. Missing or unreadable is null, not an error. */
+export async function readChainState(workspacePath, chainId) {
+  const spec = CHAINS[chainId]
+  if (!spec) return null
+  try {
+    return JSON.parse(await readFile(join(projectRoot(workspacePath), spec.state), 'utf8'))
+  } catch {
+    return null
+  }
+}
 
 /**
  * Replace the hard-coded project root in a collector before it is piped to

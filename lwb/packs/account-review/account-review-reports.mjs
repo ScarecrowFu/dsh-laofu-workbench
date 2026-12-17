@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { childPath, projectRoot } from './account-review-paths.mjs'
@@ -17,6 +17,7 @@ export const REPORT_KINDS = Object.freeze({
 })
 
 const MAX_REPORT_BYTES = 4 * 1024 * 1024
+const HISTORY_KEEP = 12
 
 function reportDir(workspacePath) {
   return childPath(projectRoot(workspacePath), '报告')
@@ -98,4 +99,53 @@ export async function readReport(workspacePath, kind) {
     updatedAt: info.mtime.toISOString(),
     html,
   }
+}
+
+/**
+ * Keep what the next build is about to overwrite.
+ *
+ * Four reports have fixed names, so rebuilding loses the previous version
+ * silently. Copy the current files under `报告/历史/<stamp>/` first and keep
+ * the most recent twelve stamps. Weekly reports already carry a date, but
+ * copying them too keeps one complete set per build.
+ */
+export async function archiveReports(workspacePath, now = new Date()) {
+  const dir = reportDir(workspacePath)
+  let names
+  try {
+    names = (await readdir(dir)).filter((name) => name.endsWith('.html'))
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    throw error
+  }
+  if (!names.length) return null
+  const pad = (value) => String(value).padStart(2, '0')
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  const target = join(dir, '历史', stamp)
+  await mkdir(target, { recursive: true, mode: 0o700 })
+  for (const name of names) await copyFile(join(dir, name), join(target, name))
+  const historyRoot = join(dir, '历史')
+  const stamps = (await readdir(historyRoot)).sort()
+  for (const old of stamps.slice(0, Math.max(0, stamps.length - HISTORY_KEEP))) {
+    await rm(join(historyRoot, old), { recursive: true, force: true })
+  }
+  return stamp
+}
+
+/** The most recent archived builds, newest first. */
+export async function listReportHistory(workspacePath) {
+  const historyRoot = join(reportDir(workspacePath), '历史')
+  let stamps
+  try {
+    stamps = (await readdir(historyRoot)).filter((name) => /^\d{8}_\d{6}$/u.test(name)).sort().reverse()
+  } catch (error) {
+    if (error?.code === 'ENOENT') return []
+    throw error
+  }
+  const out = []
+  for (const stamp of stamps.slice(0, HISTORY_KEEP)) {
+    const files = (await readdir(join(historyRoot, stamp))).filter((name) => name.endsWith('.html')).sort()
+    out.push({ stamp, files })
+  }
+  return out
 }

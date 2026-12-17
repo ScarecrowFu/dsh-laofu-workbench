@@ -1,7 +1,7 @@
 import { LwbPackGateway, declareRemotes } from '@scitiger-ai/lwb-pack-sdk/gateway'
 
 import { buildReport } from './account-review-engine.mjs'
-import { readReport } from './account-review-reports.mjs'
+import { archiveReports, listReportHistory, readReport } from './account-review-reports.mjs'
 
 /**
  * The browser's way into the pack.
@@ -12,7 +12,7 @@ import { readReport } from './account-review-reports.mjs'
  * the page turns that text into a Blob and shows it in a sandboxed frame.
  */
 export class AccountReviewGateway extends LwbPackGateway {
-  static inject = ['accountReviewScope', 'accountReviewWorkspace', 'accountReviewRuns']
+  static inject = ['accountReviewScope', 'accountReviewWorkspace', 'accountReviewRuns', 'accountReviewWeekly']
 
   constructor(ctx) {
     super(ctx, 'accountReview', remotes)
@@ -22,6 +22,8 @@ export class AccountReviewGateway extends LwbPackGateway {
     return this.ctx.accountReviewScope.request(async () => ({
       ...(await this.ctx.accountReviewWorkspace.status()),
       activeRun: this.ctx.accountReviewRuns.active(),
+      weeklyActive: this.ctx.accountReviewWeekly.active ? this.ctx.accountReviewWeekly.public(this.ctx.accountReviewWeekly.active) : null,
+      weeklyRecent: this.ctx.accountReviewWeekly.list().slice(0, 5),
     }))
   }
 
@@ -36,11 +38,18 @@ export class AccountReviewGateway extends LwbPackGateway {
 
   buildReport(request) {
     const kinds = Array.isArray(request?.kinds) ? request.kinds : []
-    return this.ctx.accountReviewScope.request(() => buildReport(
-      this.ctx.accountReviewWorkspace.workspacePath,
-      kinds,
-      { signal: this.ctx.accountReviewScope.signal },
-    ))
+    return this.ctx.accountReviewScope.request(async () => {
+      await archiveReports(this.ctx.accountReviewWorkspace.workspacePath)
+      return buildReport(
+        this.ctx.accountReviewWorkspace.workspacePath,
+        kinds,
+        { signal: this.ctx.accountReviewScope.signal },
+      )
+    })
+  }
+
+  reportHistory() {
+    return this.ctx.accountReviewScope.request(() => listReportHistory(this.ctx.accountReviewWorkspace.workspacePath))
   }
 
   startCollect(request) {
@@ -68,6 +77,26 @@ export class AccountReviewGateway extends LwbPackGateway {
     return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewRuns.cancel(request?.runId))
   }
 
+  startWeekly() {
+    return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWeekly.start())
+  }
+
+  weeklyStatus(request) {
+    return this.ctx.accountReviewScope.request(() => {
+      const record = this.ctx.accountReviewWeekly.get(request?.id)
+      if (!record) throw new Error('找不到这次周更。')
+      return this.ctx.accountReviewWeekly.public(record)
+    })
+  }
+
+  weeklyRuns() {
+    return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWeekly.list())
+  }
+
+  cancelWeekly() {
+    return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWeekly.cancel())
+  }
+
   importProject(request) {
     return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWorkspace.importProject({
       sourcePath: request?.sourcePath,
@@ -83,6 +112,7 @@ export class AccountReviewGateway extends LwbPackGateway {
 const remotes = declareRemotes(AccountReviewGateway.prototype, [
   'status', 'reports', 'reportContent', 'buildReport',
   'startCollect', 'runStatus', 'runs', 'cancelRun',
+  'startWeekly', 'weeklyStatus', 'weeklyRuns', 'cancelWeekly', 'reportHistory',
   'importProject', 'dependencies',
 ])
 
