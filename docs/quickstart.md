@@ -20,7 +20,7 @@ npm run dev -- --port 4173
 
 上面启动的是 Web 端。要使用桌面开发端，在完成 `npm ci` 和 `npm run setup` 后，运行 `npm run dev:desktop` 代替 `npm run dev -- --port 4173`。切换 Web/桌面端前先退出另一 Host；两端共用本机业务数据，不支持并发写入。当前桌面发布使用未签名便携包，更多信息见 [Desktop 与 Web](37-desktop-parity.md)。
 
-Web 端应在浏览器打开 LaoFuWorkbench，桌面端应打开工作台窗口，均显示“对话”“场景能力包”“设置”。首次启动没有预置业务账号、稿件或成片。Web 端若浏览器没有自动打开，用终端打印的完整带令牌 URL 访问；遇到错误先看[故障排查](troubleshooting.md)。
+Web 端应在浏览器打开 LaoFuWorkbench，桌面端应打开工作台窗口，首次可在[工作室](product/using-studio.md)记录灵感，也可进入“对话”“场景能力包”“设置”。首次启动没有预置业务账号、稿件或成片。Web 端若浏览器没有自动打开，用终端打印的完整带令牌 URL 访问；遇到错误先看[故障排查](troubleshooting.md)。
 
 这是本机单用户工作台：Web 端是浏览器访问本机 Host，Desktop 端使用同一套 LWB 页面和能力包。LWB 账号不是启动前置条件。你可以不登录并使用自己的模型服务商/百炼凭据，也可以登录 LWB 账号使用 LWB 提供的模型和媒体服务；后者按 ATS 返回的积分和会员规则计费。DSH 账号与 LWB 账号分别管理。
 

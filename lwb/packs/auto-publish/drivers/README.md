@@ -1,7 +1,7 @@
 # drivers/
 
 六个平台的发布脚本。来自 `03_自媒体/自动发布/.workbuddy/skills/multi-platform-publish/scripts/`
-里已经在真实创作者后台跑过的版本，**逐字复制**：
+里已经在真实创作者后台跑过的版本，**保留原始操作流程，并接入身份参数、提交阶段标记与部分上传恢复检查**：
 
 | this pack | original |
 |---|---|
@@ -12,7 +12,7 @@
 | `xiaohongshu.js` | `xhs_publish.js` |
 | `kuaishou.js` | `ks_publish.js` |
 
-唯一的不同是运行方式：宿主用 `auto-publish-drivers.mjs` 的 `withInput()` 把
+运行方式如下。宿主用 `auto-publish-drivers.mjs` 的 `withInput()` 把
 `const INPUT = __INPUT__;` 这一行换成生成的 JSON 字面量，然后把整段脚本经 stdin
 交给 `ego-browser nodejs`。
 
@@ -20,7 +20,7 @@
 
 - `STAGE <name> [json]` 到达一个阶段
 - `FAILED_AT <message>` 失败（阶段名通常也在消息里）
-- `DONE {…}` 成功，payload 是结果
+- `DONE {…}` 执行结束，需依据 payload 区分预演、待核实与实际提交
 - `NEED_LOGIN …` 需要人登录
 - 开场会打印 `{"spaceId":nn,"page":"p1"}` 或 `SPACE nn` / `TaskSpace nn …` —— 宿主从这些里取空间号，
   下一轮带着同一个号回来（`auto-publish-runs.mjs` 的 `parseLine`）。
