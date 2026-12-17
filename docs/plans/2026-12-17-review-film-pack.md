@@ -1,6 +1,6 @@
 # 测评制片 · 场景能力包
 
-实施方案 v1。日期：2026-12-17。状态：实施中（M0 代码已落地，真机加载与 M1 进行）。
+实施方案 v1。日期：2026-12-17。状态：M0–M4 已落地，并在独立宿主实例里通过端到端验收；M5 未开始。
 
 > 接入对象：`/Users/alanfu/Documents/03_自媒体/01-大模型评测/00-视频制作系统`（下称「源系统」）。
 > 目标：把它从「一个目录 + Python CLI + SKILL.md」变成工作台里可加载、可卸载、可监看、可交付的能力包 `review-film`。
@@ -638,30 +638,70 @@ lwb/packs/review-film/
 
 ---
 
-## 14. M0 落地记录（2026-12-17）
+## 14. 落地记录（2026-12-17）
 
-已落地：
+状态：**M0–M4 代码落地，并在独立宿主实例里跑通**「建期 → 写稿 → 配库 → 配音 → 出片 → 验收 → 封面 → 归档 → 校验」。
 
-- 独立能力包 `review-film`：manifest、npm 身份、Host 入口、Gateway、Store、浏览器三页；
-- `plan` 内核：口播稳定 ID、事实核算（含分组先加后舍入）、数字清单、分镜结构校验、阶段判定；
-- 环境检查：Node / ffmpeg / ffprobe / hyperframes / 浏览器 / 素材库 / 磁盘；
-- 数据：`episodes.json` + 每期 `episode.json` / `script.md` / `facts.json` / `assets.json` / `storyboard.json`；
-- 写操作修订号与冲突提示；线索 ID 单独持久化，不占用编辑修订；
-- 两个 edition 均已登记本包，文档索引已指向本文。
+![制片台出片与预览](../images/review-film-studio.png)
 
-验证结果：
+### 14.1 已落地
 
-| 门禁 | 结果 |
+| 能力 | 落点 |
 |---|---|
-| 本包单测 | 32 / 32 通过 |
-| 语法检查 | 354 个文件通过 |
-| editions / pack-dependencies / pack-policy / pack-gateway-guard | 25 / 25 通过 |
-| 全部能力包测试 | 1073 通过、6 跳过、1 失败（ai-arena 的 client bundle 测试把 esbuild 源码路径写进产物，只在 worktree 的相对 cwd 下不一致；主工作区通过，与本包无关） |
-| 环境检查实跑 | ffmpeg / ffprobe / 浏览器可用；hyperframes 未安装，`renderReady=false`，符合 M0 预期 |
+| 包骨架与三页 | `lwb-pack.json`、`index.mjs`、`gateway.mjs`、`store.mjs`、`client.js` |
+| 稿件/事实/分镜校验 | `engine/script.mjs`、`facts.mjs`、`decimal.mjs`、`storyboard.mjs` |
+| 素材入库 | 分片上传、按 hash 缓存的探针、联系表、`engine/assets.mjs`、`analyze.mjs` |
+| 公共素材库 | 按 sha256 导入、审计、引用记录，`engine/library.mjs` |
+| 配音时间轴 | 逐句 24 kHz WAV、跨章停顿、片尾留白、词时间估算，`engine/timeline.mjs` |
+| 逐章编译 | 镜头窗口、批注、版式、字幕、GSAP 注入，`engine/scene-compiler.mjs` |
+| 渲染与混音 | HyperFrames 逐章渲染、缓存、音乐循环/压低、音效、loudnorm，`engine/render.mjs` |
+| 验收 | 规格/响度/黑帧/静止段/帧数/联系表，`engine/verify.mjs` |
+| 预览 | `snapshot --review` 联系表，按章节取图 |
+| 封面 | HTML 封面模板，16:9 / 4:3 / 3:4，`engine/cover.mjs` |
+| 归档 | 配置、定稿配音、素材与成片摘要、清单复核，`engine/archive.mjs` |
+| 作业模型 | 进度、取消、单期互斥、卸载取消，`runs.mjs` |
 
-尚未验证 / 下一批：
+### 14.2 真机验收
 
-- 真宿主内加载、卸载、重载与数据保留（需要在独立产品目录起一个宿主手动验收）；
-- 素材上传与 `assets.json` 编辑（M1）；
-- 渲染、混音、验收（M2）；
-- 合并前同步五个包的外部文档清单。
+在一台独立宿主（`LWB_PRODUCT_HOME` 指向临时目录，仓库 registry 只登记本包）上完成：
+
+| 步骤 | 结果 |
+|---|---|
+| 市场加载 | 卡片显示「测评制片」，加载后左栏出现剧集 / 制片台 / 素材库 |
+| 新建一期 | EP1 创建成功，进入制片台 |
+| 保存口播稿 | 2 章 3 句，稳定 ID 与诊断即时更新 |
+| 导入素材库 | 1 条素材入库，保留 origin 与 marks，审计通过 |
+| 配音 | 3/3 句识别为已配，阶段变为「声音 3/3」 |
+| 出片 | 6.27 秒，验收通过：-14 LUFS、峰值 -6 dBFS、无黑帧、无静止段 |
+| 封面 | 三比例生成并显示（1920/1440/1080 宽） |
+| 归档 | 17 个文件、2 条素材；复核 19 项全部通过 |
+| 本章预览 | 联系表生成并显示（1456 px 宽） |
+
+验收过程中修掉的两个真实问题（只有真宿主才暴露）：
+
+1. 网关里的 `#private` 方法在 Typert 远程调用下触发「Receiver must be an instance」——改为普通方法；
+2. `scope.background` 接收的是 Promise，不是回调——原先传入 `() => …` 导致任务永远停在 `queued`。
+
+### 14.3 验证命令
+
+```sh
+node --test lwb/packs/review-film/test/*.test.mjs          # 46 项
+node scripts/check-syntax.mjs                              # 371 文件
+node --test lwb/desktop/editions.test.mjs lwb/desktop/pack-dependencies.test.mjs \
+  lwb/desktop/pack-policy.test.mjs lwb/desktop/pack-gateway-guard.test.mjs
+node lwb/pack-profile-smoke.mjs
+node scripts/test-packs.mjs                                # 全包测试
+```
+
+在 worktree 里 `ai-arena` 的 client bundle 测试会因 esbuild 把相对源码路径写进产物而失败，主工作区通过，与本包无关。
+
+### 14.4 尚未落地
+
+- TTS / ASR 接入：目前只接受逐句 WAV；LWB / 百炼配音、复听队列、词时间校验仍待 M3 后半；
+- 网页录屏（`recorder_web`）与 `scope.browser` 的接入；
+- YAML 导入/导出：等根依赖 `yaml` 落地后再提供，当前规范格式是 JSON + `script.md`；
+- 分镜可视化编辑：当前是 JSON 编辑器 + 校验 + 联系表预览，时间轴拖拽未做；
+- marks 的可视化编辑：目前读 `assets.json`，打点界面未做；
+- Windows 打包验收与字体授权替换（HeitiSC / SongtiSC 仍沿用，发行前必须处理）；
+- 五个包的外部文档清单同步（README、docs/01、12、31、37、CONTRIBUTING、lwb/README）；
+- 4.5 GB 旧库导入已支持路径与 hash 校验，但前端还没有逐条进度和大库体积预估。

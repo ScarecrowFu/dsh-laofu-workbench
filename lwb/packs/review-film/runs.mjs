@@ -70,7 +70,8 @@ export class ReviewFilmRuns {
     this.records.set(id, record)
     this.controllers.set(id, controller)
     const signal = this.lifetime ? AbortSignal.any([controller.signal, this.lifetime]) : controller.signal
-    this.background(() => this.#execute(record, operation, signal))
+    // `scope.background` tracks a promise; it does not invoke a callback.
+    this.background(this.#execute(record, operation, signal))
     void this.#persist(record)
     this.#trim()
     return this.#view(record)

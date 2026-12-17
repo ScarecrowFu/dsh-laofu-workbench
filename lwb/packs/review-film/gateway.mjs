@@ -59,7 +59,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const episode = await this.store.create(request?.title)
-      return { episode, plan: await this.#plan(episode.id) }
+      return { episode, plan: await this.planFor(episode.id) }
     })
   }
 
@@ -67,7 +67,8 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const project = await this.store.getEpisode(request?.id)
-      return { ...project, plan: await this.#plan(request.id) }
+      const entry = this.store.entries().find((item) => item.id === request.id)
+      return { ...project, delivery: entry?.delivery ?? null, plan: await this.planFor(request.id) }
     })
   }
 
@@ -75,7 +76,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const episode = await this.store.saveScript(request?.id, request?.text, request?.expectedRevision)
-      return { episode, plan: await this.#plan(request.id) }
+      return { episode, plan: await this.planFor(request.id) }
     })
   }
 
@@ -83,7 +84,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const episode = await this.store.saveFacts(request?.id, request?.source, request?.expectedRevision)
-      return { episode, plan: await this.#plan(request.id) }
+      return { episode, plan: await this.planFor(request.id) }
     })
   }
 
@@ -91,7 +92,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const episode = await this.store.saveStoryboard(request?.id, request?.source, request?.expectedRevision)
-      return { episode, plan: await this.#plan(request.id) }
+      return { episode, plan: await this.planFor(request.id) }
     })
   }
 
@@ -99,7 +100,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const episode = await this.store.saveAssets(request?.id, request?.source, request?.expectedRevision)
-      return { episode, plan: await this.#plan(request.id) }
+      return { episode, plan: await this.planFor(request.id) }
     })
   }
 
@@ -107,7 +108,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const episode = await this.store.saveMeta(request?.id, request?.patch, request?.expectedRevision)
-      return { episode, plan: await this.#plan(request.id) }
+      return { episode, plan: await this.planFor(request.id) }
     })
   }
 
@@ -168,7 +169,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
         throw new AssetError('文件大小无效或超过 2 GB。', 'UPLOAD_INPUT')
       }
       const uploadId = randomUUID()
-      const dir = join(this.#uploadsDir(request?.id), uploadId)
+      const dir = join(this.uploadsDir(request?.id), uploadId)
       await mkdir(dir, { recursive: true, mode: 0o700 })
       await writeFile(join(dir, 'meta.json'), JSON.stringify({ name, size, received: 0 }), { mode: 0o600 })
       return { uploadId, chunkLimit: UPLOAD_CHUNK_LIMIT }
@@ -178,7 +179,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
   putUpload(request) {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
-      const dir = this.#uploadDir(request?.id, request?.uploadId)
+      const dir = this.uploadDir(request?.id, request?.uploadId)
       const meta = JSON.parse(await readFile(join(dir, 'meta.json'), 'utf8'))
       const bytes = decodeBase64Strict(request?.data, UPLOAD_CHUNK_LIMIT)
       const received = Number(meta.received) + bytes.length
@@ -194,7 +195,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const episodeId = request?.id
-      const dir = this.#uploadDir(episodeId, request?.uploadId)
+      const dir = this.uploadDir(episodeId, request?.uploadId)
       const meta = JSON.parse(await readFile(join(dir, 'meta.json'), 'utf8'))
       if (Number(meta.received) !== Number(meta.size)) {
         throw new AssetError('上传没有完成，请重试。', 'UPLOAD_INCOMPLETE')
@@ -216,7 +217,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
   cancelUpload(request) {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
-      await rm(this.#uploadDir(request?.id, request?.uploadId), { recursive: true, force: true })
+      await rm(this.uploadDir(request?.id, request?.uploadId), { recursive: true, force: true })
       return { cancelled: true }
     })
   }
@@ -244,7 +245,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
   plan(request) {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
-      return this.#plan(request?.id)
+      return this.planFor(request?.id)
     })
   }
 
@@ -287,7 +288,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const project = await this.store.readProject(request?.id)
-      return this.#voiceView(project.dir, planProject(project))
+      return this.voiceView(project.dir, planProject(project))
     })
   }
 
@@ -310,7 +311,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
       }
       await mkdir(join(project.dir, 'voice'), { recursive: true, mode: 0o700 })
       await writeFile(join(project.dir, 'voice', `${row.stableId}.wav`), bytes, { mode: 0o600 })
-      return this.#voiceView(project.dir, plan)
+      return this.voiceView(project.dir, plan)
     })
   }
 
@@ -321,7 +322,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
       const plan = planProject(project)
       if (!plan.rows.some((item) => item.stableId === request?.stableId)) throw new AssetError('未知的句子编号。', 'VOICE_INPUT')
       await rm(join(project.dir, 'voice', `${request.stableId}.wav`), { force: true })
-      return this.#voiceView(project.dir, plan)
+      return this.voiceView(project.dir, plan)
     })
   }
 
@@ -398,9 +399,21 @@ export class ReviewFilmGateway extends LwbPackGateway {
           signal,
           timeout: 300_000,
         })
-        const image = await newestReviewImage(join(project.dir, 'build', chapter, 'film'))
-        return { chapter, image }
+        // The image is fetched separately: a long base64 payload inside a polled
+        // run record is re-sent every 1.5 s and was truncated by the summary.
+        await newestReviewImage(join(project.dir, 'build', chapter, 'film'))
+        return { chapter }
       })
+    })
+  }
+
+  previewImage(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const chapter = String(request?.chapter ?? 'h1')
+      if (!/^h\d{1,3}$/u.test(chapter)) throw new AssetError('章节编号无效。', 'PREVIEW_INPUT')
+      const image = await newestReviewImage(join(this.store.episodeDir(request?.id), 'build', chapter, 'film'))
+      return { chapter, image }
     })
   }
 
@@ -479,7 +492,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
   }
 
   /** Read, compute, persist the derived ids and summary, and return the plan. */
-  async #plan(id) {
+  async planFor(id) {
     const project = await this.store.readProject(id)
     const plan = planProject(project)
     await this.store.updateLineIds(id, plan.lineIds)
@@ -488,18 +501,18 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return view
   }
 
-  #uploadsDir(id) {
+  uploadsDir(id) {
     if (!/^[a-f0-9-]{36}$/iu.test(String(id ?? ''))) throw new AssetError('剧集标识无效。', 'INVALID_ID')
     return join(this.store.episodeDir(id), 'uploads')
   }
 
-  #uploadDir(id, uploadId) {
+  uploadDir(id, uploadId) {
     if (!UPLOAD_ID.test(String(uploadId ?? ''))) throw new AssetError('上传标识无效。', 'INVALID_ID')
-    return join(this.#uploadsDir(id), uploadId)
+    return join(this.uploadsDir(id), uploadId)
   }
 
   /** Per-sentence voice status, shared by status/upload/delete. */
-  async #voiceView(episodeDir, plan) {
+  async voiceView(episodeDir, plan) {
     const rows = []
     for (const row of plan.rows) {
       let voice = null
@@ -551,6 +564,7 @@ const remotes = declareRemotes(ReviewFilmGateway.prototype, [
   'deleteVoice',
   'produce',
   'previewChapter',
+  'previewImage',
   'readMedia',
   'runStatus',
   'listRuns',

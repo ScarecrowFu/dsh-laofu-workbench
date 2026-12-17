@@ -18,7 +18,7 @@ async function wait(runs, id, timeout = 2000) {
 async function manager(t) {
   const root = await mkdtemp(join(tmpdir(), 'rf-runs-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  return new ReviewFilmRuns({ workspacePath: root, background: (promise) => promise() }).init()
+  return new ReviewFilmRuns({ workspacePath: root, background: (promise) => promise }).init()
 }
 
 test('a job reports progress and its result', async (t) => {

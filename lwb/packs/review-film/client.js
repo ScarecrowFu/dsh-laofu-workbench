@@ -411,8 +411,11 @@ window.__ModuleLoader__.load({
         ['配音', Boolean(voice && voice.complete), voice && voice.complete ? `${voice.voiced} 句` : '配音未完成'],
       ];
       const canProduce = checks.every(([, ok]) => ok) && !busy;
-      const running = run && ['queued', 'running', 'cancelling'].includes(run.status);
-      const result = run && run.kind === 'produce' && run.status === 'succeeded' ? run.result : null;
+      // Only a produce run belongs in this card; covers/archive runs replace the
+      // same `run` state and must not look like a cut in progress.
+      const produceRun = run && run.kind === 'produce' ? run : null;
+      const running = produceRun && ['queued', 'running', 'cancelling'].includes(produceRun.status);
+      const result = produceRun && produceRun.status === 'succeeded' ? produceRun.result : null;
       return h('div', { style: { display: 'grid', gap: 14 } },
         h('div', { className: 'rf-card' },
           h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
@@ -424,12 +427,12 @@ window.__ModuleLoader__.load({
             h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
             h('div', null, h('b', null, `${label}：${ok ? '就绪' : '未就绪'}`), h('span', null, detail))))),
           h('p', { className: 'rf-muted' }, '逐章渲染并复用未变章节；完成后自动混音、验收。验收不通过不会标记为可交付。'),
-          run ? h('div', { style: { marginTop: 10 } },
-            h('p', { className: 'rf-muted' }, `任务 ${run.status} · ${run.phase}`),
-            h('ul', { className: 'rf-check-list' }, (run.progress || []).slice(-6).map((item, index) => h('li', { key: index, className: 'rf-check', 'data-status': 'warn' },
+          produceRun ? h('div', { style: { marginTop: 10 } },
+            h('p', { className: 'rf-muted' }, `任务 ${produceRun.status} · ${produceRun.phase}`),
+            h('ul', { className: 'rf-check-list' }, (produceRun.progress || []).slice(-6).map((item, index) => h('li', { key: index, className: 'rf-check', 'data-status': 'warn' },
               h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
               h('div', null, h('b', null, item.label || item.phase || item.chapter || '进行中'), h('span', null, item.chapter ? `${item.chapter}${item.reused ? ' · 复用' : ' · 渲染'}` : '')))))) : null,
-          run && run.error ? h('p', { className: 'rf-error' }, run.error) : null,
+          produceRun && produceRun.error ? h('p', { className: 'rf-error' }, produceRun.error) : null,
           result ? h('div', { className: 'rf-card', style: { marginTop: 10 } },
             h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
               h('h3', null, result.pass ? '验收通过' : '验收未通过'),
@@ -586,6 +589,7 @@ window.__ModuleLoader__.load({
       const [previewImage, setPreviewImage] = React.useState(null);
       const [chapter, setChapter] = React.useState('h1');
       const [covers, setCovers] = React.useState({});
+      const [lastProduce, setLastProduce] = React.useState(null);
       const [archive, setArchive] = React.useState(null);
       const [archiveCheck, setArchiveCheck] = React.useState(null);
 
@@ -621,6 +625,7 @@ window.__ModuleLoader__.load({
         setCovers({});
         setArchive(null);
         setArchiveCheck(null);
+        setLastProduce(null);
         load(episodeId)
           .catch((cause) => { if (alive) setError(cause.message); })
           .finally(() => { if (alive) setBusy(false); });
@@ -664,9 +669,11 @@ window.__ModuleLoader__.load({
         if (stage === 'evidence' && detail && media === null && !analyzing) void loadMedia();
       }, [stage, detail, media, analyzing, loadMedia]);
 
+      // Voice status is cheap (a few file stats) and the header depends on it,
+      // so load it with the episode instead of waiting for the voice tab.
       React.useEffect(() => {
-        if (stage === 'voice' && detail && voice === null) void loadVoice();
-      }, [stage, detail, voice, loadVoice]);
+        if (detail && voice === null) void loadVoice();
+      }, [detail, voice, loadVoice]);
 
       React.useEffect(() => {
         if (!run || !['queued', 'running', 'cancelling'].includes(run.status)) return undefined;
@@ -674,8 +681,13 @@ window.__ModuleLoader__.load({
           api('runStatus', { runId: run.id })
             .then((next) => {
               setRun(next);
-              if (next.kind === 'preview' && next.status === 'succeeded' && next.result && next.result.image) setPreviewImage(next.result.image);
+              if (next.kind === 'preview' && next.status === 'succeeded' && next.result) {
+                void api('previewImage', { id: episodeId, chapter: next.result.chapter })
+                  .then((result) => setPreviewImage(result.image))
+                  .catch((cause) => setError(cause.message));
+              }
               if (next.kind === 'produce' && next.status === 'succeeded') {
+                setLastProduce(next.result);
                 void load(episodeId);
                 void loadVideo();
               }
@@ -857,17 +869,19 @@ window.__ModuleLoader__.load({
           };
         }
         if (item.id === 'cut') {
+          const produced = lastProduce || (detail.delivery && detail.delivery.pass ? detail.delivery : null);
           const produceRun = run && run.kind === 'produce' ? run : null;
-          const passed = produceRun && produceRun.status === 'succeeded' && produceRun.result && produceRun.result.pass;
+          const failed = produceRun && produceRun.status === 'failed';
           return {
             ...item,
-            state: passed ? 'ready' : produceRun && produceRun.status === 'failed' ? 'issues' : item.state,
-            detail: passed ? `${Number(produceRun.result.duration || 0).toFixed(1)}s · 验收通过` : produceRun ? '制作中' : '还未出片',
+            state: produced && produced.pass ? 'ready' : failed ? 'issues' : item.state,
+            detail: produced && produced.pass ? `${Number(produced.duration || 0).toFixed(1)}s · 验收通过` : produceRun ? '制作中' : '还未出片',
           };
         }
         return item;
       });
       const next = stages.find((item) => item.state !== 'ready') || stages[stages.length - 1];
+      const allReady = stages.every((item) => item.state === 'ready');
       const errors = plan.diagnostics.filter((item) => item.level === 'error');
       const running = run && ['queued', 'running', 'cancelling'].includes(run.status);
       const tab = (id) => {
@@ -931,7 +945,7 @@ window.__ModuleLoader__.load({
             h('p', null, `${plan.summary.chapters} 章 · ${plan.summary.lines} 句 · ${plan.summary.shots} 镜 · 最近保存 ${ago(detail.episode.updatedAt)}`)),
           h('div', { className: 'rf-actions' },
             running ? h(Chip, { tone: 'orange' }, `任务：${run.phase}`) : null,
-            h(Chip, { tone: errors.length ? 'red' : 'blue' }, errors.length ? `${errors.length} 个问题` : `下一步：${next.label}`),
+            h(Chip, { tone: errors.length ? 'red' : allReady ? 'green' : 'blue' }, errors.length ? `${errors.length} 个问题` : allReady ? '可交付' : `下一步：${next.label}`),
             h('select', {
               className: 'rf-select',
               style: { width: 210 },
