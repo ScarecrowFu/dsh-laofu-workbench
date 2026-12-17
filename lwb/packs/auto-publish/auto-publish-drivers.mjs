@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PLATFORMS, platformHashtags } from './auto-publish-constraints.mjs'
 import { toPublishJson } from './auto-publish-importer.mjs'
+import { buildIdentityGuardPrelude, guardExpectedIdentity } from './auto-publish-identity-guard.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -47,7 +48,8 @@ export async function readDriverSource(platform) {
 /** Put the input into the driver's one injection point. */
 export function withInput(source, input) {
   if (!source.includes(DRIVER_INPUT_LINE)) throw new Error('平台驱动的 INPUT 注入点不见了。')
-  return source.replace(DRIVER_INPUT_LINE, () => `const INPUT = ${jsLiteral(input)};`)
+  const prelude = input?.expectedIdentity ? '\n' + buildIdentityGuardPrelude() : ''
+  return source.replace(DRIVER_INPUT_LINE, () => `const INPUT = ${jsLiteral(input)};${prelude}`)
 }
 
 /**
@@ -109,6 +111,7 @@ export function buildDriverInput({ work, platform, accounts = { defaults: {} }, 
     ...out,
     spaceId,
     profileId: accounts.profiles?.[platform] || undefined,
+    expectedIdentity: guardExpectedIdentity(platform, accounts),
     ...(DRIVERS[platform]?.rehearsal ? { noSubmit: Boolean(rehearsal) } : {}),
     ...(platform === 'wechat' ? { videoSizeMB: Math.round(Number(work.videoBytes || 0) / 1048576) || undefined } : {}),
   }

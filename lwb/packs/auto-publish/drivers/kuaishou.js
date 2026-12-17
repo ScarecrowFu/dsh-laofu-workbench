@@ -1098,6 +1098,8 @@ async function main() {
       return;
     }
 
+    // 预检之后、点击提交之前再读一次账号；不一致就不提交。
+    if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
     const sub = await submit(page);
     result.submitted = true;
     result.manageUrl = sub.url;

@@ -1046,6 +1046,8 @@ async function verifyPublished(page, title) {
     stage("immediate_publish");
   }
 
+  // 最后一次只读账号复核：账号在预检后、提交前被切换或登录失效时停在这里。
+  if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
   await clickPublish(page);
   const res = await verifyPublished(page, INPUT.title);
 

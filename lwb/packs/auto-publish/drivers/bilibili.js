@@ -1804,7 +1804,11 @@ async function main() {
     }
 
     step = "提交";
-    if (!NO_SUBMIT) log("STAGE submit");
+    if (!NO_SUBMIT) {
+      // 预检之后、点击提交之前再读一次账号；不一致就不提交。
+      if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
+      log("STAGE submit");
+    }
     const submitResult = await submit(page);
 
     let verify = { card: null, count: null };
