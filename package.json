@@ -44,7 +44,8 @@
     "unit:test": "node --test lwb/test/*.test.mjs lwb/pack-sdk/test/*.test.mjs lwb/desktop/*.test.mjs lwb/dsh-bundle/test/*.test.mjs",
     "pack:test": "node scripts/prepare-pack-links.mjs && node scripts/test-packs.mjs",
     "upstream:refs": "sh lwb/upgrade/check-upstream.sh",
-    "test:integration": "node lwb/upgrade/smoke.mjs",
+    "test:session": "node lwb/upgrade/session-smoke.mjs",
+    "test:integration": "node lwb/upgrade/smoke.mjs && node lwb/upgrade/session-smoke.mjs",
     "launcher:test": "go -C lwb/desktop/launcher test ./...",
     "snapshot:check": "node scripts/pack-product-source.mjs --check --ref main",
     "prepare:packs": "node scripts/prepare-pack-links.mjs"
