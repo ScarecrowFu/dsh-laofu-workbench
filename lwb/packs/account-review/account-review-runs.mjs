@@ -168,9 +168,16 @@ export class AccountReviewRuns {
       })
       record.warnings = Array.isArray(state?.警告) ? state.警告 : []
       record.guarded = state?.被守卫拦下 === true
+      const declared = Number(state?.声明总数)
+      const actual = Number(state?.实取条数)
+      const incomplete = state?.是否取全 === false
+        || (Number.isFinite(declared) && declared > 0 && Number.isFinite(actual) && actual < declared)
       if (record.guarded) {
         record.status = 'partial'
         record.error = '本次条数异常，被守卫拦下；固定名文件保留旧数据，快照已留档。'
+      } else if (incomplete) {
+        record.status = 'partial'
+        record.error = `本次只采到 ${actual}/${declared} 条，页面可能没有加载完整；请重试。`
       } else {
         record.status = result.cancelled ? 'cancelled' : result.ok ? 'succeeded' : 'failed'
       }

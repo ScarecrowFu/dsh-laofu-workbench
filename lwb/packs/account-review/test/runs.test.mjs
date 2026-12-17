@@ -105,3 +105,27 @@ test('a guarded collection is partial even when the process exits 0', async () =
     await rm(workspace, { recursive: true, force: true })
   }
 })
+
+test('an incomplete L0 is partial instead of a clean success', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'ar-runs-'))
+  try {
+    await mkdir(join(workspace, 'project', '数据', 'douyin'), { recursive: true })
+    const scope = fakeScope()
+    const runs = await new AccountReviewRuns({
+      workspacePath: workspace, scope,
+      collect: async () => {
+        await writeFile(join(workspace, 'project', '数据', 'douyin', '采集状态.json'), JSON.stringify({
+          是否取全: false, 声明总数: 10, 实取条数: 3, 警告: ['条数不足 3/10'],
+        }), 'utf8')
+        return { ok: true, code: 0, output: '' }
+      },
+    }).init()
+    const started = await runs.start('douyin-l0')
+    await scope.tasks[0]
+    const record = runs.get(started.id)
+    assert.equal(record.status, 'partial')
+    assert.match(record.error, /3\/10/u)
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
