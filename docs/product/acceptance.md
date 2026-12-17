@@ -273,3 +273,18 @@
 **LWB 场景模型真实调用（2026-12-18 01:32）**
 - 在已登录 LWB 账号下，把「场景任务默认模型」从跟随默认改为 `LWB 模型服务 · DeepSeek V4.1 Flash` 并保存（UI 显示已保存）。
 - 在工作室输入“围绕 AI 工作流本周可以做哪三条短视频？”→ AI 策划 → 生成方案，真实 LWB 场景模型返回 3 条建议。点「保存为创作计划」后，`studio/index.json` 新增 3 条 briefs（相同系列，含标题与备注，更新时间一致）；只保存计划，没有创建发布任务或上传。未购买会员/积分，积分用量未统计。
+
+
+## M3 跨包交接事务恢复 + M6 AI 语义选镜 · 2026-12-18 01:42（6e3d926）
+
+**M3 跨包交接恢复**
+- `studio` 每次交接会在调用目标 `receive` 前把 `pendingHandoffs`（key、handoffId、来源/目标、版本、尝试次数）持久化；把同一 `handoffId` 传给接收端做幂等。成功后写回 link 并清 pending；写 link 失败或 receive 中断时 pending 保留，同 key 重放会命中已有任务/项目而不重复创建。
+- auto-publish（先查 `sourceHandoff`，早于冻结素材）、spoken-video、review-film 三个接收端都能按 handoffId 找回原记录并返回原结果；若历史创建只完成一半（review-film 缺 facts）会补齐而不覆盖已有内容。没有幂等标记的接收端在 pending 存在时拒绝自动重试，提示先核对。
+- 新增 `studio.pendingHandoffs()`、`studio.overview().pendingHandoffs`、`studio.change({op:'handoff-dismiss', ...})`；`studio.writeState` 为可测写入 seam。旧 studio/index/task/project/episode 缺字段兼容。
+- 测试：`dsh-bundle/test/studio.test.mjs` 11 项、三个 pack 的 `studio-handoff.test.mjs` 共 9 项通过；全量测试 1,900 项通过（439 宿主/桌面 + 1,461 包），check-syntax 479 files，`test:integration` 通过（Host + 35 工具会话验收）。未做真正浏览器 UI 的 pending 显示/清除按钮（API 已有）。
+
+**M6 AI 语义选镜建议**
+- 新增 `suggestStoryboard`：把逐句稿件、章节、素材 alias/title/时长/打点摘要和确定性草案摘要（白名单字段，上限 300 句/60 素材/80k 字符）交给场景模型；返回建议经严格 JSON 与 `validateStoryboard`/`planProject` 校验，另存 `storyboard.suggestion.json`，**不改**已确认分镜或 revision；无脚本/无素材/解析失败/旧 revision 等明确报错。
+- `applyStoryboardSuggestion` 是唯一采用路径，要求 `baseRevision` 匹配并重新校验，经用户显式点击「采用建议并替换分镜」才写 `storyboard.json`；`discardStoryboardSuggestion` 可忽略建议。分镜页新增「AI 语义选镜」卡片、建议状态/低置信核对列表与采用/忽略按钮。
+- 测试：review-film 101 项通过（新增语义相关 21 项）；模型调用测试使用 fake `withAgent`/`session/event`，**未用真实模型、未渲染长片**。真实 LWB 场景模型只验证过工作室 AI 策划（3 条计划），没有验证本次语义选镜的真实模型输出；自动录屏、全长真实制片复验仍未完成。
+- 依赖：review-film `peerDependencies` 增加 `@deepseek-ai/dsh-llm@0.2.2-rc.5`（与 auto-publish / spoken-video 一致），当前链接已准备；fresh checkout 需 `node scripts/prepare-pack-links.mjs`。
