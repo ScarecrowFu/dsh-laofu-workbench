@@ -102,7 +102,10 @@ async function pickSpace() {
     }
     throw new Error("上次上传窗口已经关闭，请核实后台记录后再创建新任务。");
   }
-  return await taskSpace("douyin publish " + INPUT.episode, INPUT.profileId ? { profileId: INPUT.profileId } : {});
+  const name = INPUT.verifyOnly
+    ? ("douyin verify " + (INPUT.title || "").slice(0, 16)).trim()
+    : ("douyin publish " + INPUT.episode).trim();
+  return await taskSpace(name, INPUT.profileId ? { profileId: INPUT.profileId } : {});
 }
 
 /* ------------------------------------------------------------------ *
@@ -972,13 +975,94 @@ async function verifyPublished(page, title) {
   return { url: await page.evaluate(() => location.href), card: found };
 }
 
+/**
+ * 只读复查用的作品列表读取：不经过投稿流程，只按原运行的标题与提交窗口
+ * 找卡片。抖音卡片没有可用的作品 ID，所以时间窗口是避免同名旧稿的关键。
+ */
+async function verifyManaged(page, options = {}) {
+  const windowFrom = options.window?.fromMs ?? null;
+  const windowTo = options.window?.toMs ?? null;
+  await page.goto("https://creator.douyin.com/creator-micro/content/manage", { timeout: 90000 });
+  await page.waitForTimeout(4000);
+  await waitFor(page, "作品管理卡片", () => document.querySelectorAll("article").length > 0, { timeout: 30000, interval: 1000 }).catch(() => {});
+  const info = await page.evaluate(({ wantTitle, windowFrom, windowTo }) => {
+    const norm = (s) => String(s || "").replace(/\s+/g, "");
+    const wanted = norm(wantTitle).slice(0, 12);
+    const cards = [...document.querySelectorAll("article")].filter((c) => /creator-work-card/.test(String(c.className || "")));
+    const parseDate = (text) => {
+      const m = String(text || "").match(/(\d{4})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2}):(\d{2})/);
+      if (!m) return { label: null, epoch: null };
+      return { label: m[0], epoch: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() };
+    };
+    const read = (c) => {
+      const title = ((c.querySelector('[class*="creator-work-card__title"]') || {}).innerText || "").trim();
+      const text = (c.innerText || "").replace(/\s+/g, " ").trim();
+      const date = parseDate(text);
+      return { title, date: date.label, epoch: date.epoch, text: text.slice(0, 800) };
+    };
+    const all = cards.map(read);
+    const byTitle = all.filter((c) => c.title && norm(c.title).includes(wanted));
+    const inWindow = byTitle.filter((c) => c.epoch !== null &&
+      (windowFrom === null || c.epoch >= windowFrom) &&
+      (windowTo === null || c.epoch <= windowTo));
+    let hit = null;
+    let matchedBy = null;
+    let ambiguous = false;
+    if (inWindow.length === 1) { hit = inWindow[0]; matchedBy = "title-window"; }
+    else if (inWindow.length > 1) { hit = inWindow[0]; matchedBy = "title-window-ambiguous"; ambiguous = true; }
+    else if (byTitle.length) { matchedBy = "title-stale"; }
+    return {
+      found: hit, matchedBy, ambiguous, sameTitleCount: byTitle.length,
+      total: all.length, listedTitles: all.slice(0, 3).map((c) => c.title),
+    };
+  }, { wantTitle: INPUT.title, windowFrom, windowTo });
+  if (info.found) {
+    log("  作品卡片", JSON.stringify({ title: info.found.title, date: info.found.date }));
+    if (!info.matchedBy?.startsWith("title-window")) log("  ⚠️  没有命中本次复核窗口，不能当作本次回执");
+    if (info.ambiguous) log("  ⚠️  多张同标题卡片落在复核窗口内，不能确认是哪一张");
+  } else {
+    log("  作品卡片 (列表前三)", JSON.stringify(info.listedTitles));
+  }
+  return {
+    card: info.found && !info.ambiguous ? info.found.text : null,
+    cardFresh: info.matchedBy === "title-window",
+    matchedBy: info.matchedBy,
+    ambiguous: info.ambiguous === true,
+    sameTitleCount: info.sameTitleCount,
+    count: info.total,
+  };
+}
+
 /* ------------------------------------------------------------------ *
  * main
  * ------------------------------------------------------------------ */
 (async () => {
   const task = await pickSpace();
-  const page = (await task.pages())[0] || (await task.adopt((await task.tabs())[0].page));
+  let page = (await task.pages())[0] || null;
+  if (!page) {
+    try { const tabs = await task.tabs(); if (tabs?.[0]?.page) page = await task.adopt(tabs[0].page); } catch (_) {}
+  }
+  if (!page && typeof task.newPage === "function") page = await task.newPage();
   log(JSON.stringify({ spaceId: task.spaceId, page: page.label }));
+
+  if (INPUT.verifyOnly) {
+    try {
+      // 只读复查：先实时核对账号，再仅打开作品管理列表。
+      if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
+      const info = await verifyManaged(page, { window: INPUT.verifyWindow || null });
+      const payload = {
+        platform: "douyin", title: INPUT.title, manageUrl: "https://creator.douyin.com/creator-micro/content/manage",
+        card: info.card, cardFresh: info.cardFresh, matchedBy: info.matchedBy, ambiguous: info.ambiguous,
+        sameTitleCount: info.sameTitleCount, totalCount: info.count,
+        unverified: !info.card || info.ambiguous, verifyOnly: true,
+        note: info.ambiguous ? "抖音作品管理有多张同标题卡片落在复核窗口内，不能确认是哪一张。" : null,
+      };
+      console.log("VERIFY " + JSON.stringify(payload));
+    } finally {
+      try { await task.finish({ keep: [] }); } catch (_) {}
+    }
+    return;
+  }
 
   const dy = INPUT.platforms.douyin;
   const schedule = dy.schedule || null;

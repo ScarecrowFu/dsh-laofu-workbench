@@ -176,7 +176,7 @@ test('only calibrated platforms, submitted-looking runs and non-rehearsals can b
   assert.equal(env.calls.length, 0)
 
   const other = await env.runs.create({
-    id: 'run-douyin', taskId: 'task-1', taskRevision: 1, platform: 'douyin', mode: 'now',
+    id: 'run-xhs', taskId: 'task-1', taskRevision: 1, platform: 'xiaohongshu', mode: 'now',
     status: 'unverified', possibleSubmission: true, result: { title: '旧标题' }, receipt: null,
   })
   await assert.rejects(env.rechecker.recheck(other.id), /自动复查尚未接通/u)

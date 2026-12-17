@@ -885,7 +885,7 @@ window.__ModuleLoader__.load({
       const tone = receipt?.tone || runTone(run);
       const detail = receipt?.detail || run.failure?.message || runLine(run);
       const canEditReceipt = !ACTIVE.has(run.status) && Boolean(receipt);
-      const canRecheck = !ACTIVE.has(run.status) && run.platform === 'bilibili' && receipt?.canVerify === true &&
+      const canRecheck = !ACTIVE.has(run.status) && ['bilibili', 'douyin'].includes(run.platform) && receipt?.canVerify === true &&
         ['unverified', 'submitted', 'reviewing', 'scheduled'].includes(receipt?.state);
       const setField = (key, value) => setForm({ ...form, [key]: value });
       const saveReceipt = async () => {
@@ -974,7 +974,7 @@ window.__ModuleLoader__.load({
       detail ? h('p', { className: receipt?.tone === 'warm' || receipt?.tone === 'bad' ? 'ap-note' : 'ap-muted' }, detail) : null,
       run.lastVerify ? h('p', { className: run.lastVerify.ok ? 'ap-faint' : 'ap-note' },
         '上次只读复查：' + fmt(run.lastVerify.at) + (run.lastVerify.message ? ' · ' + run.lastVerify.message : '')) : null,
-      canRecheck ? h('p', { className: 'ap-faint', style: { margin: 0 } }, '「重新查平台」只读打开 B站内容管理列表核对，不会上传或提交；结果会自动更新回执。') : null,
+      canRecheck ? h('p', { className: 'ap-faint', style: { margin: 0 } }, '「重新查平台」只读打开平台的作品管理列表核对，不会上传或提交；结果会自动更新回执。') : null,
       receipt?.targetPassedUnverified ? h('p', { className: 'ap-error' }, '目标时间已经过了，但还没有平台确认公开的证据。请点「去平台核实」或更新回执；确认前不要重发。') : null,
       receipt?.needsVerification && receipt?.state === 'submitted' ? h('p', { className: 'ap-faint' }, '平台只确认已提交，没有确认公开。') : null,
       identity ? h('p', { className: 'ap-faint' }, '提交账号：' + (identity.actual || identity.expected || '—') + (identity.checkedAt ? ' · 核对于 ' + fmt(identity.checkedAt) : '')) : null,
