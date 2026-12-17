@@ -1683,11 +1683,14 @@ async function main() {
     const coverName = await setCover(page, COVER);
     let originalResult = null;
 
+    let collectionApplied = null;
     if (COLLECTION) {
       step = "加入合集";
       try {
         await setCollection(page, COLLECTION);
+        collectionApplied = true;
       } catch (e) {
+        collectionApplied = false;
         if (COLLECTION_REQUIRED) throw e;
         log("⚠️  合集没加上（required=false，继续）:", e.message);
       }
@@ -1730,6 +1733,9 @@ async function main() {
       step = "核对";
       verify = await verifyManage(page);
     }
+    const xhsCard = verify.cardInfo || null;
+    const xhsScheduleHit = String(xhsCard?.statusText || "").match(/(\d{4}-\d{2}-\d{2}\s*\d{1,2}:\d{2})|(\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2})/u);
+    const scheduledLabel = SCHEDULE && xhsScheduleHit ? xhsScheduleHit[0] : null;
 
     const result = {
       platform: "xiaohongshu",
@@ -1753,6 +1759,10 @@ async function main() {
       card: verify.card,
       cardInfo: verify.cardInfo,
       totalCount: verify.count,
+      unverified: submitResult !== "skipped" && !xhsCard,
+      scheduledLabel,
+      scheduleSource: scheduledLabel ? "platform" : null,
+      collectionApplied,
       elapsedSec: Math.round((Date.now() - t0) / 1000),
       note: submitResult === "skipped"
         ? "--no-submit：全流程校验通过，未真实发布"

@@ -5,10 +5,12 @@ import { registerLwbPack } from '@scitiger-ai/lwb-pack-sdk'
 import AutoPublishGateway from './gateway.mjs'
 import { AutoPublishStore } from './auto-publish-store.mjs'
 import { AutoPublishRunStore, PublishEngine } from './auto-publish-runs.mjs'
+import { AutoPublishBatchStore } from './auto-publish-batches.mjs'
 import { readDriverSource } from './auto-publish-drivers.mjs'
 import { createAdapter } from './auto-publish-adapt.mjs'
 import { contractOf } from './auto-publish-task.mjs'
 import { runEgoRound, EgoUnavailableError } from './auto-publish-browser.mjs'
+import { buildIdentityProbeScript, parseIdentityProbeOutput } from './auto-publish-identity.mjs'
 
 export const inject = ['lwbPackRegistry', 'lwbPackServices']
 
@@ -28,6 +30,7 @@ export async function apply(ctx, config = {}) {
   const context = await scope.context()
   const store = await new AutoPublishStore(context.workspacePath).init()
   const runs = await new AutoPublishRunStore(context.workspacePath).init()
+  const batches = await new AutoPublishBatchStore(context.workspacePath).init()
 
   const inbox = new MediaInbox(context.workspacePath)
   ctx.provide('autoPublishInbox', inbox)
@@ -55,8 +58,24 @@ export async function apply(ctx, config = {}) {
   ctx.provide('autoPublishScope', scope)
   ctx.provide('autoPublishStore', store)
   ctx.provide('autoPublishRuns', runs)
+  ctx.provide('autoPublishBatches', batches)
   ctx.provide('autoPublishEngine', engine)
   ctx.provide('autoPublishAdapter', createAdapter({ ctx, packId: manifest.id }))
+  ctx.provide('autoPublishIdentity', {
+    /** One read-only browser round. It never clicks, uploads or submits. */
+    async probe({ platform, expected = '', profileId = null, accounts = null }) {
+      const status = await scope.browser.status()
+      if (!status?.ego?.available) throw new EgoUnavailableError('没有找到 ego-browser：这台电脑还没装 ego lite。')
+      const script = buildIdentityProbeScript({
+        platform, expected, profileId,
+        channelUrl: accounts?.defaults?.youtube?.channelUrl || '',
+      })
+      const result = await runEgoRound({ command: status.ego.command, script, timeoutMs: 90_000 })
+      return parseIdentityProbeOutput(result.output, {
+        platform, profileId, expected, checkedAt: new Date().toISOString(),
+      })
+    },
+  })
   if (scope.studio) ctx.effect(() => scope.studio(publishingStudio(store, runs)), 'studio: register project actions')
   ctx.plugin(AutoPublishGateway)
   ctx.effect(() => registerLwbPack(ctx, manifest), 'auto-publish: register capability pack')

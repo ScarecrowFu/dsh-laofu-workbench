@@ -1829,6 +1829,11 @@ async function main() {
       step = "核对";
       verify = await verifyManage(page);
     }
+    const cardInfo = verify.cardInfo || null;
+    const unverified = submitResult !== "skipped" && (!cardInfo || verify.cardFresh === false);
+    const statusText = cardInfo?.statusText || "";
+    const scheduleHit = statusText.match(/(\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2})|(\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2})/u);
+    const scheduledLabel = SCHEDULE && scheduleHit ? scheduleHit[0] : null;
 
     // 带货落库核对（只有真挂了商品才做）。失败只警告——稿件已经投出去了。
     let goodsVerify = null;
@@ -1858,6 +1863,10 @@ async function main() {
       card: verify.card,
       cardInfo: verify.cardInfo,
       totalCount: verify.count,
+      unverified,
+      scheduledLabel,
+      scheduleSource: scheduledLabel ? "platform" : null,
+      collectionApplied: SEASON ? true : null,
       goodsAttached: goodsVerify ? goodsVerify.attached : null,
       goodsVerifyCard: goodsVerify ? goodsVerify.card || goodsVerify.error : null,
       elapsedSec: Math.round((Date.now() - t0) / 1000),

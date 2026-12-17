@@ -11,6 +11,7 @@ import { filmStudio } from '../../packs/review-film/studio.mjs'
 import ReviewFilmStore from '../../packs/review-film/store.mjs'
 import { modelStudio } from '../../packs/model-review/studio.mjs'
 import { publishingStudio, distributionPlan } from '../../packs/auto-publish/studio.mjs'
+import { parseDistributionIntent } from '../../packs/auto-publish/auto-publish-intent.mjs'
 import { AutoPublishStore } from '../../packs/auto-publish/auto-publish-store.mjs'
 
 async function setup(t) {
@@ -71,10 +72,29 @@ test('measurement snapshot crosses into film without mixing followups, only veri
   await assert.rejects(studio.change({ ...request, revision: 2 }), /变化/)
 })
 
-test('ambiguous platform instructions stay unselected', () => {
-  for (const text of ['不要发抖音', '只发抖音，明晚', '抖音立即，其他平台明晚19:45']) {
-    assert.equal(Object.values(distributionPlan(text)).some(p => p.enabled), false)
+test('one sentence fills recognized platforms and times while surfacing uncertainty', () => {
+  const now = new Date('2026-12-17T20:31:00+08:00')
+  const mixed = parseDistributionIntent('抖音立即，其他平台明晚19:45', { now })
+  assert.equal(mixed.platforms.douyin.enabled, true)
+  assert.equal(mixed.platforms.douyin.schedule, null)
+  for (const id of ['youtube', 'bilibili', 'wechat', 'xiaohongshu', 'kuaishou']) {
+    assert.equal(mixed.platforms[id].enabled, true)
+    assert.equal(mixed.platforms[id].schedule.date, '2026-12-18')
+    assert.equal(mixed.platforms[id].schedule.time, '19:45')
   }
+  assert.equal(mixed.unresolved.length, 0)
+
+  const excludedOnly = parseDistributionIntent('不要发抖音', { now })
+  assert.equal(excludedOnly.platforms.douyin.enabled, false)
+  assert.equal(Object.values(excludedOnly.platforms).some(platform => platform.enabled === true), false)
+  assert.ok(excludedOnly.unresolved.some(issue => issue.code === 'PLATFORM_AMBIGUOUS'))
+  assert.equal(Object.values(distributionPlan('不要发抖音')).some(platform => platform.enabled), false)
+
+  const missingTime = parseDistributionIntent('只发抖音，明晚', { now })
+  assert.equal(missingTime.platforms.douyin.enabled, true)
+  assert.equal(missingTime.platforms.douyin.schedule, null)
+  assert.equal(missingTime.platforms.douyin.scheduleUnresolved, true)
+  assert.ok(missingTime.unresolved.some(issue => issue.code === 'TIME_MISSING'))
 })
 
 test('AI can only suggest a host-provided transfer and cannot submit to a platform', async () => {

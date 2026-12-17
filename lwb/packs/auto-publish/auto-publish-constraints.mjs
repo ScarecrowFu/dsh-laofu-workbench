@@ -365,6 +365,11 @@ export function checkWork(work, { now = Date.now() } = {}) {
     }
 
     if (rule.schedule) {
+      if (cfg.scheduleUnresolved) {
+        add('blocker', platform, 'schedule', 'SCHEDULE_UNRESOLVED',
+          `${rule.name} 的发布时间还没说清：指令里提到了时间，但没有识别成确定的日期和时刻。`,
+          '请选一个具体时间，或点「立即发布」明确表示现在发')
+      }
       if (cfg.schedule) {
         const at = scheduleEpoch(cfg.schedule)
         if (at === null) {

@@ -25,6 +25,9 @@ export function defaultAccounts() {
     schemaVersion: 1,
     profiles: Object.fromEntries(PLATFORM_ORDER.map((platform) => [platform, ''])),
     defaults,
+    // What the owner expects the platform account to be, and the latest
+    // read-back. A browser profile never stands in for this.
+    identities: Object.fromEntries(PLATFORM_ORDER.map((platform) => [platform, { expected: '' }])),
     lists: {
       playlists: [],
       douyinCollections: [],
@@ -45,6 +48,9 @@ function normalizeAccounts(input) {
   if (!input || typeof input !== 'object') return base
   for (const platform of PLATFORM_ORDER) {
     if (typeof input.profiles?.[platform] === 'string') base.profiles[platform] = input.profiles[platform].slice(0, 120)
+    if (typeof input.identities?.[platform]?.expected === 'string') {
+      base.identities[platform].expected = input.identities[platform].expected.trim().slice(0, 120)
+    }
     if (input.defaults?.[platform] && typeof input.defaults[platform] === 'object') {
       base.defaults[platform] = { ...base.defaults[platform], ...input.defaults[platform] }
     }
@@ -196,10 +202,12 @@ export class AutoPublishStore {
   }
 
   async saveAccounts(patch) {
-    const next = normalizeAccounts({ ...this.getAccounts(), ...(patch && typeof patch === 'object' ? patch : {}) })
-    await writeJsonAtomic(this.accountsPath, next)
-    this.accounts = next
-    return clone(next)
+    return this.writes.run('accounts', async () => {
+      const next = normalizeAccounts({ ...this.getAccounts(), ...(patch && typeof patch === 'object' ? patch : {}) })
+      await writeJsonAtomic(this.accountsPath, next)
+      this.accounts = next
+      return clone(next)
+    })
   }
 
   /** Merge one platform's defaults (what the 账号 page edits). */
@@ -207,6 +215,14 @@ export class AutoPublishStore {
     if (!PLATFORMS[platform]) throw new Error('平台无效。')
     const accounts = this.getAccounts()
     accounts.defaults[platform] = { ...accounts.defaults[platform], ...(defaults && typeof defaults === 'object' ? defaults : {}) }
+    return this.saveAccounts(accounts)
+  }
+
+  /** Record one platform read-back; the expectation stays the owner's setting. */
+  async saveIdentityCheck(platform, record) {
+    if (!PLATFORMS[platform]) throw new Error('平台无效。')
+    const accounts = this.getAccounts()
+    accounts.lastCheck = { ...(accounts.lastCheck || {}), [platform]: record }
     return this.saveAccounts(accounts)
   }
 

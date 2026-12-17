@@ -1022,11 +1022,14 @@ async function verifyPublished(page, title) {
     stage("skip_cover", { reason: "no_3x4" });
   }
 
+  let collectionApplied = null;
   if (dy.collection) {
     try {
       await selectCollection(page, dy.collection);
+      collectionApplied = true;
     } catch (e) {
       // 合集是可选项，失败不该拦发布，但要出声
+      collectionApplied = false;
       log("⚠️  合集选择失败：" + e.message);
       stage("select_collection_failed", { error: e.message });
     }
@@ -1050,6 +1053,9 @@ async function verifyPublished(page, title) {
   //    但**必须显式标记 unverified**，交给 publish_*.py 打印警告 ——
   //    EP12 那次就是 card=null 却一句 DONE 带过，实际上作品压根没创建。
   const unverified = !res.card;
+  const cardText = res.card ? res.card.text || "" : "";
+  const scheduleHit = cardText.match(/(\d{4}[-年]\d{1,2}[-月]\d{1,2}日?\s*\d{1,2}[:：]\d{2})|(\d{1,2}月\d{1,2}日\s*\d{1,2}[:：]\d{2})/u);
+  const scheduledLabel = schedule && scheduleHit ? scheduleHit[0] : null;
 
   log("RESULT " + JSON.stringify(res));
   if (unverified) {
@@ -1072,6 +1078,9 @@ async function verifyPublished(page, title) {
         manageUrl: res.url,
         card: res.card ? res.card.text : null,
         unverified,
+        scheduledLabel,
+        scheduleSource: scheduledLabel ? "platform" : null,
+        collectionApplied,
       })
   );
 })().catch(async (err) => {

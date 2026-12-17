@@ -888,6 +888,7 @@ async function pickSpace() {
     throw new Error("没能确认发布结果，请到 Studio 内容页人工核对");
   }
 
+  const scheduledLabel = schedule ? (result.scheduledFor || null) : null;
   console.log("DONE " + JSON.stringify({
     spaceId: task.spaceId,
     videoId: result.videoId,
@@ -895,6 +896,8 @@ async function pickSpace() {
     title: INPUT.title,
     visibility: schedule ? "scheduled" : yt.visibility,
     scheduledFor: result.scheduledFor || (schedule ? `${schedule.date} ${schedule.time}` : null),
+    scheduledLabel,
+    scheduleSource: scheduledLabel ? "platform" : null,
     timezone: schedule ? schedule.timezone : null,
   }));
 })().catch(async (err) => {

@@ -1072,6 +1072,7 @@ async function main() {
     result.description = d;
     result.cover = await setCover(page, COVER);
     result.collection = await setCollection(page);
+    result.collectionApplied = COLLECTION ? Boolean(result.collection) : null;
     result.declaration = await setDeclaration(page);
 
     if (SCHEDULE) {
@@ -1102,6 +1103,12 @@ async function main() {
     result.manageUrl = sub.url;
     result.worksBefore = sub.before;
     result.card = await verifyManage(page, TITLE.slice(0, 14));
+    const ksStatus = result.card?.status || "";
+    const ksDate = result.card?.date || "";
+    const scheduledLabel = SCHEDULE && /定时|已排定/.test(ksStatus) && ksDate ? ksDate : null;
+    result.scheduledLabel = scheduledLabel;
+    result.scheduleSource = scheduledLabel ? "platform" : null;
+    result.unverified = !result.card;
     result.finishedAt = new Date().toISOString();
 
     log("DONE " + JSON.stringify(result));

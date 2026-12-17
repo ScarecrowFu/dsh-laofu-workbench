@@ -9,29 +9,32 @@
 import { randomUUID } from 'node:crypto'
 import { SerialQueue } from '../../pack-sdk/store.mjs'
 import { mkdir, readdir, readFile, appendFile } from 'node:fs/promises'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { withInput, buildDriverInput, rehearsalSupported } from './auto-publish-drivers.mjs'
 import { DEFAULT_ROUND_MS } from './auto-publish-browser.mjs'
 import { checkWork, blockingIssues, PLATFORMS } from './auto-publish-constraints.mjs'
+import { classifyReceipt } from './auto-publish-receipts.mjs'
 
-export const RUN_STATUSES = Object.freeze(['queued', 'running', 'checkpoint', 'succeeded', 'failed', 'cancelled', 'rehearsed', 'submitted', 'scheduled', 'unverified'])
-export const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'rehearsed', 'submitted', 'scheduled', 'unverified'])
+export const RUN_STATUSES = Object.freeze(['queued', 'running', 'checkpoint', 'succeeded', 'failed', 'cancelled', 'rehearsed', 'submitted', 'scheduled', 'unverified', 'reviewing'])
+export const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'rehearsed', 'submitted', 'scheduled', 'unverified', 'reviewing'])
 const ACTIVE = new Set(['queued', 'running', 'checkpoint'])
+const SUBMIT_STAGE = /^(?:submit|click_publish|publish|schedule_confirm|read_result|verify|verify_manage|核对内容管理)$/u
 
 function nowIso() { return new Date().toISOString() }
 
 function isSubmit(event) {
-  return event.type === 'stage' && /^(?:submit|click_publish|publish|schedule_confirm|read_result|verify|核对内容管理)/u.test(event.name)
+  return event.type === 'stage' && SUBMIT_STAGE.test(event.name)
 }
 
-export function resultStatus(mode, result) {
-  if (mode === 'rehearsal' || result.dryRun || result.noSubmit || result.published === false || result.submitted === false) return 'rehearsed'
-  if (result.raw || result.unverified || result.card === null || result.goodsAttached === false || result.linkInPayloadOk === false) return 'unverified'
-  if (result.scheduled || result.scheduleApplied || result.scheduledFor) return result.scheduledLabel ? 'scheduled' : 'submitted'
-  if (result.visibility === 'private' || result.visibility === 'unlisted') return 'submitted'
-  return result.videoId ? 'succeeded' : result.card ? 'submitted' : 'unverified'
+export function isSubmitStage(stage) {
+  return typeof stage === 'string' && SUBMIT_STAGE.test(stage)
 }
+
+// The receipt classifier is the single source of truth for what a driver's
+// DONE payload has actually proven. Kept exported here for existing imports.
+export { resultStatus } from './auto-publish-receipts.mjs'
 
 /* ------------------------------------------------------------------ protocol */
 
@@ -115,9 +118,22 @@ export class AutoPublishRunStore {
     await mkdir(this.root, { recursive: true, mode: 0o700 })
     for (const run of await this.list({ limit: Infinity })) {
       if (!ACTIVE.has(run.status)) continue
-      await this.update(run.id, { status: run.mode === 'rehearsal' ? 'cancelled' : 'unverified',
-        possibleSubmission: run.mode !== 'rehearsal', finishedAt: nowIso(),
-        failure: { code: 'INTERRUPTED', message: '上次工作台中断，请先核对平台记录。', resumable: false } })
+      if (run.mode === 'rehearsal') {
+        await this.update(run.id, { status: 'cancelled', possibleSubmission: false, finishedAt: nowIso(),
+          failure: { code: 'INTERRUPTED', message: '上次工作台中断，预演没有完成。', resumable: false } })
+      } else if (run.possibleSubmission || isSubmitStage(run.stage) || run.submissionStartedAt) {
+        await this.update(run.id, { status: 'unverified', possibleSubmission: true, finishedAt: nowIso(),
+          failure: { code: 'INTERRUPTED', message: '上次工作台在提交阶段中断，请先到平台核实，不要重发。', resumable: false } })
+      } else {
+        // Before the submit boundary a restart is not a possible submission.
+        // Keep the latest safe space so a person can re-confirm and continue;
+        // never start it automatically.
+        await this.update(run.id, { status: 'failed', possibleSubmission: false, finishedAt: nowIso(),
+          failure: { code: 'INTERRUPTED_SAFE', message: run.status === 'queued'
+            ? '上次工作台在开始前退出，没有上传或提交。'
+            : '上次工作台在提交前退出。可在重新核对后接着最近的安全现场，不会自动重试。',
+            resumable: Boolean(run.round?.spaceId) } })
+      }
     }
     return this
   }
@@ -181,6 +197,25 @@ export class AutoPublishRunStore {
       this.cache.set(id, next)
       return structuredClone(next)
     })
+  }
+
+  /**
+   * Persist a boundary without waiting for the event loop.
+   *
+   * `STAGE submit` arrives while the driver is already moving toward the
+   * click. A queued async write could lose that race if the host exits now, so
+   * this one critical state is written synchronously before we return from the
+   * line handler.
+   */
+  updateSync(id, patch) {
+    const current = this.cache.get(id) || JSON.parse(readFileSync(this.#file(id), 'utf8'))
+    const next = typeof patch === 'function' ? patch(structuredClone(current)) : { ...current, ...patch }
+    next.updatedAt = nowIso()
+    const temp = `${this.#file(id)}.${process.pid}.tmp`
+    writeFileSync(temp, JSON.stringify(next, null, 2), { mode: 0o600 })
+    renameSync(temp, this.#file(id))
+    this.cache.set(id, next)
+    return structuredClone(next)
   }
 
   async appendLog(id, events) {
@@ -250,12 +285,15 @@ export class PublishEngine {
    * Create a run and start driving it. Returns the queued record; the caller
    * tracks the promise in the pack lifecycle (`scope.background`).
    */
-  async start({ task, platform, mode = 'now', scheduledFor = null, accounts = this.loadAccounts(), fingerprint = null, resumeSpace = null }) {
+  async start({ task, platform, mode = 'now', scheduledFor = null, accounts = this.loadAccounts(), fingerprint = null, resumeSpace = null, authorization = null, batchId = null }) {
     await this.preflight({ work: task, platform, mode })
     const run = await this.runs.create({
       taskId: task.id,
       taskRevision: task.revision,
       fingerprint, profileId: accounts.profiles?.[platform] || null,
+      contentSha256: authorization?.contentSha256 || null,
+      batchId,
+      authorization: authorization ? structuredClone(authorization) : null,
       ...(resumeSpace ? { round: { n: 0, spaceId: resumeSpace, startedAt: null, deadlineHit: false } } : {}),
       platform,
       mode,
@@ -299,15 +337,28 @@ export class PublishEngine {
     if (this.cancelled.delete(runId)) controller.abort()
 
     let rounds = 0
-    let possibleSubmission = false
+    let possibleSubmission = Boolean(run.possibleSubmission)
     try {
       await this.runs.update(runId, { status: 'running', startedAt: run.startedAt || nowIso() })
       while (true) {
         if (this.batch?.stop || this.stopping) controller.abort()
-        if (controller.signal.aborted) { run = await this.runs.update(runId, { status: 'cancelled', finishedAt: nowIso() }); break }
+        if (controller.signal.aborted) {
+          run = await this.runs.update(runId, possibleSubmission
+            ? { status: 'unverified', possibleSubmission: true, finishedAt: nowIso(),
+                failure: { at: run.stage, code: 'VERIFY_FIRST', message: '已进入提交阶段时被停止，结果未知。请到平台核实，不要重发。', resumable: false } }
+            : { status: 'cancelled', finishedAt: nowIso() })
+          break
+        }
         const task = frozenTask ?? await this.loadTask(run.taskId)
         const accounts = frozenAccounts ?? this.loadAccounts()
         if (rounds >= this.maxRounds) {
+          if (possibleSubmission) {
+            run = await this.runs.update(runId, {
+              status: 'unverified', possibleSubmission: true, finishedAt: nowIso(),
+              failure: { at: run.stage, message: '已经进入提交阶段，但轮次用完，结果未知。请到平台核实，不要重发。', resumable: false, code: 'VERIFY_FIRST' },
+            })
+            break
+          }
           run = await this.runs.update(runId, {
             status: 'failed', finishedAt: nowIso(),
             failure: { at: run.stage, message: `已经跑了 ${run.round.n} 轮还没完成，先停在这里。`, resumable: true, code: 'ROUND_LIMIT' },
@@ -324,24 +375,48 @@ export class PublishEngine {
         }))
         const lines = []
         const seen = { stage: run.stage }
+        const mode = run.mode
+        const platform = run.platform
         const result = await this.spawn({
           script, signal: controller.signal, timeoutMs: this.roundMs,
           onLine: (line) => {
             const event = parseLine(line)
             if (!event) return
             lines.push(event)
-            if (run.mode !== 'rehearsal' && isSubmit(event)) possibleSubmission = true
-            if (event.type === 'space') run = { ...run, round: { ...run.round, spaceId: event.spaceId } }
-            // Persist every stage boundary but keep per-line writes off the hot path.
-            if (event.type === 'stage' && event.name !== seen.stage) {
-              seen.stage = event.name
-              void this.runs.update(runId, (current) => ({ ...current, stage: event.name })).catch(() => {})
+            try {
+              if (event.type === 'space') {
+                run = this.runs.updateSync(runId, (current) => ({ ...current, round: { ...current.round, spaceId: event.spaceId } }))
+              }
+              // Persist every stage boundary. The submit stage is synchronous:
+              // if this process disappears immediately after, recovery must
+              // know a submission may have happened.
+              if (event.type === 'stage' && event.name !== seen.stage) {
+                seen.stage = event.name
+                const boundary = mode !== 'rehearsal' && isSubmit(event)
+                if (boundary) possibleSubmission = true
+                run = this.runs.updateSync(runId, (current) => ({
+                  ...current, stage: event.name,
+                  ...(boundary ? { possibleSubmission: true, submissionStartedAt: current.submissionStartedAt || nowIso() } : {}),
+                }))
+              }
+            } catch {
+              // If the boundary could not be written, do not let the driver
+              // continue toward a click we could not account for.
+              possibleSubmission = true
+              controller.abort()
             }
           },
         })
         const protocol = readProtocol(result.output)
         const events = lines.length ? lines : protocol.events
-        if (run.mode !== 'rehearsal' && events.some(isSubmit)) possibleSubmission = true
+        if (mode !== 'rehearsal' && events.some(isSubmit)) {
+          possibleSubmission = true
+          if (!run.possibleSubmission) {
+            run = this.runs.updateSync(runId, (current) => ({
+              ...current, possibleSubmission: true, submissionStartedAt: current.submissionStartedAt || nowIso(),
+            }))
+          }
+        }
         await this.runs.appendLog(runId, events.map((event) => ({ ...event, at: nowIso(), round: run.round.n })))
         if ((!protocol.done || controller.signal.aborted) && possibleSubmission) {
           run = await this.runs.update(runId, { status: 'unverified', possibleSubmission, finishedAt: nowIso(),
@@ -355,10 +430,20 @@ export class PublishEngine {
 
         const spaceId = protocol.spaceId ?? run.round.spaceId
         if (protocol.done) {
+          const planned = task.platforms?.[platform] || null
+          const receiptResult = { ...(protocol.done || {}) }
+          if (run.scheduledFor && receiptResult.targetScheduledFor === undefined) receiptResult.targetScheduledFor = run.scheduledFor
+          const classified = classifyReceipt({
+            platform, mode, result: receiptResult, previous: run.receipt || null,
+            planned, now: this.now().getTime(),
+          })
           run = await this.runs.update(runId, {
-            status: resultStatus(run.mode, protocol.done), stage: protocol.lastStage || run.stage, finishedAt: nowIso(), failure: null,
+            status: classified.status, stage: protocol.lastStage || run.stage, finishedAt: nowIso(), failure: null,
             round: { ...run.round, spaceId },
             result: protocol.done ?? {},
+            receipt: classified.receipt || null,
+            extras: Array.isArray(classified.extras) ? classified.extras : [],
+            possibleSubmission: mode === 'rehearsal' ? false : Boolean(possibleSubmission || classified.status !== 'rehearsed'),
           })
           break
         }

@@ -1651,6 +1651,9 @@ async function main() {
       card: verify.card,
       cardHitBy: verify.hitBy,
       scheduledLabel: verify.scheduledLabel,
+      scheduleSource: verify.scheduledLabel ? "platform" : null,
+      unverified: !verify.card,
+      albumApplied: ALBUM ? true : null,
       manageUrl: WX.manage,
       elapsedSec: Math.round((Date.now() - t0) / 1000),
       note: SCHEDULE

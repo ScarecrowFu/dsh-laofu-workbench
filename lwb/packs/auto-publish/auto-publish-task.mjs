@@ -6,6 +6,7 @@
  * read a flattened `contract` view of it, so the rules live in exactly one
  * place and the user never has to look at a contract file.
  */
+import { createHash } from 'node:crypto'
 import { PLATFORM_ORDER, PLATFORMS, platformDefaults } from './auto-publish-constraints.mjs'
 
 const TASK_NAME = /^[^\\/:*?"<>|]{1,120}$/u
@@ -33,6 +34,56 @@ function scheduleOf(value) {
   return { at: `${date}T${time}`, date, time, timezone: text(value.timezone, 40) || 'Asia/Shanghai', utcOffset: text(value.utcOffset, 8) || '+08:00' }
 }
 
+/** The base a locked platform copy was agreed against. */
+export function baseSnapshot(task) {
+  return {
+    copy: {
+      title: text(task?.copy?.title, 300).trim(),
+      description: text(task?.copy?.description, 20_000),
+      tags: list(task?.copy?.tags),
+      hashtags: list(task?.copy?.hashtags),
+    },
+    video: {
+      path: text(task?.video?.path, 2000).trim(),
+      bytes: Number.isFinite(task?.video?.bytes) ? Math.max(0, Math.trunc(task.video.bytes)) : 0,
+      name: text(task?.video?.name, 200).trim(),
+    },
+  }
+}
+
+function sameSnapshot(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+function lockedCopyFields(entry) {
+  return {
+    title: entry.title || '',
+    description: entry.description || '',
+    tags: entry.tags || [],
+    hashtags: entry.hashtags || [],
+  }
+}
+
+function intakeOf(value, previous = null) {
+  const source = value && typeof value === 'object' ? value : previous
+  if (!source || typeof source !== 'object') return { unresolved: [], notes: [], negations: {} }
+  const unresolved = (Array.isArray(source.unresolved) ? source.unresolved : [])
+    .filter(item => item && typeof item.message === 'string' && item.message.trim())
+    .map(item => ({
+      code: text(item.code, 60).trim() || 'UNRESOLVED',
+      message: text(item.message, 300).trim(),
+      ...(Array.isArray(item.platforms) && item.platforms.length ? { platforms: item.platforms.filter(id => PLATFORMS[id]).slice(0, 6) } : {}),
+    }))
+    .slice(0, 12)
+  const notes = (Array.isArray(source.notes) ? source.notes : [])
+    .filter(note => typeof note === 'string' && note.trim()).map(note => text(note, 300).trim()).slice(0, 12)
+  const negations = {}
+  for (const key of ['goods', 'course', 'original']) {
+    if (source.negations?.[key] === true) negations[key] = true
+  }
+  return { unresolved, notes, negations }
+}
+
 /** A blank task: nothing filled, every platform on, nothing scheduled. */
 export function blankTask(now = new Date()) {
   const at = now.toISOString()
@@ -42,6 +93,8 @@ export function blankTask(now = new Date()) {
     revision: 1,
     createdAt: at,
     updatedAt: at,
+    instruction: '',
+    intake: { unresolved: [], notes: [], negations: {} },
     video: { path: '', bytes: 0, name: '' },
     copy: { title: '', description: '', tags: [], hashtags: [] },
     covers: { '16:9': '', '4:3': '', '3:4': '' },
@@ -55,13 +108,14 @@ export function blankTask(now = new Date()) {
 export function normalizeTask(input, previous = null) {
   const base = previous || blankTask()
   if (!input || typeof input !== 'object') throw new Error('任务内容无效。')
-  const task = {
+const task = {
     schemaVersion: 1,
     id: base.id,
     instruction: text(input.instruction ?? base.instruction, 500),
     revision: base.revision,
     createdAt: base.createdAt,
     updatedAt: base.updatedAt,
+    intake: intakeOf(input.intake, previous?.intake || base.intake),
     video: {
       path: text(input.video?.path ?? base.video.path, 2000).trim(),
       bytes: Number.isFinite(input.video?.bytes) ? Math.max(0, Math.trunc(input.video.bytes)) : base.video.bytes,
@@ -94,7 +148,9 @@ export function normalizeTask(input, previous = null) {
     const entry = {
       enabled: incoming.enabled === undefined ? (previousOne.enabled !== false) : Boolean(incoming.enabled),
       schedule: scheduleOf(Object.hasOwn(incoming, 'schedule') ? incoming.schedule : previousOne.schedule),
+      scheduleUnresolved: false,
     }
+    if (!entry.schedule && (incoming.scheduleUnresolved ?? previousOne.scheduleUnresolved)) entry.scheduleUnresolved = true
     // Per-platform copy overrides. An empty string means "use the task's copy",
     // which is what the drivers already do when the field is absent.
     entry.title = text(incoming.title ?? previousOne.title, 300).trim()
@@ -107,7 +163,19 @@ export function normalizeTask(input, previous = null) {
       entry[key] = typeof fallback === 'boolean' ? (value === undefined ? fallback : Boolean(value)) : text(value ?? fallback, 300)
     }
     entry.locked = Boolean(incoming.locked ?? previousOne.locked)
-    if (previous && JSON.stringify(task.copy) !== JSON.stringify(previous.copy)) {
+    // A lock remembers the base it was agreed against. Editing the locked
+    // platform copy itself is an acknowledgement of the current base; editing
+    // only the base copy keeps the old snapshot so the difference can be shown.
+    const lockedFieldsChanged = Boolean(previous) && JSON.stringify(lockedCopyFields(entry)) !== JSON.stringify(lockedCopyFields(previousOne))
+    if (entry.locked) {
+      const inherited = previousOne.lockBase && typeof previousOne.lockBase === 'object' ? previousOne.lockBase : null
+      if (!previousOne.locked || !inherited || lockedFieldsChanged) entry.lockBase = baseSnapshot(task)
+      else entry.lockBase = inherited
+    } else {
+      entry.lockBase = null
+    }
+    const baseChanged = Boolean(previous) && (!sameSnapshot(baseSnapshot(previous), baseSnapshot(task)))
+    if (baseChanged) {
       task.adapt = { at: null, source: null, notes: {} }
       if (!entry.locked) {
         Object.assign(entry, { title: '', description: '', tags: [], hashtags: [] })
@@ -117,6 +185,38 @@ export function normalizeTask(input, previous = null) {
     task.platforms[platform] = entry
   }
   return task
+}
+
+/**
+ * Locked copies whose base copy or video changed after the lock was agreed.
+ *
+ * These are not errors by themselves: a person may deliberately keep a
+ * platform-specific version. They must be visible before submission and
+ * acknowledged explicitly, because a stale price is exactly the kind of bug
+ * that gets published when nobody recomputes the diff.
+ */
+export function lockedConflicts(task) {
+  const now = baseSnapshot(task)
+  const out = []
+  for (const platform of PLATFORM_ORDER) {
+    const entry = task.platforms?.[platform]
+    if (!entry?.locked || !entry.lockBase) continue
+    const before = entry.lockBase
+    const changed = []
+    if ((before.copy?.title || '') !== now.copy.title) changed.push({ field: 'title', label: '标题', before: before.copy?.title || '', after: now.copy.title })
+    if ((before.copy?.description || '') !== now.copy.description) changed.push({ field: 'description', label: '正文', before: before.copy?.description || '', after: now.copy.description })
+    if (JSON.stringify(before.copy?.tags || []) !== JSON.stringify(now.copy.tags)) changed.push({ field: 'tags', label: '标签', before: (before.copy?.tags || []).join(', '), after: now.copy.tags.join(', ') })
+    if (JSON.stringify(before.copy?.hashtags || []) !== JSON.stringify(now.copy.hashtags)) changed.push({ field: 'hashtags', label: '话题', before: (before.copy?.hashtags || []).join(' '), after: now.copy.hashtags.join(' ') })
+    if (JSON.stringify(before.video || {}) !== JSON.stringify(now.video)) changed.push({ field: 'video', label: '视频', before: before.video?.name || before.video?.path || '', after: now.video.name || now.video.path || '' })
+    if (!changed.length) continue
+    out.push({
+      platform, changed,
+      summary: `${PLATFORMS[platform].name} 的锁定专稿仍按旧基础生成：${changed.map(item => item.label).join('、')}已变化。`,
+      snapshot: { before, after: now },
+      digest: createHash('sha256').update(JSON.stringify({ platform, before, now })).digest('hex'),
+    })
+  }
+  return out
 }
 
 /**

@@ -157,7 +157,7 @@ test('a timed-out round becomes a checkpoint and the next round finishes the run
       lines.forEach(onLine)
       return { code: null, output: lines.join('\n'), timedOut: true }
     }
-    const lines = ['STAGE verify', 'DONE {"videoId":"abc","url":"https://youtu.be/abc"}']
+    const lines = ['STAGE verify', 'DONE {"videoId":"abc","url":"https://youtu.be/abc","card":"已发布","manageUrl":"https://creator.douyin.com/content/manage"}']
     lines.forEach(onLine)
     return { code: 0, output: lines.join('\n'), timedOut: false }
   }

@@ -19,9 +19,10 @@ window.__ModuleLoader__.load({
       queued: { label: '排队中', tone: 'muted' },
       running: { label: '正在发', tone: 'live' },
       checkpoint: { label: '续轮中', tone: 'live' },
-      succeeded: { label: '已发布', tone: 'ok' },
-      submitted: { label: '已提交', tone: 'live' },
-      scheduled: { label: '已排定', tone: 'ok' },
+      succeeded: { label: '已公开', tone: 'ok' },
+      submitted: { label: '已提交（未公开）', tone: 'live' },
+      reviewing: { label: '平台审核中', tone: 'live' },
+      scheduled: { label: '平台已确认排期', tone: 'ok' },
       rehearsed: { label: '预演完成，未提交', tone: 'muted' },
       unverified: { label: '待核实，勿重发', tone: 'warm' },
       failed: { label: '卡住了', tone: 'bad' },
@@ -294,7 +295,13 @@ window.__ModuleLoader__.load({
             const failed = Object.values(byPlatform).find(run => ['failed','unverified'].includes(run.status));
             const tone = live ? 'live' : failed ? 'bad' : runs.some((run) => run.status === 'succeeded') ? 'ok' : undefined;
             const enabled = ORDER.filter((platform) => task.platforms?.[platform]?.enabled !== false);
-            const doneCount = enabled.filter((platform) => ['succeeded','submitted','scheduled'].includes(byPlatform[platform]?.status)).length;
+            const doneCount = enabled.filter((platform) => ['succeeded','submitted','scheduled','reviewing'].includes(byPlatform[platform]?.status)).length;
+            const gates = enabled.map(platform => data.checks?.[platform]?.gate || null);
+            const latestCheck = Math.max(0, ...gates.map(gate => gate?.checkedAt ? Date.parse(gate.checkedAt) : 0));
+            const identityLine = enabled.map((platform, index) => {
+              const gate = gates[index];
+              return NAME[platform] + '：' + (gate?.ok ? (gate.actual || gate.expected) : gate?.label || '未核实');
+            }).join(' · ');
             return h('button', {
               key: task.id, type: 'button', className: 'ap-card clickable', 'data-tone': tone,
               onClick: () => setOpenId(task.id),
@@ -309,6 +316,8 @@ window.__ModuleLoader__.load({
                 `${task.video?.name || '没有视频'} · ${enabled.length} 个平台`,
                 runs.length ? ` · 已提交 ${doneCount}/${enabled.length}` : '',
                 ` · 更新 ${fmt(task.updatedAt)}`)),
+            h('div', { className: 'ap-faint', style: { lineHeight: 1.5 } },
+              '实际账号 · ' + identityLine + (latestCheck ? ' · 最近核实 ' + fmt(new Date(latestCheck).toISOString()) : '')),
             h('span', { style: { display: 'inline-flex', gap: 6 } }, enabled.map((platform) => {
               const run = byPlatform[platform];
               const state = run ? (run.status === 'succeeded' ? 'ok' : run.status === 'failed' ? 'bad' : ACTIVE.has(run.status) ? 'live' : undefined) : undefined;
@@ -444,6 +453,11 @@ window.__ModuleLoader__.load({
       const blocking = (issues || []).filter((issue) => issue.severity === 'blocker' && (!issue.platform || enabled.includes(issue.platform)));
       const live = query.value?.activeBatch || runs.find((run) => ACTIVE.has(run.status));
       const failed = runs.filter((run) => run.status === 'failed');
+      const batch = query.value?.batch || null;
+      const batchNotice = batch && batch.state !== 'running' && batch.state !== 'completed'
+        ? ({ interrupted: '上一批发布在本地服务退出时中断。已完成的回执和待核实的记录都保留了；没有开始的平台不会自动执行，请重新核对后再开始。',
+            stopped: '上一批已经停止后续平台。已经提交或待核实的作品不会因此被撤销，请以回执为准。',
+            attention: '上一批在某个平台停下，后面的平台没有执行。看完回执并处理原因后，再重新核对剩余平台。' })[batch.state] : null;
 
       const patch = next => {
         setIssues([]); setNote('');
@@ -495,10 +509,14 @@ window.__ModuleLoader__.load({
         } catch (e) { setError(errorText(e)); }
         setSaving('');
       };
-      const startTask = async () => {
+      const startTask = async (approval = {}) => {
         setSaving('start'); setError('');
         try {
-          await api('startTask', { id: draft.id, mode: confirm.mode, digest: confirm.digest, approved: true, resume: Object.fromEntries(confirm.items.map(item => [item.id, item.resumeSpace])) });
+          await api('startTask', {
+            id: draft.id, mode: confirm.mode, digest: confirm.digest, approved: true,
+            resume: Object.fromEntries(confirm.items.map(item => [item.id, item.resumeSpace])),
+            locks: approval.locks || {}, repost: approval.repost || {},
+          });
           await query.reload(); onChanged?.();
         } catch (cause) { setError(errorText(cause)); }
         setConfirm(false); setSaving('');
@@ -512,7 +530,7 @@ window.__ModuleLoader__.load({
       }) ? firstSchedule : null;
       const setShared = (schedule) => {
         const platforms = { ...draft.platforms };
-        for (const platform of enabled) platforms[platform] = { ...platforms[platform], schedule };
+        for (const platform of enabled) platforms[platform] = { ...platforms[platform], schedule, scheduleUnresolved: false };
         patch({ platforms });
       };
       const defaultWhen = () => {
@@ -655,7 +673,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'ap-fields', style: { marginTop: 8 } }, ORDER.filter((platform) => draft.platforms?.[platform]?.enabled !== false).map((platform) => {
           const schedule = draft.platforms?.[platform]?.schedule || null;
           const setSchedule = (date, time) => {
-            patchPlatform(platform, { schedule: date || time ? { at: `${date}T${time}`, date, time, timezone: 'Asia/Shanghai', utcOffset: '+08:00' } : null });
+            patchPlatform(platform, { schedule: date || time ? { at: `${date}T${time}`, date, time, timezone: 'Asia/Shanghai', utcOffset: '+08:00' } : null, scheduleUnresolved: false });
           };
           return h('div', { key: `at-${platform}`, className: 'ap-field' },
             h('label', null, h('span', null, `${NAME[platform]} 时间`), h('span', { className: 'ap-count' }, schedule ? '定时' : '立即')),
@@ -744,41 +762,106 @@ window.__ModuleLoader__.load({
         note ? h('p', { className: 'ap-note' }, note) : null,
         draft.video?.path && blocking.length ? h('p', { className: 'ap-error' }, `还有 ${blocking.length} 项没解决，最快的一个：${blocking[0].message}`) : null,
         draft.instruction && h('p', { className: 'ap-note' }, '原始要求 · ' + draft.instruction + '。请逐项核对平台和时间，未识别的要求需手动设置。'),
+        batchNotice ? h('p', { className: 'ap-error', role: 'status' }, batchNotice) : null,
+        (draft.intake?.unresolved || []).length ? h('div', { className: 'ap-error', role: 'status' },
+          h('strong', null, '这条指令还有没确定的地方：'),
+          h('ul', { style: { margin: '6px 0 0', paddingLeft: 20 } },
+            draft.intake.unresolved.map((item, index) => h('li', { key: index }, item.message)))) : null,
+        (draft.intake?.notes || []).length ? h('p', { className: 'ap-faint' }, '解析说明 · ' + draft.intake.notes.join(' · ')) : null,
         h('fieldset', { disabled: Boolean(saving || live), style: { display: 'grid', gap: 16, minWidth: 0, margin: 0, padding: 0, border: 0 } },
           stepVideo, stepCopy, stepCovers, stepPlatforms, stepDiff),
         editingCover && h(CoverEditor, { image: editingCover, onApply: applyFiles, onCancel: () => setEditingCover(null) }),
         progress && h('p', { className: 'ap-note', role: 'status' }, progress),
         stepRuns,
         footer,
-        confirm ? h(ConfirmPanel, { draft, plan: confirm, busy: Boolean(saving), onClose: () => setConfirm(false), onStart: () => void startTask() }) : null,
+        confirm ? h(ConfirmPanel, { draft, plan: confirm, busy: Boolean(saving), onClose: () => setConfirm(false), onStart: (approval) => void startTask(approval) }) : null,
         viewRun ? h(RunPanel, { runId: viewRun, onClose: () => setViewRun(null), onChanged: () => { void query.reload(); } }) : null);
     }
     function ConfirmPanel({ draft, plan, busy, onClose, onStart }) {
       const [approved, setApproved] = React.useState(false);
+      const [repostAck, setRepostAck] = React.useState({});
+      const [lockAck, setLockAck] = React.useState({});
+      const [reason, setReason] = React.useState('');
       const rehearsal = plan.mode === 'rehearsal';
+      const identityBlocked = plan.items.some(item => !item.identity?.ok);
+      const verifyBlocked = plan.items.some(item => (item.prior || []).some(prior => prior.requiresVerification));
+      const needsRepost = plan.items.filter(item => (item.prior || []).some(prior => prior.blocks && !prior.requiresVerification));
+      const allRepost = needsRepost.every(item => repostAck[item.id]);
+      const allLock = plan.items.every(item => !item.lockedConflict || lockAck[item.id]);
+      const ready = approved && !identityBlocked && !verifyBlocked && allLock &&
+        (needsRepost.length === 0 || (allRepost && Boolean(reason.trim())));
+      const submit = () => {
+        const locks = Object.fromEntries(plan.items.filter(item => item.lockedConflict && lockAck[item.id])
+          .map(item => [item.id, item.lockedConflict.digest]));
+        const repost = Object.fromEntries(plan.items.filter(item => repostAck[item.id])
+          .map(item => [item.id, {
+            confirmed: true, reason: reason.trim() || '确认再发一次',
+            priorRunIds: (item.prior || []).filter(prior => prior.blocks).map(prior => prior.runId),
+          }]));
+        onStart({ locks, repost });
+      };
+      const short = (value) => {
+        const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+        return text.length > 100 ? text.slice(0, 100) + '…' : (text || '—');
+      };
       return h(Panel, {
         title: rehearsal ? '核对预演内容' : '核对实际发布方案',
         hint: draft.video.path,
         onClose,
         footer: [
-          h('label', { key: 'h', className: 'ap-row' },
-            h('input', { type: 'checkbox', checked: approved, onChange: e => setApproved(e.target.checked) }),
-            '已在浏览器内核对各平台账号，同意以上操作'),
-          h('button', { key: 'go', type: 'button', className: 'lwb-primary-button', disabled: busy || !approved, onClick: onStart },
+          h('div', { key: 'h', style: { flex: '1 1 320px', display: 'grid', gap: 6 } },
+            needsRepost.length > 0 ? h('input', {
+              className: 'ap-input', value: reason, maxLength: 200,
+              placeholder: '为什么还要再发一次？（必填，例如：修正版重发）',
+              'aria-label': '再发一次的原因', onChange: e => setReason(e.target.value),
+            }) : null,
+            h('label', { className: 'ap-row' },
+              h('input', { type: 'checkbox', checked: approved, disabled: identityBlocked || verifyBlocked, onChange: e => setApproved(e.target.checked) }),
+              rehearsal ? '我已核对以上实际账号、平台稿、时间和封面，同意上传预演（不会提交）' :
+                '我已核对以上实际账号、平台稿、时间和封面，同意按以上方案提交')),
+          h('button', { key: 'go', type: 'button', className: 'lwb-primary-button', disabled: busy || !ready, onClick: submit },
             rehearsal ? '确认上传预演' : '确认提交 ' + plan.items.length + ' 个平台'),
         ],
       },
-      h('p', { className: 'ap-note' }, '浏览器身份不等于平台账号。请先在对应身份中核对登录账号。预演也会真实上传，可能产生草稿。'),
-      plan.items.map(({ id, config, title, profile, body, visibility, covers, resumeSpace }) =>
-        h('article', { className: 'ap-step', key: id },
-          h('strong', null, [NAME[id], profile, visibility, resumeSpace && '继续原上传窗口', config.schedule && config.schedule.date + ' ' + config.schedule.time + ' 北京时间'].filter(Boolean).join(' · ')),
+      identityBlocked ? h('p', { className: 'ap-error' },
+        '有平台账号还没核实：请关闭本页，到「账号」填写预期账号并点「核对当前账号」，再回来重新核对方案。浏览器身份不能代替平台账号。') : null,
+      verifyBlocked ? h('p', { className: 'ap-error' },
+        '有以前进入提交阶段但还没核实的记录。请先在下方「这次发布」打开回执，核实并更新，不要直接重发。') : null,
+      h('p', { className: 'ap-note' }, '目标时间不是平台排期，提交成功也不等于已经公开。提交后以平台回读或人工核实的回执为准。预演也会真实上传，可能产生草稿。'),
+      plan.items.map(item => {
+        const { id, config, title, profile, body, visibility, covers, resumeSpace, identity, plannedFor } = item;
+        return h('article', { className: 'ap-step', key: id },
+          h('strong', null, [NAME[id], '浏览器身份 ' + profile, visibility, resumeSpace && '继续原上传窗口'].filter(Boolean).join(' · ')),
+          h('div', { className: 'ap-row' },
+            h(Badge, { tone: identity?.ok ? 'ok' : 'bad' }, identity?.label || '账号尚未核实'),
+            identity?.ok ? h('span', { className: 'ap-faint' }, '实际账号：' + (identity.actual || identity.expected || '—') +
+              (identity.checkedAt ? ' · 检测于 ' + fmt(identity.checkedAt) : '')) : null),
+          !identity?.ok ? h('p', { className: 'ap-error' }, identity?.reason || '平台账号尚未核实，不能提交。') : null,
+          identity?.ok ? h('div', { className: 'ap-faint' }, '核实依据：' + (identity.evidence === 'manual' ? '人工在平台页核对' : '平台页面读回') +
+            (identity.checkedAt ? ' · ' + fmt(identity.checkedAt) : '')) : null,
+          h('div', { className: 'ap-muted' }, plannedFor
+            ? '目标时间 ' + plannedFor.replace('T', ' ') + ' · ' + (config.schedule?.timezone || '本机时区') + '（未确认前不是平台排期）'
+            : '立即提交（以平台回读为准）'),
+          (item.prior || []).map(prior => h('div', { key: prior.runId, className: 'ap-note' },
+            h('p', { style: { margin: '0 0 6px' } }, prior.reason),
+            prior.overrideable ? h('label', { className: 'ap-row' },
+              h('input', { type: 'checkbox', checked: Boolean(repostAck[id]), onChange: e => setRepostAck({ ...repostAck, [id]: e.target.checked }) }),
+              '已知晓这条旧记录，本次仍然要再发一次') : null)),
+          item.lockedConflict ? h('div', { className: 'ap-error' },
+            h('p', { style: { margin: '0 0 6px' } }, item.lockedConflict.summary),
+            item.lockedConflict.changed.map(change => h('div', { key: change.field, className: 'ap-faint' },
+              change.label + '：' + short(change.before) + ' → ' + short(change.after))),
+            h('label', { className: 'ap-row' },
+              h('input', { type: 'checkbox', checked: Boolean(lockAck[id]), onChange: e => setLockAck({ ...lockAck, [id]: e.target.checked }) }),
+              '我已看过差异，保留这个平台的锁定专稿')) : null,
           id !== 'wechat' && h('b', null, title),
           h('div', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, body),
           h('span', null, (id === 'bilibili' ? config.tags : id === 'youtube' ? [] : config.hashtags)?.join(' ')),
           h('div', { className: 'ap-muted' }, [config.channelUrl, config.playlist, config.zone, config.season, config.collection, config.album, config.shortTitle,
             config.goods && '商品 ' + (config.goods.name || config.goods), config.linkCourse && '课程 ' + config.linkCourse,
             config.declaration, config.declareOriginal && '同意原创条款并声明原创', id === 'youtube' && '非儿童内容'].filter(Boolean).join(' · ')),
-          ...covers.map(([path]) => h('small', { key: path, style: { overflowWrap: 'anywhere' } }, path)))));
+          ...covers.map(([path]) => h('small', { key: path, style: { overflowWrap: 'anywhere' } }, path)));
+      }));
     }
 
     /* --------------------------------------------------------------- Run view */
@@ -786,10 +869,38 @@ window.__ModuleLoader__.load({
     function RunPanel({ runId, onClose, onChanged }) {
       const query = useQuery('run', { id: runId }, runId);
       const [error, setError] = React.useState('');
+      const [editing, setEditing] = React.useState(false);
+      const [savingReceipt, setSavingReceipt] = React.useState(false);
+      const [form, setForm] = React.useState({ state: 'published', note: '', url: '', workId: '', scheduledFor: '', confirmed: false });
       const view = query.value;
       const run = view?.run;
       if (query.error) return h(Panel, { title: '发布进程', onClose }, h('p', { className: 'ap-error' }, query.error));
       if (!run) return h(Panel, { title: '发布进程', onClose }, h('p', { className: 'ap-muted' }, '读取中…'));
+      const receipt = run.receiptView || run.receipt || null;
+      const extras = receipt?.extras || run.extras || [];
+      const identity = run.authorization?.identity || null;
+      const manageUrl = receipt?.manageUrl || receipt?.url || run.result?.manageUrl || run.result?.url || null;
+      const title = `${NAME[run.platform]} · ${receipt?.label || STATUS[run.status]?.label || run.status}`;
+      const tone = receipt?.tone || runTone(run);
+      const detail = receipt?.detail || run.failure?.message || runLine(run);
+      const canEditReceipt = !ACTIVE.has(run.status) && Boolean(receipt);
+      const setField = (key, value) => setForm({ ...form, [key]: value });
+      const saveReceipt = async () => {
+        setSavingReceipt(true); setError('');
+        try {
+          const payload = {
+            runId: run.id, state: form.state, note: form.note.trim(),
+            ...(form.url.trim() ? { url: form.url.trim() } : {}),
+            ...(form.workId.trim() ? { workId: form.workId.trim() } : {}),
+            ...(form.scheduledFor.trim() ? { scheduledFor: form.scheduledFor.trim() } : {}),
+            ...(form.state === 'not_found' ? { confirmed: form.confirmed === true } : {}),
+          };
+          await api('recordReceipt', payload);
+          setEditing(false); setForm({ ...form, note: '', url: '', workId: '', scheduledFor: '', confirmed: false });
+          await query.reload(); onChanged?.();
+        } catch (cause) { setError(errorText(cause)); }
+        setSavingReceipt(false);
+      };
       const lines = (view.log || []).map((event) => {
         if (event.type === 'stage') return `STAGE ${event.name}`;
         if (event.type === 'failed') return `FAILED_AT ${event.message}`;
@@ -797,21 +908,75 @@ window.__ModuleLoader__.load({
         if (event.type === 'space') return `SPACE ${event.spaceId}`;
         return event.text || event.message || JSON.stringify(event);
       });
+      const receiptEditor = editing ? h('div', { className: 'ap-step' },
+        h('h3', { style: { margin: 0, fontSize: 15 } }, '更新平台回执'),
+        h('p', { className: 'ap-faint', style: { margin: 0 } }, '这里填的是你在平台创作者后台实际看到的状态；它不会重新提交作品。文字和截图仍保留在原始回执里。'),
+        h('div', { className: 'ap-fields' },
+          h('div', { className: 'ap-field wide' },
+            h('label', null, '平台实际状态'),
+            h('select', { className: 'ap-select', value: form.state, onChange: e => setField('state', e.target.value) },
+              h('option', { value: 'published' }, '已公开 / 已发布'),
+              h('option', { value: 'reviewing' }, '审核中'),
+              h('option', { value: 'scheduled' }, '平台显示具体排期时间'),
+              h('option', { value: 'submitted' }, '已提交，但未公开（私享 / 仅自己可见）'),
+              h('option', { value: 'not_found' }, '平台找不到这条作品'))),
+          h('div', { className: 'ap-field wide' },
+            h('label', null, '作品链接（可选）'),
+            h('input', { className: 'ap-input', value: form.url, placeholder: 'https://…', onChange: e => setField('url', e.target.value) })),
+          h('div', { className: 'ap-field' },
+            h('label', null, '平台作品 ID / 编号（可选）'),
+            h('input', { className: 'ap-input', value: form.workId, onChange: e => setField('workId', e.target.value) })),
+          form.state === 'scheduled' ? h('div', { className: 'ap-field' },
+            h('label', null, '平台显示的具体排期时间（必填）'),
+            h('input', { className: 'ap-input', value: form.scheduledFor, placeholder: '例如 2026-12-18 19:45', onChange: e => setField('scheduledFor', e.target.value) })) : null,
+          h('div', { className: 'ap-field wide' },
+            h('label', null, form.state === 'not_found' ? '核实说明（必填）' : '核实说明（可选）'),
+            h('textarea', { className: 'ap-textarea', style: { minHeight: 80 }, value: form.note,
+              placeholder: form.state === 'not_found' ? '例如：已查看作品管理、定时列表和全部稿件，没有这条记录' : '你在平台后台看到的内容',
+              onChange: e => setField('note', e.target.value) })),
+          form.state === 'not_found' ? h('label', { className: 'ap-row', style: { gridColumn: '1 / -1' } },
+            h('input', { type: 'checkbox', checked: form.confirmed, onChange: e => setField('confirmed', e.target.checked) }),
+            '我已再次核对平台记录，确认这条作品没有发布；之后才会允许重新安排') : null),
+        h('div', { className: 'ap-row' },
+          h('button', { type: 'button', className: 'lwb-primary-button', disabled: savingReceipt || !form.note.trim() || (form.state === 'not_found' && !form.confirmed), onClick: () => void saveReceipt() },
+            savingReceipt ? '正在保存回执…' : '保存回执'),
+          h('button', { type: 'button', className: 'lwb-plain-button', disabled: savingReceipt, onClick: () => setEditing(false) }, '取消'))) : null;
       return h(Panel, {
-        title: `${NAME[run.platform]} · ${STATUS[run.status]?.label || run.status}`,
-        hint: runLine(run),
+        title,
+        hint: detail,
         onClose,
         footer: [
           h('small', { key: 's' }, `第 ${run.round?.n || 0} 轮${run.round?.spaceId ? ` · 浏览器空间 ${run.round.spaceId}` : ''}`),
           h('div', { key: 'a', className: 'ap-row' },
+            canEditReceipt ? h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setEditing(!editing) }, editing ? '收起回执' : '更新回执') : null,
             h('button', { type: 'button', className: 'lwb-plain-button', onClick: onClose }, '关闭')),
         ],
       },
       error ? h('p', { className: 'ap-error' }, error) : null,
+      h('div', { className: 'ap-row', style: { marginBottom: 10 } },
+        h(Badge, { tone }, receipt?.label || STATUS[run.status]?.label || run.status),
+        receipt?.sourceLabel ? h('span', { className: 'ap-faint' }, receipt.sourceLabel) : null,
+        receipt?.observedAt ? h('span', { className: 'ap-faint' }, '检测于 ' + fmt(receipt.observedAt)) : null,
+        manageUrl ? h('a', { className: 'lwb-plain-button', href: manageUrl, target: '_blank', rel: 'noreferrer' }, '去平台核实') : null),
+      detail ? h('p', { className: receipt?.tone === 'warm' || receipt?.tone === 'bad' ? 'ap-note' : 'ap-muted' }, detail) : null,
+      receipt?.targetPassedUnverified ? h('p', { className: 'ap-error' }, '目标时间已经过了，但还没有平台确认公开的证据。请点「去平台核实」或更新回执；确认前不要重发。') : null,
+      receipt?.needsVerification && receipt?.state === 'submitted' ? h('p', { className: 'ap-faint' }, '平台只确认已提交，没有确认公开。') : null,
+      identity ? h('p', { className: 'ap-faint' }, '提交账号：' + (identity.actual || identity.expected || '—') + (identity.checkedAt ? ' · 核对于 ' + fmt(identity.checkedAt) : '')) : null,
+      extras.some(extra => extra.requested) ? h('div', { className: 'ap-step', style: { padding: '14px 16px' } },
+        h('strong', null, '附加项（与主作品分开报告）'),
+        h('p', { className: 'ap-faint', style: { margin: 0 } }, '附加项缺失时只去平台补挂，不要重新投稿整条作品。'),
+        extras.filter(extra => extra.requested).map(extra => h('div', { key: extra.key, className: 'ap-row' },
+          h(Badge, { tone: extra.state === 'ok' ? 'ok' : extra.state === 'missing' ? 'bad' : 'warm' },
+            extra.label + ' · ' + ({ ok: '已生效', missing: '缺失', unknown: '未核实', not_requested: '未要求' })[extra.state] || extra.state),
+          h('span', { className: 'ap-faint', style: { flex: '1 1 240px' } }, extra.detail || ''),
+          extra.canSupplement === true && manageUrl ? h('a', { className: 'lwb-plain-button', href: manageUrl, target: '_blank', rel: 'noreferrer' }, '去平台补挂') : null))) : null,
+      receiptEditor,
       h('dl', { className: 'ap-kv', style: { marginBottom: 14 } },
         h('dt', null, '阶段'), h('dd', null, runStage(run) || '—'),
         h('dt', null, '开始'), h('dd', null, fmt(run.startedAt || run.createdAt)),
         run.failure ? h('dt', null, '原因') : null, run.failure ? h('dd', null, run.failure.message) : null,
+        receipt?.scheduledFor ? h('dt', null, '平台排期') : null, receipt?.scheduledFor ? h('dd', null, receipt.scheduledFor) : null,
+        receipt?.targetScheduledFor ? h('dt', null, '目标时间') : null, receipt?.targetScheduledFor ? h('dd', null, receipt.targetScheduledFor + '（目标时间不是平台证据）') : null,
         (run.result?.url || run.result?.manageUrl) ? h('dt', null, '链接') : null,
         (run.result?.url || run.result?.manageUrl) ? h('dd', null, h('a', { href: run.result.url || run.result.manageUrl, target: '_blank', rel: 'noreferrer' }, run.result.url || run.result.manageUrl)) : null),
       lines.length ? h('pre', { className: 'ap-log' }, lines.join('\n')) : h('p', { className: 'ap-muted' }, '还没有日志。'));
@@ -823,11 +988,16 @@ window.__ModuleLoader__.load({
       const accountsQuery = useQuery('accounts', undefined, '');
       const status = useQuery('browserStatus', undefined, '');
       const [draft, setDraft] = React.useState(null);
+      const [checks, setChecks] = React.useState({});
+      const [probing, setProbing] = React.useState('');
       const [busy, setBusy] = React.useState(false);
       const [error, setError] = React.useState('');
       const [saved, setSaved] = React.useState('');
 
-      React.useEffect(() => { if (accountsQuery.value?.accounts) setDraft(accountsQuery.value.accounts); }, [accountsQuery.value]);
+      React.useEffect(() => {
+        if (accountsQuery.value?.accounts) setDraft(accountsQuery.value.accounts);
+        if (accountsQuery.value?.checks) setChecks(accountsQuery.value.checks);
+      }, [accountsQuery.value]);
 
       if (accountsQuery.error) return h('div', { className: 'ap-root' }, h('p', { className: 'ap-error' }, accountsQuery.error));
       if (!draft) return h('div', { className: 'ap-root' }, h('p', { className: 'ap-muted' }, '读取中…'));
@@ -835,13 +1005,39 @@ window.__ModuleLoader__.load({
       const ego = status.value?.ego || null;
       const profiles = ego?.profiles || [];
       const setProfile = (platform, value) => setDraft({ ...draft, profiles: { ...draft.profiles, [platform]: value } });
+      const setExpected = (platform, value) => setDraft({ ...draft, identities: { ...(draft.identities || {}), [platform]: { ...(draft.identities?.[platform] || {}), expected: value } } });
       const setDefault = (platform, key, value) => setDraft({ ...draft, defaults: { ...draft.defaults, [platform]: { ...(draft.defaults?.[platform] || {}), [key]: value } } });
       const setList = (key, value) => setDraft({ ...draft, lists: { ...draft.lists, [key]: textToTags(value) } });
+      const saveDraft = async (quiet = false) => {
+        if (!quiet) { setBusy(true); setError(''); }
+        try {
+          const result = await api('saveAccounts', { accounts: draft });
+          if (result.accounts) setDraft(result.accounts);
+          if (result.checks) setChecks(result.checks);
+          setSaved('已保存');
+          return true;
+        } catch (cause) { setError(errorText(cause)); return false; }
+        finally { if (!quiet) setBusy(false); }
+      };
       const save = async () => {
-        setBusy(true); setError('');
-        try { await api('saveAccounts', { accounts: draft }); await accountsQuery.reload(); setSaved('已保存'); }
-        catch (cause) { setError(errorText(cause)); }
+        setBusy(true);
+        const ok = await saveDraft(true);
+        if (ok) await accountsQuery.reload();
         setBusy(false);
+      };
+      const checkOne = async (platform) => {
+        setProbing(platform); setError(''); setSaved('');
+        try {
+          // A check must test the expectation currently shown, not an unsaved draft.
+          const savedOk = await saveDraft(true);
+          if (!savedOk) return;
+          const result = await api('checkIdentity', { platform });
+          setChecks((current) => ({ ...current, [platform]: { gate: result.gate, candidates: result.candidates || [] } }));
+          const next = await accountsQuery.reload();
+          if (next?.checks) setChecks(next.checks);
+          setSaved(result.gate?.ok ? '账号已核实' : (result.gate?.reason || '账号还不能核实'));
+        } catch (cause) { setError(errorText(cause)); }
+        finally { setProbing(''); }
       };
 
       const field = (label, value, onChange, options = {}) => h('div', { key: label, className: 'ap-field' },
@@ -849,11 +1045,30 @@ window.__ModuleLoader__.load({
         h('input', { className: 'ap-input', value: value || '', maxLength: options.max, placeholder: options.placeholder, onChange: (event) => onChange(event.target.value) }));
 
       const perPlatform = (platform) => {
-        const rows = [h('div', { key: 'profile', className: 'ap-field' },
-          h('label', null, h('span', null, '用哪个身份')),
-          h('select', { className: 'ap-select', value: draft.profiles?.[platform] || '', onChange: (event) => setProfile(platform, event.target.value) },
-            h('option', { value: '' }, '默认身份'),
-            profiles.map((profile) => h('option', { key: profile.id, value: profile.id }, profile.name || profile.id))))];
+        const check = checks?.[platform] || {};
+        const gate = check.gate || null;
+        const tone = gate?.ok ? 'ok' : ['mismatch', 'login_required'].includes(gate?.status) ? 'bad' : 'warm';
+        const rows = [
+          h('div', { key: 'profile', className: 'ap-field' },
+            h('label', null, h('span', null, '用哪个身份')),
+            h('select', { className: 'ap-select', value: draft.profiles?.[platform] || '', onChange: (event) => setProfile(platform, event.target.value) },
+              h('option', { value: '' }, '默认身份'),
+              profiles.map((profile) => h('option', { key: profile.id, value: profile.id }, profile.name || profile.id)))),
+          h('div', { key: 'expected', className: 'ap-field', style: { gridColumn: '1 / -1' } },
+            h('label', null, h('span', null, '预期平台账号（发布前核对用）')),
+            h('div', { className: 'ap-row' },
+              h('input', { className: 'ap-input', style: { flex: '1 1 240px' }, value: draft.identities?.[platform]?.expected || '',
+                maxLength: 120, placeholder: '平台后台显示的昵称或频道名，例如：老傅聊AI',
+                onChange: (event) => setExpected(platform, event.target.value) }),
+              h('button', { type: 'button', className: 'lwb-plain-button', disabled: busy || probing === platform, onClick: () => void checkOne(platform) },
+                probing === platform ? '正在读取平台账号…' : '核对当前账号')),
+            h('div', { className: 'ap-row' },
+              h(Badge, { tone }, gate ? gate.label : '尚未核实账号'),
+              gate?.reason && !gate.ok ? h('span', { className: 'ap-faint' }, gate.reason) : null),
+            h('span', { className: 'ap-faint' }, '浏览器身份只决定用哪个窗口；这里记的是平台页面实际登录的账号。每次提交前会再读一次，不一致就停下。'),
+            !gate?.ok && (check.candidates || []).length > 0 && h('div', { className: 'ap-row' },
+              h('span', { className: 'ap-faint' }, '页面候选：'),
+              check.candidates.slice(0, 6).map((candidate) => h('button', { key: candidate, type: 'button', className: 'lwb-plain-button', onClick: () => setExpected(platform, candidate) }, candidate))))];
         if (platform === 'youtube') {
           rows.push(field('默认播放列表', draft.defaults?.youtube?.playlist, (value) => setDefault('youtube', 'playlist', value)));
           rows.push(field('频道地址', draft.defaults?.youtube?.channelUrl, (value) => setDefault('youtube', 'channelUrl', value), { placeholder: 'https://studio.youtube.com/channel/UC…' }));

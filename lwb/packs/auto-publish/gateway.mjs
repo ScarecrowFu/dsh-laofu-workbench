@@ -1,19 +1,24 @@
 /**
  * Browser → host for the auto-publish pack.
  *
- * The browser only ever sees two things: one task (a video, its copy and what
- * each platform will receive) and the account settings. Everything else — the
- * contract shape, the driver inputs, the round loop — stays behind this seam.
+ * The browser only ever sees a plan bound to actual content bytes, a real
+ * platform account and one approved mode. Everything else — identity checks,
+ * duplicate records, safe checkpoints, receipts and batches — stays behind this
+ * seam so a button and a sentence cannot bypass the same rules.
  */
 import { LwbPackGateway, declareRemotes } from '@scitiger-ai/lwb-pack-sdk/gateway'
 import { readFile, stat } from 'node:fs/promises'
-import { dirname, basename, isAbsolute, resolve, join } from 'node:path'
+import { dirname, basename, resolve, join } from 'node:path'
 import { homedir } from 'node:os'
 import { checkWork, blockingIssues, platformRules, PLATFORM_ORDER, PLATFORMS, BILIBILI_ZONES } from './auto-publish-constraints.mjs'
-import { contractOf, assertVideoPath, normalizeTask } from './auto-publish-task.mjs'
+import { contractOf, normalizeTask } from './auto-publish-task.mjs'
 import { mergeAdaptation } from './auto-publish-adapt.mjs'
-import { preparePlan } from './auto-publish-plan.mjs'
+import { preparePlan, profileFor } from './auto-publish-plan.mjs'
 import { importEpisode, fromPublishJson } from './auto-publish-importer.mjs'
+import { contentByTaskId } from './auto-publish-content.mjs'
+import { priorForItem, duplicateDecision } from './auto-publish-ledger.mjs'
+import { identityGate, identityKey } from './auto-publish-identity.mjs'
+import { applyManualReceipt, describeReceipt } from './auto-publish-receipts.mjs'
 
 function text(value, label, max = 4000) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${label}不能为空。`)
@@ -31,16 +36,137 @@ function issuesOf(task) {
   return checkWork(contractOf(task), { now: Date.now() })
 }
 
+/**
+ * Only a failed upload/login on a driver that can reuse its space may attach
+ * the next attempt to the same browser window. A submission boundary never
+ * qualifies — that must be verified, not retried.
+ */
 export function recoverSpace(history, item) {
   const previous = history.find(run => run.platform === item.id)
   if (!previous || previous.status !== 'failed' || previous.possibleSubmission || !item.fingerprint ||
       previous.fingerprint !== item.fingerprint || !['douyin', 'youtube'].includes(item.id)) return null
-  if (previous.failure?.code !== 'NEED_LOGIN' && !/upload|choose_file/u.test(previous.stage || '')) return null
+  if (['not_found', 'rejected'].includes(previous.receipt?.state)) return null
+  const safe = previous.failure?.code === 'NEED_LOGIN' || previous.failure?.code === 'INTERRUPTED_SAFE' ||
+    /upload|choose_file/u.test(previous.stage || '')
+  if (!safe) return null
   return previous.round?.spaceId || null
 }
 
+function compactIdentity(gate) {
+  if (!gate) return null
+  return {
+    ok: Boolean(gate.ok), status: gate.status || 'unavailable',
+    expected: gate.expected || '', actual: gate.actual || null,
+    accountKey: gate.accountKey || null, key: identityKey(gate) || gate.key || null,
+    targetKey: gate.key || null,
+    profileId: gate.profileId || null, checkedAt: gate.checkedAt || null,
+    evidence: gate.evidence || 'none', reason: gate.reason || '', label: gate.label || '',
+  }
+}
+
+function withReceiptView(run, now = Date.now()) {
+  try {
+    return { ...run, receiptView: describeReceipt(run, { now }) }
+  } catch {
+    return { ...run, receiptView: null }
+  }
+}
+
+function failedReceiptRecord(reason) {
+  return {
+    platform: '', profileId: null, expected: '', actual: null, accountKey: null,
+    status: 'unavailable', reason, checkedAt: new Date().toISOString(),
+    evidence: { source: 'platform-page', url: '', title: '', matchedText: null, candidates: [] },
+  }
+}
+
+function nowMs() { return Date.now() }
+
+async function readBrowser(ctx) {
+  const scope = ctx.autoPublishScope
+  try {
+    return (await scope.browser?.status?.()) || { ego: { available: false, profiles: [], error: '宿主没有提供浏览器探测。' } }
+  } catch (error) {
+    return { ego: { available: false, profiles: [], error: error?.message || String(error) } }
+  }
+}
+
+/**
+ * Read the platform's actual account for one platform and persist the record.
+ * The record keeps the expected snapshot, the actual text and the check time
+ * so a later gate can notice a different profile, expectation or account.
+ */
+async function refreshIdentity(ctx, platform, accounts, browser, now = nowMs()) {
+  const profile = profileFor(platform, accounts, browser)
+  const expected = String(accounts.identities?.[platform]?.expected || '').trim()
+  const baseGate = identityGate({ accounts, platform, profileId: profile?.id || null, now })
+  if (!expected || typeof ctx.autoPublishIdentity?.probe !== 'function') {
+    return { gate: baseGate, refreshed: false, candidates: baseGate.record?.evidence?.candidates || [] }
+  }
+  let record
+  try {
+    record = await ctx.autoPublishIdentity.probe({
+      platform, expected, profileId: profile?.id || null, accounts,
+    })
+    if (!record || typeof record !== 'object') throw new Error('身份探测没有返回记录。')
+  } catch (error) {
+    record = {
+      ...failedReceiptRecord(error?.message || String(error)),
+      platform, profileId: profile?.id || null, expected,
+    }
+  }
+  if (!record.platform) record.platform = platform
+  if (!record.profileId && profile?.id) record.profileId = profile.id
+  if (!record.expected) record.expected = expected
+  await ctx.autoPublishStore.saveIdentityCheck(platform, record)
+  const fresh = ctx.autoPublishStore.getAccounts()
+  const gate = identityGate({ accounts: fresh, platform, profileId: profile?.id || null, now: Date.now() })
+  return { gate, refreshed: true, candidates: record.evidence?.candidates || [], record }
+}
+
+async function identityChecks(ctx, accounts, browser) {
+  const out = {}
+  for (const platform of PLATFORM_ORDER) {
+    const profile = profileFor(platform, accounts, browser)
+    const gate = identityGate({ accounts, platform, profileId: profile?.id || null, now: nowMs() })
+    out[platform] = { gate, candidates: gate.record?.evidence?.candidates || [] }
+  }
+  return out
+}
+
+async function preSubmitIdentity(ctx, platform, item, accounts, browser) {
+  let current = accounts
+  if (typeof ctx.autoPublishIdentity?.probe === 'function' &&
+      String(current.identities?.[platform]?.expected || '').trim()) {
+    const refreshed = await refreshIdentity(ctx, platform, current, browser)
+    current = ctx.autoPublishStore.getAccounts()
+    const gate = refreshed.gate
+    if (!gate.ok) return { gate, accounts: current, changed: false }
+    if (item.identity?.key && gate.key !== item.identity.key) return { gate, accounts: current, changed: true }
+    if (gate.profileId !== item.profileId) return { gate, accounts: current, changed: true }
+    return { gate, accounts: current, changed: false }
+  }
+  const gate = identityGate({ accounts: current, platform, profileId: item.profileId, now: nowMs() })
+  return { gate, accounts: current, changed: false }
+}
+
+async function recordBlocked(ctx, task, item, mode, gate, batchId, authorization) {
+  const failureCode = gate?.status === 'mismatch' ? 'IDENTITY_MISMATCH'
+    : gate?.status === 'login_required' ? 'IDENTITY_LOGIN_REQUIRED'
+      : gate?.ok === false ? 'IDENTITY_UNVERIFIED' : 'PREFLIGHT_BLOCKED'
+  const message = gate?.label || gate?.reason || '发布前核对未通过。'
+  return ctx.autoPublishRuns.create({
+    taskId: task.id, taskRevision: task.revision, platform: item.id, mode,
+    status: 'failed', stage: 'identity_check', possibleSubmission: false, finishedAt: new Date().toISOString(),
+    contentSha256: item.contentSha256 || null, batchId,
+    authorization: { ...(authorization || {}), identity: compactIdentity(gate) },
+    failure: { at: 'identity_check', code: failureCode, message, resumable: false, identityStatus: gate?.status || null },
+  })
+}
+
 export class AutoPublishGateway extends LwbPackGateway {
-  static inject = ['autoPublishInbox', 'autoPublishScope', 'autoPublishStore', 'autoPublishRuns', 'autoPublishEngine', 'autoPublishAdapter']
+  static inject = ['autoPublishInbox', 'autoPublishScope', 'autoPublishStore', 'autoPublishRuns',
+    'autoPublishBatches', 'autoPublishEngine', 'autoPublishAdapter', 'autoPublishIdentity']
 
   constructor(ctx) {
     super(ctx, 'autoPublish', remotes)
@@ -51,19 +177,22 @@ export class AutoPublishGateway extends LwbPackGateway {
     return this.ctx.autoPublishScope.request(async () => {
       const store = this.ctx.autoPublishStore
       const tasks = await store.listTasks()
-      const runs = await this.ctx.autoPublishRuns.list({ limit: 200 })
+      const rawRuns = await this.ctx.autoPublishRuns.list({ limit: 200 })
+      const now = nowMs()
+      const runs = rawRuns.map(run => withReceiptView(run, now))
       const options = {}
       for (const platform of PLATFORM_ORDER) options[platform] = store.optionsFor(platform)
-      const scope = this.ctx.autoPublishScope
-      let browser = null
-      try { browser = await scope.browser?.status?.() } catch { browser = null }
+      const browser = await readBrowser(this.ctx)
+      const batches = await this.ctx.autoPublishBatches.list({ limit: 30 })
+      const accounts = store.getAccounts()
       return {
-        tasks,
-        runs,
-        options,
-        accounts: store.getAccounts(),
+        tasks, runs, options,
+        accounts,
+        checks: await identityChecks(this.ctx, accounts, browser),
         platforms: { order: PLATFORM_ORDER, rules: platformRules(), zones: BILIBILI_ZONES },
-        browser: browser || { ego: { available: false, command: null, profiles: [], error: '宿主没有提供浏览器探测。' } },
+        browser,
+        batches,
+        activeBatchId: this.ctx.autoPublishEngine.batch?.id || null,
       }
     })
   }
@@ -72,10 +201,17 @@ export class AutoPublishGateway extends LwbPackGateway {
     return this.ctx.autoPublishScope.request(async () => {
       const id = text(request?.id, '任务标识')
       const task = await this.ctx.autoPublishStore.getTask(id, { refresh: true })
-      const runs = await this.ctx.autoPublishRuns.list({ taskId: id })
+      const now = nowMs()
+      const runs = (await this.ctx.autoPublishRuns.list({ taskId: id })).map(run => withReceiptView(run, now))
       const options = {}
       for (const platform of PLATFORM_ORDER) options[platform] = this.ctx.autoPublishStore.optionsFor(platform)
-      return { task, runs, activeBatch: this.ctx.autoPublishEngine.batch?.id === id, issues: issuesOf(task), options }
+      return {
+        task, runs, options,
+        activeBatch: this.ctx.autoPublishEngine.batch?.id === id,
+        batch: await this.ctx.autoPublishBatches.latest(id),
+        batches: await this.ctx.autoPublishBatches.list({ taskId: id, limit: 10 }),
+        issues: issuesOf(task),
+      }
     })
   }
 
@@ -107,7 +243,9 @@ export class AutoPublishGateway extends LwbPackGateway {
   async deleteTask(request) {
     return this.ctx.autoPublishScope.request(async () => {
       const id = text(request?.id, '任务标识')
-      if (this.ctx.autoPublishEngine.batch?.id === id || (await this.ctx.autoPublishRuns.list({ taskId: id })).length) throw new Error('有执行记录的任务需保留。')
+      if (this.ctx.autoPublishEngine.batch?.id === id || (await this.ctx.autoPublishRuns.list({ taskId: id })).length) {
+        throw new Error('有执行记录的任务需保留。')
+      }
       return this.ctx.autoPublishStore.deleteTask(id)
     })
   }
@@ -180,65 +318,254 @@ export class AutoPublishGateway extends LwbPackGateway {
     })
   }
 
+  /* ----------------------------------------------------------- identity */
+
+  async checkIdentity(request) {
+    return this.ctx.autoPublishScope.request(async () => {
+      const platform = text(request?.platform, '平台')
+      if (!PLATFORMS[platform]) throw new Error('平台无效。')
+      const store = this.ctx.autoPublishStore
+      let accounts = store.getAccounts()
+      const browser = await readBrowser(this.ctx)
+      if (!browser?.ego?.available) throw new Error('请先连接 ego lite 并检查浏览器身份。')
+      const profile = profileFor(platform, accounts, browser)
+      if (!profile) throw new Error(PLATFORMS[platform].name + ' 缺少有效浏览器身份，请在账号页重新选择。')
+      const expected = String(accounts.identities?.[platform]?.expected || '').trim()
+      if (typeof this.ctx.autoPublishIdentity?.probe !== 'function') {
+        throw new Error('当前环境不能读取平台账号，请人工核对后更新回执。')
+      }
+      let record
+      try {
+        record = await this.ctx.autoPublishIdentity.probe({
+          platform, expected, profileId: profile.id, accounts,
+        })
+        if (!record || typeof record !== 'object') throw new Error('身份探测没有返回记录。')
+      } catch (error) {
+        record = {
+          ...failedReceiptRecord(error?.message || String(error)),
+          platform, profileId: profile.id, expected,
+        }
+      }
+      if (!record.platform) record.platform = platform
+      if (!record.profileId) record.profileId = profile.id
+      if (!record.expected) record.expected = expected
+      await store.saveIdentityCheck(platform, record)
+      accounts = store.getAccounts()
+      const gate = identityGate({ accounts, platform, profileId: profile.id, now: nowMs() })
+      return { platform, gate, record, candidates: record.evidence?.candidates || [] }
+    })
+  }
+
+  async accounts() {
+    return this.ctx.autoPublishScope.request(async () => {
+      const accounts = this.ctx.autoPublishStore.getAccounts()
+      const browser = await readBrowser(this.ctx)
+      const checks = await identityChecks(this.ctx, accounts, browser)
+      return { accounts, checks }
+    })
+  }
+
+  async saveAccounts(request) {
+    return this.ctx.autoPublishScope.request(async () => {
+      const accounts = await this.ctx.autoPublishStore.saveAccounts(request?.accounts || request)
+      const browser = await readBrowser(this.ctx)
+      return { accounts, checks: await identityChecks(this.ctx, accounts, browser) }
+    })
+  }
+
+  async browserStatus() {
+    return this.ctx.autoPublishScope.request(async () => readBrowser(this.ctx))
+  }
+
+  /* ------------------------------------------------------------ preview */
+
   async previewTask(request) {
     return this.ctx.autoPublishScope.request(async () => {
       const store = this.ctx.autoPublishStore
+      const runsStore = this.ctx.autoPublishRuns
       const task = await store.getTask(text(request?.id, '任务标识'), { refresh: true })
       if (task.revision !== request?.revision) throw new Error('内容已变化，请重新保存并核对。')
       const mode = request?.mode === 'rehearsal' ? 'rehearsal' : 'now'
-      const plan = await preparePlan(task, store.getAccounts(), await this.ctx.autoPublishScope.browser.status(), mode)
-      const history = await this.ctx.autoPublishRuns.list({ taskId: task.id, limit: Infinity })
-      for (const item of plan.items) item.resumeSpace = recoverSpace(history, item)
+      const browser = await readBrowser(this.ctx)
+      let accounts = store.getAccounts()
+      const enabled = PLATFORM_ORDER.filter(id => task.platforms[id].enabled)
+
+      // A first confirmation must show a real read-back. If the last check is
+      // missing, stale or mismatched, try once now; a failure still returns the
+      // plan so the confirmation page can explain why it is not ready.
+      for (const platform of enabled) {
+        const profile = profileFor(platform, accounts, browser)
+        const gate = identityGate({ accounts, platform, profileId: profile?.id || null, now: nowMs() })
+        if (!gate.ok && String(accounts.identities?.[platform]?.expected || '').trim()) {
+          await refreshIdentity(this.ctx, platform, accounts, browser)
+          accounts = store.getAccounts()
+        }
+      }
+
+      const plan = await preparePlan(task, accounts, browser, mode)
+      const allTasks = await store.listTasks()
+      const allRuns = await runsStore.list({ limit: Infinity })
+      const legacyTasks = allTasks.filter(row => allRuns.some(run => run.taskId === row.id &&
+        !run.contentSha256 && !run.authorization?.contentSha256))
+      const contentMap = await contentByTaskId(legacyTasks)
+      const history = allRuns.filter(run => run.taskId === task.id)
+      for (const item of plan.items) {
+        item.resumeSpace = recoverSpace(history, item)
+        item.prior = priorForItem({
+          taskId: task.id, item, runs: allRuns, tasks: allTasks, contentByTaskId: contentMap, now: nowMs(),
+        })
+        item.identityReady = Boolean(item.identity?.ok)
+        item.lockedConflict = item.lockedConflict || null
+      }
+      plan.ready = plan.items.every(item => item.identityReady)
+      plan.service = Boolean(typeof this.ctx.autoPublishIdentity?.probe === 'function')
       return plan
     })
   }
 
+  /* -------------------------------------------------------------- start */
+
   async startTask(request) {
     return this.ctx.autoPublishScope.request(async () => {
-      const { autoPublishStore: store, autoPublishEngine: engine, autoPublishRuns: runs, autoPublishScope: scope } = this.ctx
+      const { autoPublishStore: store, autoPublishEngine: engine, autoPublishRuns: runs,
+        autoPublishBatches: batches, autoPublishScope: scope } = this.ctx
       const id = text(request?.id, '任务标识')
       if (engine.batch) throw new Error('已有一批任务执行中。')
-      const batch = { id, stop: false }
-      engine.batch = batch
-      let started = false
-      try {
-        const task = await store.getTask(id, { refresh: true })
-        const accounts = store.getAccounts()
-        const mode = request?.mode === 'rehearsal' ? 'rehearsal' : 'now'
-        const plan = await preparePlan(task, accounts, await scope.browser.status(), mode)
-        if (request?.digest !== plan.digest || request?.approved !== true) throw new Error('素材、账号或内容已变化，请重新核对。')
-        const past = await runs.list({ taskId: id, limit: Infinity })
-        const blocked = past.find(r => r.mode !== 'rehearsal' && plan.items.some(i => i.id === r.platform)
-          && (['succeeded','unverified','submitted','scheduled'].includes(r.status) || r.possibleSubmission))
-        if (blocked) throw new Error(PLATFORMS[blocked.platform].name + ' 已经提交或待核实。请取消勾选，避免重复发布。')
-        for (const item of plan.items) accounts.profiles[item.id] = item.profileId
-        const loop = async () => {
+      if (await batches.active()) throw new Error('已有一批任务执行中。')
+
+      const task = await store.getTask(id, { refresh: true })
+      const mode = request?.mode === 'rehearsal' ? 'rehearsal' : 'now'
+      const browser = await readBrowser(this.ctx)
+      const accounts = store.getAccounts()
+      const plan = await preparePlan(task, accounts, browser, mode)
+      if (request?.digest !== plan.digest || request?.approved !== true) {
+        throw new Error('素材、账号或内容已变化，请重新核对。')
+      }
+
+      const unready = plan.items.filter(item => !item.identity?.ok)
+      if (unready.length) {
+        const item = unready[0]
+        await recordBlocked(this.ctx, task, item, mode, item.identity, null, {
+          taskId: task.id, taskRevision: task.revision, mode, digest: plan.digest,
+          contentSha256: plan.contentSha256, approvedAt: new Date().toISOString(),
+        })
+        throw new Error(`${PLATFORMS[item.id].name} 的发布账号还没有核实：${item.identity?.label || '请先到账号页核对'}，请核对后再来。`)
+      }
+
+      const allTasks = await store.listTasks()
+      const allRuns = await runs.list({ limit: Infinity })
+      const legacyTasks = allTasks.filter(row => allRuns.some(run => run.taskId === row.id &&
+        !run.contentSha256 && !run.authorization?.contentSha256))
+      const contentMap = await contentByTaskId(legacyTasks)
+      for (const item of plan.items) {
+        item.prior = priorForItem({
+          taskId: task.id, item, runs: allRuns, tasks: allTasks, contentByTaskId: contentMap, now: nowMs(),
+        })
+        const decision = duplicateDecision(item.prior, request?.repost?.[item.id])
+        if (!decision.ok) throw new Error(`${PLATFORMS[item.id].name}：${decision.message}`)
+        if (item.lockedConflict && request?.locks?.[item.id] !== item.lockedConflict.digest) {
+          throw new Error(`${PLATFORMS[item.id].name} 的锁定专稿与当前基础文案不同，请确认保留这份专稿，或解锁后重新适配。`)
+        }
+      }
+
+      const approvedAt = new Date().toISOString()
+      const authorization = {
+        taskId: id, taskRevision: task.revision, mode, digest: plan.digest, approvedAt,
+        contentSha256: plan.contentSha256,
+        taskTitle: task.copy.title || task.video.name || '',
+        video: { path: task.video.path, name: task.video.name, bytes: task.video.bytes, sha256: plan.contentSha256 },
+        items: plan.items.map(item => ({
+          platform: item.id, title: item.title, body: item.body, config: item.config,
+          contentSha256: item.contentSha256, fingerprint: item.fingerprint,
+          profileId: item.profileId, identity: compactIdentity(item.identity),
+          scheduledFor: item.plannedFor, prior: item.prior || [],
+          lockedConflict: item.lockedConflict ? { platform: item.lockedConflict.platform, digest: item.lockedConflict.digest, summary: item.lockedConflict.summary } : null,
+          repost: request?.repost?.[item.id] || null,
+        })),
+      }
+      const batch = await batches.create({
+        taskId: id, taskRevision: task.revision, mode, digest: plan.digest,
+        platforms: plan.items.map(item => item.id), authorization,
+      })
+      const batchState = { id: batch.id, stop: false }
+      engine.batch = batchState
+      let loopStarted = false
+
+      const loop = async () => {
+        let outcome = 'completed'
+        try {
           for (const item of plan.items) {
-            if (batch.stop || scope.signal.aborted) break
-            const platform = item.id
+            if (batchState.stop || scope.signal.aborted || (await batches.get(batch.id)).stopRequested) {
+              outcome = 'stopped'
+              break
+            }
             try {
-              const resumeSpace = recoverSpace(past, item)
-              if (resumeSpace !== (request.resume?.[platform] ?? null)) throw new Error('恢复窗口变化，请重新核对。')
+              let accountsNow = store.getAccounts()
+              const pre = await preSubmitIdentity(this.ctx, item.id, item, accountsNow, browser)
+              accountsNow = pre.accounts
+              if (!pre.gate.ok || pre.changed) {
+                const gate = pre.changed ? {
+                  ...pre.gate, ok: false, status: 'mismatch',
+                  reason: `${PLATFORMS[item.id].name} 的账号核实结果与已批准方案不一致，请重新核对。`,
+                  label: `${PLATFORMS[item.id].name} 账号与批准方案不一致，请重新核对`,
+                } : pre.gate
+                await recordBlocked(this.ctx, task, item, mode, gate, batch.id, authorization)
+                await batches.settleItem(batch.id, item.id, { status: 'failed' })
+                outcome = 'attention'
+                break
+              }
+
               const frozen = structuredClone(task)
-              for (const key of PLATFORM_ORDER) frozen.platforms[key].enabled = key === platform
-              const check = await preparePlan(frozen, accounts, await scope.browser.status(), mode)
-              if (check.items[0].fingerprint !== item.fingerprint) throw new Error('素材或账号已变化，已停止。')
-              if (batch.stop || scope.signal.aborted) break
-              const { driving } = await engine.start({ task: contractOf(task), platform, mode, accounts, fingerprint: item.fingerprint, resumeSpace,
-                scheduledFor: task.platforms[platform].schedule?.at || null })
+              for (const key of PLATFORM_ORDER) frozen.platforms[key].enabled = key === item.id
+              const runAccounts = structuredClone(accountsNow)
+              runAccounts.profiles[item.id] = item.profileId
+              const check = await preparePlan(frozen, runAccounts, await readBrowser(this.ctx), mode)
+              if (check.items[0].fingerprint !== item.fingerprint) {
+                await recordBlocked(this.ctx, task, item, mode, { ...pre.gate, ok: false, status: 'unavailable', label: '素材、时间或账号在确认后发生变化，请重新核对。' }, batch.id, authorization)
+                await batches.settleItem(batch.id, item.id, { status: 'failed' })
+                outcome = 'attention'
+                break
+              }
+              if (batchState.stop || scope.signal.aborted) { outcome = 'stopped'; break }
+
+              await batches.startItem(batch.id, item.id, null)
+              const runAuthorization = {
+                ...authorization, batchId: batch.id, platform: item.id,
+                identity: compactIdentity(pre.gate), scheduledFor: item.plannedFor,
+                repost: request?.repost?.[item.id] || null,
+              }
+              const { run, driving } = await engine.start({
+                task: contractOf(task), platform: item.id, mode, accounts: runAccounts,
+                fingerprint: item.fingerprint, resumeSpace: item.resumeSpace,
+                scheduledFor: task.platforms[item.id].schedule?.at || null,
+                authorization: runAuthorization, batchId: batch.id,
+              })
+              await batches.startItem(batch.id, item.id, run.id)
               const record = await driving
-              if (record.status === 'cancelled') break
+              await batches.settleItem(batch.id, item.id, { runId: run.id, status: record.status })
+              if (record.status === 'cancelled') { outcome = 'stopped'; break }
+              if (['failed', 'unverified'].includes(record.status)) { outcome = 'attention'; break }
             } catch (error) {
-              await runs.create({ taskId: id, taskRevision: task.revision, platform, mode, status: 'failed',
-                failure: { at: 'preflight', code: 'PREFLIGHT', message: error.message, resumable: false },
-                finishedAt: new Date().toISOString() })
+              await batches.settleItem(batch.id, item.id, { status: 'failed', runId: null }).catch(() => {})
+              outcome = 'attention'
+              break
             }
           }
+        } finally {
+          if (scope.signal.aborted && outcome === 'completed') outcome = 'interrupted'
+          if ((await batches.get(batch.id)).stopRequested && outcome === 'completed') outcome = 'stopped'
+          await batches.finish(batch.id, outcome).catch(() => {})
+          engine.batch = null
         }
-        scope.background(loop().finally(() => { engine.batch = null }))
-        started = true
-        return { started: plan.items.map(item => item.id) }
-      } finally { if (!started) engine.batch = null }
+      }
+
+      try {
+        scope.background(loop())
+        loopStarted = true
+      } finally {
+        if (!loopStarted) engine.batch = null
+      }
+      return { started: plan.items.map(item => item.id), batchId: batch.id }
     })
   }
 
@@ -247,44 +574,40 @@ export class AutoPublishGateway extends LwbPackGateway {
       const id = text(request?.id, '任务标识')
       const engine = this.ctx.autoPublishEngine
       if (engine.batch?.id === id) engine.batch.stop = true
+      const batch = await this.ctx.autoPublishBatches.active()
+      if (batch?.taskId === id) await this.ctx.autoPublishBatches.requestStop(batch.id)
       for (const run of await this.ctx.autoPublishRuns.list({ taskId: id })) {
         if (['queued','running','checkpoint'].includes(run.status)) engine.cancel(run.id)
       }
-      return { stopped: true }
+      return {
+        stopped: true,
+        note: '已停止后续平台；已经提交或待核实的记录不会被撤销，请到平台核实。',
+      }
     })
   }
 
   async run(request) {
     return this.ctx.autoPublishScope.request(async () => {
       const run = await this.ctx.autoPublishRuns.get(text(request?.id, '记录标识'), { refresh: true })
-      return { run, log: await this.ctx.autoPublishRuns.readLog(run.id, 200) }
+      return { run: withReceiptView(run, nowMs()), log: await this.ctx.autoPublishRuns.readLog(run.id, 200) }
     })
   }
 
-  /* ------------------------------------------------------------- accounts */
-
-  async accounts() {
-    return this.ctx.autoPublishScope.request(async () => ({ accounts: this.ctx.autoPublishStore.getAccounts() }))
-  }
-
-  async saveAccounts(request) {
-    return this.ctx.autoPublishScope.request(async () => ({
-      accounts: await this.ctx.autoPublishStore.saveAccounts(request?.accounts || request),
-    }))
-  }
-
-  async browserStatus() {
+  async recordReceipt(request) {
     return this.ctx.autoPublishScope.request(async () => {
-      const scope = this.ctx.autoPublishScope
-      const status = typeof scope.browser?.status === 'function' ? await scope.browser.status() : null
-      return status || { ego: { available: false, command: null, profiles: [], error: '宿主没有提供浏览器探测。' } }
+      const runId = text(request?.runId || request?.id, '记录标识')
+      const run = await this.ctx.autoPublishRuns.get(runId, { refresh: true })
+      if (['queued', 'running', 'checkpoint'].includes(run.status)) throw new Error('发布还在进行中，等它结束或停止后再更新回执。')
+      const updated = applyManualReceipt(run, request || {}, { now: nowMs() })
+      const saved = await this.ctx.autoPublishRuns.update(runId, () => updated)
+      return { run: withReceiptView(saved, nowMs()) }
     })
   }
 }
 
 const remotes = declareRemotes(AutoPublishGateway.prototype, [
   'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'deleteTask', 'fillFromFolder', 'adaptTask',
-  'previewTask', 'startTask', 'cancelTask', 'run',
+  'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'checkIdentity',
   'accounts', 'saveAccounts', 'browserStatus',
 ])
 
