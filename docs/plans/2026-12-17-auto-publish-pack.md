@@ -708,8 +708,28 @@ lwb/packs/auto-publish/
 - 基线：`main` 上的 docs 提交（2026-12-17）。
 - 开发分支：`feat/auto-publish`。
 - 工作区：`../.worktrees/auto-publish`（与 `account-review`、`review-film` 同目录）。
-- `node_modules` 软链到主仓库，和另外两个 worktree 一致；`npm run prepare:packs` 会补 SDK 链。
 - 所有实现、测试、包文档在本分支完成；`main` 只接评审后的合并。
+
+### 11.1 工作区起步
+
+worktree 里三样不进 Git 的东西要手动链上（缺一样测试就红）：
+
+```bash
+git worktree add ../.worktrees/auto-publish -b feat/auto-publish main
+ln -s "$PWD/node_modules"                    ../.worktrees/auto-publish/node_modules
+mkdir -p ../.worktrees/auto-publish/vendor
+ln -s "$PWD/vendor/deepseek-harness"         ../.worktrees/auto-publish/vendor/deepseek-harness
+ln -s "$PWD/lwb/dsh-bundle/node_modules"     ../.worktrees/auto-publish/lwb/dsh-bundle/node_modules
+cd ../.worktrees/auto-publish && npm run prepare:packs
+```
+
+两个已知差异，都不是本包代码的问题：
+
+- 漏了 `lwb/dsh-bundle/node_modules` 时，任何 import `@deepseek-ai/dsh-llm` 的测试会报
+  `ERR_MODULE_NOT_FOUND`，位置在 `pack-services.mjs`——看起来像包坏了，其实是链没建。
+- `ai-arena/test/client-bundle-fresh.test.mjs` 在 worktree 里会红：esbuild 把 `node_modules`
+  的真实路径写进产物注释，worktree 里它是软链，重建结果与提交的 `client.js` 不同。
+  主仓库不受影响；跑全量前先知道这条，别去重跑 `arena:build` 污染分支。
 
 ## 12. 不在本期范围
 
