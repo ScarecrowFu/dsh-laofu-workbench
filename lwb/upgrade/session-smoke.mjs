@@ -263,7 +263,46 @@ try {
   assert.equal(afterDraft.runs.length, 0)
   const secondVisible = (mock.requests[0]?.body?.tools || []).map(tool => tool.name)
   assert.ok(secondVisible.includes('auto_publish_prepare_draft'))
-  console.log(`Session acceptance passed: ${visible.length} tools offered; list and draft-ready prepare_draft executed in real DSH sessions with a scripted model endpoint (${beforeDraft.tasks.length}→${afterDraft.tasks.length} drafts, 0 runs).`)
+
+  // A third session inspects the newly created draft and confirms it still has
+  // no execution run attached.
+  const inspectPort = mock.port
+  await mock.close()
+  let inspectBound = false
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      mock = await startMockLlmServer({
+        port: inspectPort,
+        apiKey: 'session-smoke-key',
+        sequence: ['tool_call_success', 'success'],
+        repeatLast: true,
+        toolName: 'auto_publish_inspect',
+        toolArguments: JSON.stringify({ taskId: draftSession.body.taskId }),
+        successText: '已查看这条发布草稿的详细回执（脚本化模型响应）。',
+      })
+      inspectBound = true
+      break
+    } catch (error) {
+      if (attempt === 19) throw error
+      await delay(200)
+    }
+  }
+  assert.equal(inspectBound, true)
+  const inspectSession = await runSession({
+    requestId: 'session-smoke-3',
+    prompt: `请调用 auto_publish_inspect 查看刚创建的发布草稿 ${draftSession.body.taskId} 的详细回执。`,
+    successText: '已查看这条发布草稿的详细回执（脚本化模型响应）。',
+  })
+  assert.equal(inspectSession.call.data.name, 'auto_publish_inspect')
+  assert.equal(inspectSession.body.status, 'ok')
+  assert.ok(inspectSession.body.task, 'inspect should return the draft task')
+  assert.equal(inspectSession.body.runs.length, 0, 'the draft still has no execution run')
+  const afterInspect = await rpc('autoPublish/overview')
+  assert.equal(afterInspect.tasks.length, afterDraft.tasks.length, 'inspect must not create or delete tasks')
+  assert.equal(afterInspect.runs.length, 0, 'inspect must not create any run')
+  const thirdVisible = (mock.requests[0]?.body?.tools || []).map(tool => tool.name)
+  assert.ok(thirdVisible.includes('auto_publish_inspect'))
+  console.log(`Session acceptance passed: ${visible.length} tools offered; auto_publish_list, draft-ready auto_publish_prepare_draft and auto_publish_inspect executed in real DSH sessions with a scripted model endpoint (${beforeDraft.tasks.length}→${afterDraft.tasks.length} drafts, 0 runs).`)
 } catch (error) {
   console.error(output.replace(/token=[^\s&]+/gu, 'token=[redacted]'))
   throw error
