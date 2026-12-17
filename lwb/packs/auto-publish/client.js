@@ -1042,6 +1042,7 @@ window.__ModuleLoader__.load({
     function AccountsPage() {
       const accountsQuery = useQuery('accounts', undefined, '');
       const status = useQuery('browserStatus', undefined, '');
+      const schedulerQuery = useQuery('recheckSchedulerStatus', undefined, '');
       const [draft, setDraft] = React.useState(null);
       const [checks, setChecks] = React.useState({});
       const [probing, setProbing] = React.useState('');
@@ -1077,7 +1078,10 @@ window.__ModuleLoader__.load({
       const save = async () => {
         setBusy(true);
         const ok = await saveDraft(true);
-        if (ok) await accountsQuery.reload();
+        if (ok) {
+          await accountsQuery.reload();
+          await schedulerQuery.reload();
+        }
         setBusy(false);
       };
       const checkOne = async (platform) => {
@@ -1198,7 +1202,16 @@ window.__ModuleLoader__.load({
             }),
             '开启自动只读复查（默认关闭）'),
           h('p', { className: 'ap-faint', style: { margin: 0 } },
-            '开启后，工作台运行期间大约每 5 分钟复查最多 2 条到期的待核实 / 已提交 / 审核中 / 已排期回执（B站、抖音、快手、小红书）；排期回执只在平台目标时间过后才查。只读内容管理页，不上传、不提交、不新建 run；发布进行中或有平台正在复查时会跳过。需要保持工作台运行。')),
+            '开启后，工作台运行期间大约每 5 分钟复查最多 2 条到期的待核实 / 已提交 / 审核中 / 已排期回执（B站、抖音、快手、小红书）；排期回执只在平台目标时间过后才查。只读内容管理页，不上传、不提交、不新建 run；发布进行中或有平台正在复查时会跳过。需要保持工作台运行。'),
+          schedulerQuery.error
+            ? h('p', { className: 'ap-error', style: { margin: '8px 0 0' } }, schedulerQuery.error)
+            : schedulerQuery.value
+              ? h('p', { className: 'ap-faint', style: { margin: '8px 0 0', marginTop: 8 } },
+                !schedulerQuery.value.enabled ? '自动复查状态：当前关闭。'
+                  : schedulerQuery.value.lastResult
+                    ? `自动复查状态：已开启 · 上次 ${fmt(schedulerQuery.value.lastResult.at)} 检查 ${schedulerQuery.value.lastResult.checked.length} 条（成功 ${schedulerQuery.value.lastResult.checked.filter(item => item.ok).length}）。`
+                    : '自动复查状态：已开启，等待首次自动复查（约 45 秒后；需保存开关）。')
+              : null),
 
         h('div', { className: 'ap-row' },
           h('button', { type: 'button', className: 'lwb-primary-button', disabled: busy, onClick: () => void save() }, busy ? '正在保存…' : '保存'),

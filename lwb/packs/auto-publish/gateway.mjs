@@ -167,10 +167,20 @@ async function recordBlocked(ctx, task, item, mode, gate, batchId, authorization
 
 export class AutoPublishGateway extends LwbPackGateway {
   static inject = ['autoPublishInbox', 'autoPublishScope', 'autoPublishStore', 'autoPublishRuns',
-    'autoPublishBatches', 'autoPublishEngine', 'autoPublishAdapter', 'autoPublishIdentity', 'autoPublishRecheck']
+    'autoPublishBatches', 'autoPublishEngine', 'autoPublishAdapter', 'autoPublishIdentity', 'autoPublishRecheck', 'autoPublishRecheckScheduler']
 
   constructor(ctx) {
     super(ctx, 'autoPublish', remotes)
+  }
+
+  /** Read-only status of the optional background receipt recheck. */
+  recheckSchedulerStatus() {
+    const scheduler = this.ctx.autoPublishRecheckScheduler
+    return {
+      enabled: scheduler.enabled(), busy: Boolean(scheduler.busy),
+      lastResult: scheduler.lastResult || null,
+      config: scheduler.config,
+    }
   }
 
   /** One read for the whole first screen: tasks, platform rules, browser, accounts. */
@@ -664,7 +674,7 @@ export class AutoPublishGateway extends LwbPackGateway {
 
 const remotes = declareRemotes(AutoPublishGateway.prototype, [
   'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'deleteTask', 'fillFromFolder', 'adaptTask',
-  'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'recheckReceipt', 'recheckPending', 'receiptWorkIndex', 'checkIdentity',
+  'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'recheckReceipt', 'recheckPending', 'receiptWorkIndex', 'recheckSchedulerStatus', 'checkIdentity',
   'accounts', 'saveAccounts', 'browserStatus',
 ])
 

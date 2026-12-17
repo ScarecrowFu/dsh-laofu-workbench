@@ -67,6 +67,8 @@ test('tick is opt-in, skips while publishing and checks one eligible run at a ti
   assert.equal(result.checked.find(row => row.runId === 'fail').ok, false)
   assert.deepEqual(calls, ['good', 'fail'])
   assert.ok(scheduler.attempts.good)
+  assert.equal(scheduler.lastResult.checked.length, 2)
+  assert.equal(scheduler.lastResult.at, new Date(NOW).toISOString())
   const again = await scheduler.tick()
   assert.equal(again.checked.length, 0, 'attempts from the previous tick suppress rapid repeats')
 })
