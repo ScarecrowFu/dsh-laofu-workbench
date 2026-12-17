@@ -222,3 +222,13 @@
 - **普通对话工具**：真实 `deepseek-official/deepseek-flash` 会话收到自然提示“请查一下现在有哪些发布任务和回执……只读查看，不要修改任何东西，不要上传或提交”。模型自行发出两个工具调用：`auto_publish_list({})` → `auto_publish_inspect({taskId})`；最终用中文总结任务/回执、`needsVerification` 和“只读/未提交”的边界。没有调用任何写工具，没有上传或提交。
 - **工作室 AI 策划**：真实 `studioSuggest` 调用返回结构化 `summary` 与 3 条 `ideas`（日期、标题、note），`choice=null`；只输出建议，没有保存或执行。
 - 这是首次真实模型推理验证（一条普通会话 + 一条策划提示）；不代表多轮/全部场景/措辞质量已覆盖。未统计或披露实际调用费用；凭据仅在隔离 scratch root。
+
+
+## 视频号 / YouTube 只读回执复查 · 2026-12-18 00:07
+
+`f73eeae` 把 `RECHECK_PLATFORMS` 扩到六平台，并为视频号、YouTube 驱动加入 `verifyOnly` 分支（先 `__lwbGuardIdentity`，只打开内容列表/频道内容页，不进入上传页）：
+
+- **视频号**：用现有真实作品标题作为 key，读 200 条内容管理列表，命中卡片（`matchedBy=标题`，`card=true`、`unverified=false`、`guardOk=true`），没有写操作；列表卡片只有「已声明原创」等文字、没有稳定公开状态，`classifyReceipt` 保守得到 `submitted`。定时证据仍只来自 `将于…发表`（`scheduledLabel`）。
+- **YouTube**：用现有真实作品标题匹配内容页卡片，从链接取 `videoId/URL`，从卡片 aria-label 读取可见性「公开」→ `visibility=public`，`matchedBy=title`、`unverified=false`、`guardOk=true`；`classifyReceipt` 得到 `published`。没有写操作。
+- 两个平台都不改回执页/数据库，只输出 `VERIFY` 供 rechecker 使用；`auto-publish` 自动复查测试与 UI `canRecheck` 平台列表已包含这两个平台。
+- **边界**：本轮是真实页面的 driver-level 只读验证 + 分类校验，没有为视频号/YouTube 构造一条 receipt 后从 `recheckReceipt` UI 走完整链路；YouTube 目前按标题前 12 字匹配，未加窗口/多候选歧义标记，视频号列表没有稳定公开状态；两者真实提交后的复查仍待真实提交授权。
