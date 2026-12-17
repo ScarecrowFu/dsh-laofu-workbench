@@ -36,19 +36,19 @@ __export(client_source_exports, {
 module.exports = __toCommonJS(client_source_exports);
 var import_react3 = __toESM(require("react"), 1);
 
-// node_modules/lucide-react/dist/esm/createLucideIcon.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/createLucideIcon.js
 var import_react2 = require("react");
 
-// node_modules/lucide-react/dist/esm/shared/src/utils.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/shared/src/utils.js
 var toKebabCase = (string) => string.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 var mergeClasses = (...classes) => classes.filter((className, index, array) => {
   return Boolean(className) && className.trim() !== "" && array.indexOf(className) === index;
 }).join(" ").trim();
 
-// node_modules/lucide-react/dist/esm/Icon.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/Icon.js
 var import_react = require("react");
 
-// node_modules/lucide-react/dist/esm/defaultAttributes.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/defaultAttributes.js
 var defaultAttributes = {
   xmlns: "http://www.w3.org/2000/svg",
   width: 24,
@@ -61,7 +61,7 @@ var defaultAttributes = {
   strokeLinejoin: "round"
 };
 
-// node_modules/lucide-react/dist/esm/Icon.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/Icon.js
 var Icon = (0, import_react.forwardRef)(
   ({
     color = "currentColor",
@@ -93,7 +93,7 @@ var Icon = (0, import_react.forwardRef)(
   }
 );
 
-// node_modules/lucide-react/dist/esm/createLucideIcon.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/createLucideIcon.js
 var createLucideIcon = (iconName, iconNode) => {
   const Component = (0, import_react2.forwardRef)(
     ({ className, ...props }, ref) => (0, import_react2.createElement)(Icon, {
@@ -107,35 +107,35 @@ var createLucideIcon = (iconName, iconNode) => {
   return Component;
 };
 
-// node_modules/lucide-react/dist/esm/icons/arrow-left.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/arrow-left.js
 var ArrowLeft = createLucideIcon("ArrowLeft", [
   ["path", { d: "m12 19-7-7 7-7", key: "1l729n" }],
   ["path", { d: "M19 12H5", key: "x3x0zl" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/chevron-down.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/chevron-down.js
 var ChevronDown = createLucideIcon("ChevronDown", [
   ["path", { d: "m6 9 6 6 6-6", key: "qrunsl" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/chevron-left.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/chevron-left.js
 var ChevronLeft = createLucideIcon("ChevronLeft", [
   ["path", { d: "m15 18-6-6 6-6", key: "1wnfg3" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/chevron-right.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/chevron-right.js
 var ChevronRight = createLucideIcon("ChevronRight", [
   ["path", { d: "m9 18 6-6-6-6", key: "mthhwq" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/download.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/download.js
 var Download = createLucideIcon("Download", [
   ["path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", key: "ih7n3h" }],
   ["polyline", { points: "7 10 12 15 17 10", key: "2ggqvy" }],
   ["line", { x1: "12", x2: "12", y1: "15", y2: "3", key: "1vk2je" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/eye.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/eye.js
 var Eye = createLucideIcon("Eye", [
   [
     "path",
@@ -147,7 +147,7 @@ var Eye = createLucideIcon("Eye", [
   ["circle", { cx: "12", cy: "12", r: "3", key: "1v7zrd" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/file-text.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/file-text.js
 var FileText = createLucideIcon("FileText", [
   ["path", { d: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z", key: "1rqfz7" }],
   ["path", { d: "M14 2v4a2 2 0 0 0 2 2h4", key: "tnqrlb" }],
@@ -156,7 +156,7 @@ var FileText = createLucideIcon("FileText", [
   ["path", { d: "M16 17H8", key: "z1uh3a" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/film.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/film.js
 var Film = createLucideIcon("Film", [
   ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", key: "afitv7" }],
   ["path", { d: "M7 3v18", key: "bbkbws" }],
@@ -168,33 +168,33 @@ var Film = createLucideIcon("Film", [
   ["path", { d: "M17 16.5h4", key: "go4c1d" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/info.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/info.js
 var Info = createLucideIcon("Info", [
   ["circle", { cx: "12", cy: "12", r: "10", key: "1mglay" }],
   ["path", { d: "M12 16v-4", key: "1dtifu" }],
   ["path", { d: "M12 8h.01", key: "e9boi3" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/message-circle.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/message-circle.js
 var MessageCircle = createLucideIcon("MessageCircle", [
   ["path", { d: "M7.9 20A9 9 0 1 0 4 16.1L2 22Z", key: "vv11sd" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/minus.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/minus.js
 var Minus = createLucideIcon("Minus", [["path", { d: "M5 12h14", key: "1ays0h" }]]);
 
-// node_modules/lucide-react/dist/esm/icons/pause.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/pause.js
 var Pause = createLucideIcon("Pause", [
   ["rect", { x: "14", y: "4", width: "4", height: "16", rx: "1", key: "zuxfzm" }],
   ["rect", { x: "6", y: "4", width: "4", height: "16", rx: "1", key: "1okwgv" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/play.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/play.js
 var Play = createLucideIcon("Play", [
   ["polygon", { points: "6 3 20 12 6 21 6 3", key: "1oa8hb" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/radio.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/radio.js
 var Radio = createLucideIcon("Radio", [
   ["path", { d: "M4.9 19.1C1 15.2 1 8.8 4.9 4.9", key: "1vaf9d" }],
   ["path", { d: "M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5", key: "u1ii0m" }],
@@ -203,7 +203,7 @@ var Radio = createLucideIcon("Radio", [
   ["path", { d: "M19.1 4.9C23 8.8 23 15.1 19.1 19", key: "10b0cb" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/refresh-cw.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/refresh-cw.js
 var RefreshCw = createLucideIcon("RefreshCw", [
   ["path", { d: "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8", key: "v9h5vc" }],
   ["path", { d: "M21 3v5h-5", key: "1q7to0" }],
@@ -211,7 +211,7 @@ var RefreshCw = createLucideIcon("RefreshCw", [
   ["path", { d: "M8 16H3v5", key: "1cv678" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/settings-2.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/settings-2.js
 var Settings2 = createLucideIcon("Settings2", [
   ["path", { d: "M20 7h-9", key: "3s1dr2" }],
   ["path", { d: "M14 17H5", key: "gfn3mx" }],
@@ -219,18 +219,18 @@ var Settings2 = createLucideIcon("Settings2", [
   ["circle", { cx: "7", cy: "7", r: "3", key: "dfmy0x" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/skip-back.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/skip-back.js
 var SkipBack = createLucideIcon("SkipBack", [
   ["polygon", { points: "19 20 9 12 19 4 19 20", key: "o2sva" }],
   ["line", { x1: "5", x2: "5", y1: "19", y2: "5", key: "1ocqjk" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/square.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/square.js
 var Square = createLucideIcon("Square", [
   ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", key: "afitv7" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/trophy.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/trophy.js
 var Trophy = createLucideIcon("Trophy", [
   ["path", { d: "M6 9H4.5a2.5 2.5 0 0 1 0-5H6", key: "17hqa7" }],
   ["path", { d: "M18 9h1.5a2.5 2.5 0 0 0 0-5H18", key: "lmptdp" }],
@@ -240,7 +240,7 @@ var Trophy = createLucideIcon("Trophy", [
   ["path", { d: "M18 2H6v7a6 6 0 0 0 12 0V2Z", key: "u46fv3" }]
 ]);
 
-// node_modules/lucide-react/dist/esm/icons/x.js
+// ../../dsh-laofu-workbench/node_modules/lucide-react/dist/esm/icons/x.js
 var X = createLucideIcon("X", [
   ["path", { d: "M18 6 6 18", key: "1bl5f8" }],
   ["path", { d: "m6 6 12 12", key: "d8bk6v" }]
