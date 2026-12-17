@@ -133,41 +133,67 @@ async function pickSpace() {
 }
 
 /** Read-only delayed recheck: look at the channel content page, never the upload form. */
-async function verifyManagedYoutube(page, title) {
+async function verifyManagedYoutube(page, title, options = {}) {
   const contentUrl = INPUT.platforms.youtube.channelUrl.replace(/\/$/, "") + "/content";
+  const windowFrom = options.window?.fromMs ?? null;
+  const windowTo = options.window?.toMs ?? null;
   await page.goto(contentUrl, { timeout: 60000 });
   await page.waitForTimeout(6000);
-  const found = await page.evaluate((title) => {
+  const info = await page.evaluate(({ title, windowFrom, windowTo }) => {
+    const norm = (value) => String(value || "").normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, "");
+    const wanted = norm(title).slice(0, 16);
+    const parseDate = (text) => {
+      const absolute = String(text || "").match(/(20\d{2})年(\d{1,2})月(\d{1,2})日\s*(?:(\d{1,2}):(\d{2}))?/);
+      if (absolute) {
+        return new Date(+absolute[1], +absolute[2] - 1, +absolute[3], absolute[4] ? +absolute[4] : 12, absolute[5] ? +absolute[5] : 0).getTime();
+      }
+      const relative = String(text || "").match(/(\d+)\s*(分钟|小时|天|周)前/);
+      if (relative) {
+        const unit = { "分钟": 60_000, "小时": 3_600_000, "天": 86_400_000, "周": 7 * 86_400_000 }[relative[2]];
+        return Date.now() - (+relative[1] * unit);
+      }
+      return null;
+    };
     const cards = [
       ...document.querySelectorAll("ytcp-video-row"),
       ...document.querySelectorAll("yt-lockup-view-model"),
     ];
-    for (const card of cards) {
+    const read = (card) => {
       const txt = card.innerText || "";
-      if (/草稿|Draft/.test(txt)) continue;
-      if (!txt.includes(title.slice(0, 12))) continue;
-      const a = card.querySelector('a[href*="/video/"][href*="/edit"]');
-      if (!a) continue;
-      const m = a.getAttribute("href").match(/\/video\/([\w-]+)\/edit/);
-      if (!m) continue;
-      // The new grid hides visibility in text but its icon / row carries an
-      // aria-label such as “…、公开、8天前…”. Read attributes too, never guess.
       const attrs = [...card.querySelectorAll("[aria-label], [title]")]
         .map((el) => (el.getAttribute("aria-label") || el.getAttribute("title") || "")).join(" ");
       const combined = txt + " " + attrs;
+      const a = card.querySelector('a[href*="/video/"][href*="/edit"]');
+      const m = a ? a.getAttribute("href").match(/\/video\/([\w-]+)\/edit/) : null;
       const sched = combined.match(/已排定时间\s*([\d年月日]+)/);
       const pv = combined.match(/私享|不公开列出|公开/);
-      const visibility = sched ? "scheduled" : pv ? ({ "公开": "public", "私享": "private", "不公开列出": "unlisted" }[pv[0]] || null) : null;
       return {
-        videoId: m[1], url: "https://youtu.be/" + m[1], visibility,
+        draft: /草稿|Draft/.test(txt),
+        titleMatch: Boolean(wanted && norm(txt).includes(wanted)),
+        videoId: m ? m[1] : null,
+        url: m ? "https://youtu.be/" + m[1] : null,
+        visibility: sched ? "scheduled" : pv ? ({ "公开": "public", "私享": "private", "不公开列出": "unlisted" }[pv[0]] || null) : null,
         scheduledFor: sched ? sched[1] : null, scheduledLabel: sched ? sched[1] : null,
+        publishedAt: parseDate(txt),
         cardText: txt.replace(/\s+/g, " ").slice(0, 240),
       };
-    }
-    return null;
-  }, title);
-  return { contentUrl, found };
+    };
+    const all = cards.map(read).filter((card) => !card.draft && card.videoId);
+    const byTitle = all.filter((card) => card.titleMatch);
+    const inWindow = byTitle.filter((card) => card.publishedAt !== null &&
+      (windowFrom === null || card.publishedAt >= windowFrom) &&
+      (windowTo === null || card.publishedAt <= windowTo));
+    let hit = null;
+    let matchedBy = null;
+    let ambiguous = false;
+    if (inWindow.length === 1) { hit = inWindow[0]; matchedBy = "title-window"; }
+    else if (inWindow.length > 1) { hit = inWindow[0]; matchedBy = "title-window-ambiguous"; ambiguous = true; }
+    else if (byTitle.length) { matchedBy = "title-stale"; }
+    return { hit, matchedBy, ambiguous, sameTitleCount: byTitle.length, total: all.length };
+  }, { title, windowFrom, windowTo });
+  return { contentUrl, ...info };
 }
+
 
 (async () => {
   const task = await pickSpace();
@@ -177,20 +203,27 @@ async function verifyManagedYoutube(page, title) {
   if (INPUT.verifyOnly) {
     try {
       if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
-      const { contentUrl, found } = await verifyManagedYoutube(page, INPUT.title);
+      const info = await verifyManagedYoutube(page, INPUT.title, { window: INPUT.verifyWindow || null });
+      const found = info.hit;
       const payload = {
         platform: "youtube",
         title: INPUT.title,
-        manageUrl: contentUrl,
-        card: found ? found.cardText : null,
-        ...(found ? {
+        manageUrl: info.contentUrl,
+        card: found && !info.ambiguous ? found.cardText : null,
+        ...(found && !info.ambiguous ? {
           workId: found.videoId, videoId: found.videoId, url: found.url,
           visibility: found.visibility, scheduledFor: found.scheduledFor, scheduledLabel: found.scheduledLabel,
         } : {}),
-        matchedBy: found ? "title" : null,
-        unverified: !found || !found.videoId,
+        matchedBy: info.matchedBy,
+        cardFresh: info.matchedBy === "title-window",
+        ambiguous: info.ambiguous === true,
+        sameTitleCount: info.sameTitleCount,
+        totalCount: info.total,
+        unverified: !found || !found.videoId || info.ambiguous,
         verifyOnly: true,
-        note: found ? null : "YouTube Studio 频道内容页没有读到匹配的已发布视频；原回执保持不变。",
+        note: info.ambiguous ? "YouTube Studio 内容页有多张同标题视频落在本次复核窗口内，不能确认是哪一张。"
+          : info.matchedBy === "title-stale" ? "YouTube Studio 内容页有同名视频，但发布时间不在本次复核窗口内；不能当作本次回执。"
+          : found ? null : "YouTube Studio 频道内容页没有读到匹配的已发布视频；原回执保持不变。",
       };
       console.log("VERIFY " + JSON.stringify(payload));
     } finally {

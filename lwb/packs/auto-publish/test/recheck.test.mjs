@@ -269,3 +269,13 @@ test('recheckPending checks only eligible task runs, one at a time, and continue
   assert.equal(result.checked.find(item => item.runId === 'r4').ok, false)
   assert.equal(result.checked.find(item => item.runId === 'r1').state, 'submitted')
 })
+
+test('YouTube verifyOnly uses the submission window and refuses same-title ambiguity', async () => {
+  const { readDriverSource } = await import('../auto-publish-drivers.mjs')
+  const source = await readDriverSource('youtube')
+  assert.match(source, /verifyManagedYoutube\(page, INPUT\.title, \{ window: INPUT\.verifyWindow/)
+  assert.match(source, /title-window-ambiguous/u)
+  assert.match(source, /title-stale/u)
+  assert.match(source, /sameTitleCount/u)
+  assert.match(source, /cardFresh: info\.matchedBy === "title-window"/u)
+})
