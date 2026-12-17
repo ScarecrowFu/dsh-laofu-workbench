@@ -102,3 +102,32 @@ test('a failed report build marks the weekly partial, not succeeded', async () =
     await rm(workspace, { recursive: true, force: true })
   }
 })
+
+test('cancel reports cancelling immediately and settles cancelled', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'ar-weekly-'))
+  try {
+    const scope = fakeScope()
+    let resolveRun
+    const runs = {
+      activeRun: null,
+      start: async () => { runs.activeRun = { id: 'r1' }; return { id: 'r1' } },
+      waitFor: () => new Promise((resolve) => { resolveRun = resolve }),
+      cancel: () => resolveRun({ id: 'r1', chain: 'douyin-l0', status: 'cancelled', seconds: 1, error: null, warnings: [] }),
+    }
+    const weekly = await new AccountReviewWeekly({
+      workspacePath: workspace, scope, runs,
+      buildReport: async () => ({ ok: true, code: 0, seconds: 0.1, output: '' }),
+      archiveReports: async () => null,
+    }).init()
+    const record = await weekly.start()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const cancelling = weekly.cancel()
+    assert.equal(cancelling.status, 'cancelling')
+    await scope.tasks[0]
+    const done = weekly.get(record.id)
+    assert.equal(done.status, 'cancelled')
+    assert.equal(done.phases[0].status, 'cancelled')
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+})

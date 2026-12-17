@@ -112,6 +112,7 @@ window.__ModuleLoader__.load({
 
     const WEEKLY_STATUS = Object.freeze({
       running: '进行中',
+      cancelling: '正在取消…',
       succeeded: '已完成',
       partial: '部分成功',
       failed: '失败',
@@ -134,6 +135,7 @@ window.__ModuleLoader__.load({
       succeeded: '完成',
       partial: '部分完成',
       failed: '失败',
+      cancelled: '已取消',
     });
 
     function Loading({ label = '读取中…' }) {
@@ -268,14 +270,14 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         const weeklyId = weekly?.id;
-        if (!weeklyId || weekly.status !== 'running') return undefined;
+        if (!weeklyId || (weekly.status !== 'running' && weekly.status !== 'cancelling')) return undefined;
         let live = true;
         const timer = setInterval(async () => {
           try {
             const next = await api('weeklyStatus', { id: weeklyId });
             if (!live) return;
             setWeekly(next);
-            if (next.status !== 'running') { clearInterval(timer); reload(); }
+            if (next.status !== 'running' && next.status !== 'cancelling') { clearInterval(timer); reload(); }
           } catch (cause) {
             if (!live) return;
             clearInterval(timer);
@@ -401,9 +403,9 @@ window.__ModuleLoader__.load({
           h('button', {
             type: 'button',
             className: 'ar-button primary',
-            disabled: !status.imported || weekly?.status === 'running' || run?.status === 'running',
+            disabled: !status.imported || weekly?.status === 'running' || weekly?.status === 'cancelling' || run?.status === 'running',
             onClick: () => void startWeekly(),
-          }, weekly?.status === 'running' ? '周更进行中…' : '一键周更'),
+          }, weekly?.status === 'running' ? '周更进行中…' : weekly?.status === 'cancelling' ? '正在取消…' : '一键周更'),
           h('button', { type: 'button', className: 'ar-button', onClick: data.reload }, '刷新')),
       },
         h('div', { className: 'ar-card' },
@@ -436,8 +438,13 @@ window.__ModuleLoader__.load({
                 weekly.error ? weekly.error : null,
               ].filter(Boolean).join(' · '))),
             h('div', { className: 'ar-actions' },
-              weekly.status === 'running'
-                ? h('button', { type: 'button', className: 'ar-button', onClick: () => void cancelWeekly() }, '取消周更')
+              weekly.status === 'running' || weekly.status === 'cancelling'
+                ? h('button', {
+                  type: 'button',
+                  className: 'ar-button',
+                  disabled: weekly.status === 'cancelling',
+                  onClick: () => void cancelWeekly(),
+                }, weekly.status === 'cancelling' ? '正在取消…' : '取消周更')
                 : h('button', { type: 'button', className: 'ar-button', onClick: () => setWeekly(null) }, '收起'))),
           h('ul', { className: 'ar-list' },
             weekly.phases.map((phase) => h('li', { key: phase.id },

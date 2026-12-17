@@ -48,7 +48,7 @@ export class AccountReviewWeekly {
       try {
         const record = JSON.parse(await readFile(join(this.dir, name), 'utf8'))
         if (!record?.id) continue
-        if (record.status === 'running') {
+        if (record.status === 'running' || record.status === 'cancelling') {
           record.status = 'interrupted'
           record.endedAt = this.now().toISOString()
           await this.save(record)
@@ -134,12 +134,13 @@ export class AccountReviewWeekly {
           }
           await this.save(record)
         }
-        phase.status = phase.chains.every((chain) => chain.status === 'succeeded')
-          ? 'succeeded'
-          : phase.chains.some((chain) => chain.status === 'succeeded')
-            ? 'partial'
-            : 'failed'
-        if (this.cancelled) phase.status = phase.status === 'succeeded' ? 'succeeded' : 'failed'
+        phase.status = this.cancelled
+          ? 'cancelled'
+          : phase.chains.every((chain) => chain.status === 'succeeded')
+            ? 'succeeded'
+            : phase.chains.some((chain) => chain.status === 'succeeded')
+              ? 'partial'
+              : 'failed'
         await this.save(record)
         if (this.cancelled) break
       }
@@ -182,6 +183,11 @@ export class AccountReviewWeekly {
   cancel() {
     if (!this.active) return null
     this.cancelled = true
+    // Report the intent immediately: the current collector may take a few
+    // seconds to die, and the page must not keep saying "进行中" with an
+    // enabled cancel button until then.
+    this.active.status = 'cancelling'
+    this.save(this.active).catch(() => {})
     const run = this.runs.activeRun
     if (run) this.runs.cancel(run.id)
     return this.public(this.active)
