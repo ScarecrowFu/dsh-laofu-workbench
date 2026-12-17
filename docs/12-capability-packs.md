@@ -1,6 +1,6 @@
 # 场景能力包契约
 
-能力包是运行时组合的 DSH 插件。基础 Profile 不依赖具体业务包，公开仓库包含 `spoken-video`、`ai-arena`、`model-review` 与 `yuchi`。业务流程见[口播指南](spoken-video.md)、[AI 竞技台](ai-arena.md)与[鱼池](yuchi/README.md)，最小代码示例见[开发入门](develop-a-pack.md)。
+能力包是运行时组合的 DSH 插件。基础 Profile 不依赖具体业务包，公开仓库包含 `spoken-video`、`ai-arena`、`model-review`、`yuchi` 与 `auto-publish`。业务流程见[口播指南](spoken-video.md)、[AI 竞技台](ai-arena.md)与[鱼池](yuchi/README.md)，最小代码示例见[开发入门](develop-a-pack.md)。
 
 ## 注册与生命周期
 
@@ -54,7 +54,7 @@ npm run pack:remove -- pack-id
 | 字段 | 语义 |
 |---|---|
 | `requiredServices` | 逻辑服务，如 tts、subtitle、cover-image；未声明就调用会被 Host 拒绝 |
-| `access` | `{ account: 'lwb', membershipRequired: true }` 启用 Host 会员校验；当前四个随包能力包都没有声明它 |
+| `access` | `{ account: 'lwb', membershipRequired: true }` 启用 Host 会员校验；当前五个随包能力包都没有声明它 |
 
 `providers` 仍会被校验接受，用于兼容已有清单，但当前没有任何运行时判断读取它；不要把它当作来源限制或权限声明。
 
@@ -73,7 +73,7 @@ ctx.effect(() => ctx.lwbPackClient.register({
 }), 'example-pack: register capability pages')
 ```
 
-包的业务接口是一个 Typert Remote 服务：继承 SDK 的 `LwbPackGateway`，用 `declareRemotes`（批量）或 `declareRemote`（逐个）声明页面可调用的方法。页面用 `ui.api(<命名空间>)` 调用；四个随包能力包都已走这个入口。协议接缝由 SDK 拥有，包不要 import `@deepseek-ai/dsh-typert-protocol`。
+包的业务接口是一个 Typert Remote 服务：继承 SDK 的 `LwbPackGateway`，用 `declareRemotes`（批量）或 `declareRemote`（逐个）声明页面可调用的方法。页面用 `ui.api(<命名空间>)` 调用；五个随包能力包都已走这个入口。协议接缝由 SDK 拥有，包不要 import `@deepseek-ai/dsh-typert-protocol`。
 
 SDK 的导入路径随包的位置变：仓库内的包在 `store`/`media` 这类模块里用相对路径 `../../pack-sdk/...`；仓库外和商业 checkout 用裸包名 `@scitiger-ai/lwb-pack-sdk/...`，`npm run prepare:packs` 会把 SDK 与声明的依赖链接进包自己的 `node_modules`。
 

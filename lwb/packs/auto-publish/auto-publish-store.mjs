@@ -1,0 +1,234 @@
+/**
+ * Durable records this pack owns: tasks and account settings.
+ *
+ * One JSON file per task; accounts are a single document. Both are written with
+ * the SDK's atomic writer behind a SerialQueue, and a task save carries the
+ * revision the page loaded so a stale tab cannot overwrite a newer edit.
+ */
+import { randomUUID } from 'node:crypto'
+import { mkdir, readdir, readFile, unlink } from 'node:fs/promises'
+import { join, resolve, sep } from 'node:path'
+import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
+import { PLATFORM_ORDER, PLATFORMS, DEFAULT_TIMEZONE } from './auto-publish-constraints.mjs'
+import { blankTask, normalizeTask } from './auto-publish-task.mjs'
+
+const ID = /^[a-f0-9-]{36}$/u
+
+function clone(value) { return value === undefined ? undefined : JSON.parse(JSON.stringify(value)) }
+function nowIso() { return new Date().toISOString() }
+
+/** Baseline account document. Empty on purpose: no author's playlist or course name ships here. */
+export function defaultAccounts() {
+  const defaults = {}
+  for (const platform of PLATFORM_ORDER) defaults[platform] = { ...PLATFORMS[platform].defaults }
+  return {
+    schemaVersion: 1,
+    profiles: Object.fromEntries(PLATFORM_ORDER.map((platform) => [platform, ''])),
+    defaults,
+    lists: {
+      playlists: [],
+      douyinCollections: [],
+      wechatAlbums: [],
+      xhsCollections: [],
+      ksCollections: [],
+      bilibiliSeasons: [],
+      bilibiliGoods: [],
+      wechatCourses: [],
+    },
+    lastCheck: {},
+    prefs: { leadMinutes: 60, timezone: DEFAULT_TIMEZONE },
+  }
+}
+
+function normalizeAccounts(input) {
+  const base = defaultAccounts()
+  if (!input || typeof input !== 'object') return base
+  for (const platform of PLATFORM_ORDER) {
+    if (typeof input.profiles?.[platform] === 'string') base.profiles[platform] = input.profiles[platform].slice(0, 120)
+    if (input.defaults?.[platform] && typeof input.defaults[platform] === 'object') {
+      base.defaults[platform] = { ...base.defaults[platform], ...input.defaults[platform] }
+    }
+    if (input.lastCheck?.[platform] && typeof input.lastCheck[platform] === 'object') {
+      base.lastCheck[platform] = input.lastCheck[platform]
+    }
+  }
+  for (const key of Object.keys(base.lists)) {
+    if (Array.isArray(input.lists?.[key])) {
+      base.lists[key] = [...new Set(input.lists[key].filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim()))].slice(0, 200)
+    }
+  }
+  if (input.prefs && typeof input.prefs === 'object') base.prefs = { ...base.prefs, ...input.prefs }
+  return base
+}
+
+function assertTaskId(id) {
+  const value = String(id || '')
+  if (!ID.test(value)) throw new Error('任务标识无效。')
+  return value
+}
+
+export class AutoPublishStore {
+  /** @param {string} workspacePath the pack workspace handed out by the host */
+  constructor(workspacePath) {
+    this.root = join(workspacePath, 'data')
+    this.tasksDir = join(this.root, 'tasks')
+    this.accountsPath = join(this.root, 'accounts.json')
+    this.writes = new SerialQueue()
+    this.accounts = null
+    this.cache = new Map()
+  }
+
+  async init() {
+    await mkdir(this.tasksDir, { recursive: true, mode: 0o700 })
+    await this.#loadAccounts()
+    return this
+  }
+
+  async #json(path, fallback) {
+    try { return JSON.parse(await readFile(path, 'utf8')) } catch (error) {
+      if (error?.code === 'ENOENT') return fallback
+      throw error
+    }
+  }
+
+  async #loadAccounts() {
+    const stored = await this.#json(this.accountsPath, null)
+    this.accounts = normalizeAccounts(stored)
+    if (!stored) await writeJsonAtomic(this.accountsPath, this.accounts)
+  }
+
+  /* ---------------------------------------------------------------- tasks */
+
+  #file(id) { return join(this.tasksDir, `${assertTaskId(id)}.json`) }
+
+  async #readTask(id) {
+    const stored = await this.#json(this.#file(id), null)
+    if (!stored) return null
+    if (stored.id !== id || !Number.isInteger(stored.revision)) throw new Error('任务记录损坏。')
+    return stored
+  }
+
+  /** Newest first. The list is small by design: one video is one task. */
+  async listTasks() {
+    let names
+    try { names = await readdir(this.tasksDir) } catch { return [] }
+    const out = []
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue
+      const id = name.slice(0, -5)
+      if (!ID.test(id)) continue
+      const task = await this.#readTask(id).catch(() => null)
+      if (task) out.push(task)
+    }
+    out.sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)))
+    return out
+  }
+
+  async getTask(id, { refresh = false } = {}) {
+    const key = assertTaskId(id)
+    if (!refresh && this.cache.has(key)) return clone(this.cache.get(key))
+    const task = await this.#readTask(key)
+    if (!task) throw new Error('找不到这条发布任务。')
+    this.cache.set(key, task)
+    return clone(task)
+  }
+
+  /** A new task from a blank (or partially filled) draft. */
+  async createTask(draft = {}) {
+    return this.writes.run('tasks', async () => {
+      const id = randomUUID()
+      const at = nowIso()
+      const base = { ...blankTask(), ...draft, id, revision: 1, createdAt: at, updatedAt: at }
+      const task = normalizeTask(base)
+      task.id = id
+      task.revision = 1
+      task.createdAt = at
+      task.updatedAt = at
+      await writeJsonAtomic(this.#file(id), task)
+      this.cache.set(id, task)
+      return clone(task)
+    })
+  }
+
+  /**
+   * Replace a task. `expectedRevision` is what the page loaded; a stale page
+   * cannot silently overwrite a newer edit.
+   */
+  async saveTask(id, input, expectedRevision) {
+    const key = assertTaskId(id)
+    return this.writes.run(`task:${key}`, async () => {
+      const current = await this.#readTask(key)
+      if (!current) throw new Error('找不到这条发布任务。')
+      const seen = expectedRevision ?? input?.revision
+      if (seen !== current.revision) throw new Error('这条任务已经改过了，刷新后再保存。')
+      const task = normalizeTask(input, current)
+      task.id = key
+      task.revision = current.revision + 1
+      task.createdAt = current.createdAt
+      task.updatedAt = nowIso()
+      await writeJsonAtomic(this.#file(key), task)
+      this.cache.set(key, task)
+      return clone(task)
+    })
+  }
+
+  async deleteTask(id) {
+    const key = assertTaskId(id)
+    return this.writes.run(`task:${key}`, async () => {
+      await unlink(this.#file(key)).catch((error) => { if (error?.code !== 'ENOENT') throw error })
+      this.cache.delete(key)
+      return { id: key }
+    })
+  }
+
+  /* ------------------------------------------------------------- accounts */
+
+  getAccounts() {
+    return clone(this.accounts || defaultAccounts())
+  }
+
+  async saveAccounts(patch) {
+    const next = normalizeAccounts({ ...this.getAccounts(), ...(patch && typeof patch === 'object' ? patch : {}) })
+    await writeJsonAtomic(this.accountsPath, next)
+    this.accounts = next
+    return clone(next)
+  }
+
+  /** Merge one platform's defaults (what the 账号 page edits). */
+  async saveDefaults(platform, defaults) {
+    if (!PLATFORMS[platform]) throw new Error('平台无效。')
+    const accounts = this.getAccounts()
+    accounts.defaults[platform] = { ...accounts.defaults[platform], ...(defaults && typeof defaults === 'object' ? defaults : {}) }
+    return this.saveAccounts(accounts)
+  }
+
+  /** Which account lists each platform's contract fields pick from. */
+  static OPTION_LISTS = {
+    youtube: { playlist: 'playlists' },
+    douyin: { collection: 'douyinCollections' },
+    bilibili: { season: 'bilibiliSeasons', goods: 'bilibiliGoods' },
+    wechat: { album: 'wechatAlbums', linkCourse: 'wechatCourses' },
+    xiaohongshu: { collection: 'xhsCollections' },
+    kuaishou: { collection: 'ksCollections' },
+  }
+
+  optionsFor(platform) {
+    if (!PLATFORMS[platform]) throw new Error('平台无效。')
+    const accounts = this.getAccounts()
+    const lists = {}
+    for (const [field, key] of Object.entries(AutoPublishStore.OPTION_LISTS[platform] || {})) {
+      lists[field] = (accounts.lists[key] || []).slice(0, 200)
+    }
+    return { platform, defaults: accounts.defaults[platform] || {}, lists }
+  }
+}
+
+/** A safe child path under the pack workspace. Used for screenshot/log paths. */
+export function insideWorkspace(root, ...segments) {
+  const target = resolve(root, ...segments)
+  const rel = target.slice(resolve(root).length)
+  if (!rel.startsWith(sep) && rel !== '') throw new Error('路径越过了工作区。')
+  return target
+}
+
+export function newTaskId() { return randomUUID() }

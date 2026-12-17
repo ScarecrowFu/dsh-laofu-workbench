@@ -7,7 +7,8 @@
         { "id": "spoken-video" },
         { "id": "ai-arena" },
         { "id": "model-review" },
-        { "id": "yuchi" }
+        { "id": "yuchi" },
+        { "id": "auto-publish" }
       ]
     },
     "commercial": {
@@ -15,7 +16,8 @@
         { "id": "spoken-video" },
         { "id": "ai-arena" },
         { "id": "model-review" },
-        { "id": "yuchi" }
+        { "id": "yuchi" },
+        { "id": "auto-publish" }
       ]
     }
   }

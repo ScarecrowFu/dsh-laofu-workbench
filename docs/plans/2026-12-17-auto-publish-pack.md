@@ -736,6 +736,11 @@ cd ../.worktrees/auto-publish && npm run prepare:packs
 - `ai-arena/test/client-bundle-fresh.test.mjs` 在 worktree 里会红：esbuild 把 `node_modules`
   的真实路径写进产物注释，worktree 里它是软链，重建结果与提交的 `client.js` 不同。
   主仓库不受影响；跑全量前先知道这条，别去重跑 `arena:build` 污染分支。
+- `lwb/desktop/unsigned-policy.test.mjs` 的一条在 worktree 里会红：unsigned-loader 用
+  `LWB_DESKTOP_UNSIGNED_DSH_ROOT` 拼的 URL 去比 `import.meta.url`，而 symlink 的 vendor
+  被 Node 解析成主仓库真实路径，匹配不上 → 适配没生效 → 走 unsigned 分支时仍去要求 policy 源站。
+  主仓库里 vendor 是真目录，所以是绿的。解决要么给 worktree 复制一份 vendor（4.9GB），
+  要么设 `LWB_DESKTOP_UNSIGNED_DSH_ROOT` 为真实路径；本条与 auto-publish 无关。
 
 ## 12. 不在本期范围
 
@@ -807,3 +812,121 @@ cd ../.worktrees/auto-publish && npm run prepare:packs
 | `failed`（不可续跑） | 平台没创建作品：话题超过 4 个 | 改完再来 |
 | 本地计划 | 计划 19:00 上传（还没传） | 现在开始、改期 |
 | 错过 | 错过了 19:00，机器当时关着 | 补发、改期、放弃 |
+
+---
+
+## 13. 实现落地记录（v0.1.0）
+
+状态：P0 已实现并测试；P1 的执行内核已落地，六个驱动沿用原脚本。P2–P7 待做。
+
+### 13.1 已落地
+
+| 文件 | 内容 |
+|---|---|
+| `lwb-pack.json` / `package.json` | 清单、五个菜单（发布 / 作品 / 日历 / 账号 / 记录）、公开许可 |
+| `index.mjs` | scope、store、run store、engine、网关、注册 |
+| `gateway.mjs` | 18 个 RPC：works / accounts / runs / browserStatus |
+| `auto-publish-constraints.mjs` | 六个平台的约束、B站分区、体检 `checkWork`、定时校验 |
+| `auto-publish-importer.mjs` | EP 目录扫描、PNG/JPEG 尺寸、封面分类、`发布资料.md` 分平台解析、publish.json 往返 |
+| `auto-publish-store.mjs` | 作品与账号存储：版本冲突、SerialQueue、默认值 |
+| `auto-publish-drivers.mjs` | 驱动表、`buildDriverInput`、`withInput`、阶段文案 |
+| `auto-publish-browser.mjs` | 一轮 = 一个 `ego-browser nodejs` 进程；stdin 传脚本；合并 stdout+stderr；超时/取消 |
+| `auto-publish-runs.mjs` | run 记录、协议解析、`PublishEngine` 轮次循环与状态机 |
+| `drivers/*.js` | 六个原脚本逐字复制，保留一个 `const INPUT = __INPUT__;` 注入点 |
+| `client.js` | 五个页面 + 确认页 + run 详情 |
+| `test/*.test.mjs` | 58 个测试（manifest 5 / constraints 14 / importer 8 / store 9 / runs 15 / drivers 7） |
+
+### 13.2 与设计稿的差异
+
+- **work.json 采用 publish.json 的扁平结构**，不是 §4.2 草稿里的 `copy.base / copy.platforms` 嵌套。
+  原因：驱动与旧 CLI 都读扁平结构；round-trip 零转换。平台级覆盖放 `platforms.<平台>.title/.description`。
+- **驱动不重写**：`drivers/*.js` 是原脚本的逐字拷贝，没有改成「每步一个函数」的状态机。
+  续跑靠脚本自己的页面状态检测 + 同一 `spaceId`；`CHECKPOINT` 协议留在解析器里但没有驱动会发。
+- **没有 CHECKPOINT 主动让路**：一轮由宿主按 `roundMs`（8 分钟）终止，结束为 `checkpoint`，下一轮换新进程回来。
+- **默认私享只写进 YouTube 的默认可见性**（`accounts.defaults.youtube.visibility = private`）；
+  其他平台的 `visibility` 字段是平台的，不是本包能设的。
+- **`data/works/<id>.json`**（一文件一作品），不是 §4.2 的 `works/<id>/work.json` 目录。
+- 没有实现 `scope.schedule` 的本地定时：日历页只写平台侧定时（写入 work 的 `schedule` 字段）；
+  本地提前量与「错过补偿」属 P5。
+- 没有 `checkpoint` 的自动继续计时器：目前一轮到点后在同一 `drive()` 循环里立即续下一轮。
+
+### 13.3 真实工作台里测出的问题（已修）
+
+在 worktree 的工作台里加载这个包，用 ego 打开它跑了一遍页面，抓到两个只看代码看不见的错：
+
+| 现象 | 根因 | 修法 |
+|---|---|---|
+| 「账号」页整页变成 “Capability page is temporarily unavailable” | 平台卡片那行多了一个 `)`，把 `map` 回调提前闭合，后面 `platform === 'youtube'` 落在回调外 → `ReferenceError: platform is not defined`。括号总数仍然平衡，所以 `--check` 不报 | 去掉多余的 `)`；这条写进了测试关注点（页面渲染只能靠真机验） |
+| 确认页所有按钮点不动（`<div> intercepts pointer events`） | 遮罩是 `position:absolute`、面板没有定位；同一层里定位元素盖在静态元素上，遮罩整块压在面板上 | `.ap-modal { position:relative; z-index:1 }`、`.ap-backdrop { z-index:0 }` |
+
+顺带改掉两处会误导读数的地方：快手在确认页只显示合计 500 字（不再并列一个「正文 / 500」）；
+日历写入越界时不再把平台名说两遍。
+
+### 13.4 视觉返工（第一版被判定「没有设计感」）
+
+第一版是能用的，但不像工作台的一部分：自造了按钮/卡片/输入框，字号只有 14px 一档，
+平台只有文字没有身份，空状态是一块虚线框，而且**暗色主题下会花**（primary 按钮写死了 `#fff`）。
+按宿主的设计语言重做了一版：
+
+| 维度 | 之前 | 现在 |
+|---|---|---|
+| 页头 | `h1` 22px + 一行说明，下边一条线 | 眉题（12px/字距 .14em）+ 24px 标题 + 一句目的 + 右侧动作，和宿主能力页同节奏 |
+| 首页信息 | 直接四段列表 | 先四个数字（待处理 / 进行中 / 待发 / 已发出），再是列表 |
+| 行 | 纯文字 + 同色 pill | 平台标记（字母 + 专属色相）+ 状态徽章 + 人话阶段 + 左侧 3px 紧急度色条 |
+| 作品就绪度 | 六个一样的灰 pill | 六个状态圆点，绿/红/蓝/灰 |
+| 组件 | 自造 `.ap-btn/.ap-input` | 宿主 `.lwb-primary-button` / `.lwb-plain-button` / `.lwb-input` / `.lwb-card`，主题与交互自动跟随 |
+| 空状态 | 虚线框一句话 | 字形 + 说明 + 一个能填满它的动作 |
+| 确认页 | 一段段文字 | 网格：标记 · 名称 · 状态 · 右对齐计数（`24/30`、`267/1000`、描述合计 `358/500`），阻塞原因写在行内 |
+| 平台页签 | 显示空值、计数 0/20 与体检矛盾 | 基础文案作为占位符，计数数「平台实际会收到的那份」 |
+| 页面宽度 | `max-width:1180px; margin:0 auto`，1920 屏两侧各留 260px 空白 | `width:100%; max-width:none; margin:0`，横向留白交宿主；内容左边缘与 `spoken-video` 一致（实测都是 324px） |
+
+### 13.5 已知缺口 / 下一步（按验收顺序）
+
+1. **真实平台跑一遍**：本轮只做了离线测试；六个驱动的 INPUT 组装、spaceId 解析（`{"spaceId":…}` / `SPACE` /
+   `TaskSpace` 三种格式）需真机验证一次。
+2. **重试策略**：`FAILED_AT` 现在一律记 failed + resumable；「等待超时」这类应自动续轮，尚未分类。
+3. **本地定时与提前量**：`calendar` 页面只写平台侧排期；`scope.schedule` 未接。
+4. **登录探测**：账号页只显示 ego 安装与身份，未实现只读 `loginProbe`；登录状态靠驱动自己报 `NEED_LOGIN`。
+5. **Driver fixture 测试**：未提交 HTML fixture；选择器正确性目前只依赖原脚本已验证。
+6. **诊断 / 文案 executor**：未实现（§4.10）。
+
+---
+
+## 14. 产品方向修正（2026-12-17 下午）
+
+第一版做出来能被评审否掉，原因不是实现，是模型错了。三条：
+
+1. **把作者的工作流当成了产品语言。** 「导入 EP 目录」是作者剪片流程里的约定；新用户不知道 EP 是什么、
+   目录里该放什么。更本质：`publish.json` 在原始 skill 里是**机器内部契约**，我把它升级成 `work.json`
+   还做成了界面的中心对象（作品库）——**把契约暴露给了用户**。
+2. **五个页面把机器的活派给了人。** 导入 → 体检 → 六个平台改文案 → 选归档 → 设时间 → 确认 → 发布，
+   十几个决策。其中大部分是规则不是选择：标题超没超 30 字、话题够不够 5 个、封面比例对不对。
+3. **擅自跟口播包耦合。** 文档写了「从 spoken-video 直通」，数据模型里有 `source.kind = 'spoken-video'`，
+   违反「每个包独立加载卸载」的原则。
+
+### 14.1 新的产品模型
+
+一条视频、一份文案、一张封面 → 选平台和时间 → 开始发布 → 卡住才找人。人只做三件事：给素材、确认一次、
+处理登录/异常。**一份文案自动适配六个平台，用户只看差异。**
+
+菜单从 5 个收到 2 个（发布 / 账号）：作品库删掉（任务就是作品）、日历删掉（时间是一个字段）、
+记录删掉（任务列表就是历史）。
+
+### 14.2 代码结构的变化
+
+| 之前 | 现在 |
+|---|---|
+| `works/<id>.json`（作品 = 契约） | `tasks/<id>.json`（任务 = 用户语言），`contractOf(task)` 派生出驱动读的扁平契约 |
+| 五页：发布/作品/日历/账号/记录 | 两页：发布（新建 + 编辑 + 适配 + 执行）/ 账号 |
+| `importEpisode` 是主入口 | `fillFromFolder` 是辅助入口（从已有文件夹填表），主入口是表单 |
+| 无 Agent | `auto-publish-adapt.mjs`：规则适配 + 模型适配（tool-less 会话，输出仍被规则夹一遍） |
+| 六个平台各自设时间 | 一个共享时间 + `<details>` 里按平台覆盖 |
+
+`constraints` / `drivers` / `runs` 的规则与驱动没有动 —— 它们读的一直是扁平契约，
+所以这次换模型只改了入口和存储，没有重新验证 40 条铁律。
+
+### 14.3 仍然缺的
+
+- 系统文件选择器（宿主还没给能力包这个接缝，现在是粘贴路径 + 文件夹填充）。
+- 「Agent 监工」：现在适配用了模型，但执行仍是确定性脚本；脚本卡住时的页面级自救还没做。
+- 预演四平台、驱动整段脚本、模型适配未在真实模型路由上验证（隔离实例里没配模型，走的是规则兜底）。
