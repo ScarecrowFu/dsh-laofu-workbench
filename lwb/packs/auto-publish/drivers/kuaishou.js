@@ -1033,7 +1033,7 @@ async function main() {
   const SPACE_ID = INPUT.spaceId || null;
   const entry = SPACE_ID === null ? undefined : (await listTaskSpaces()).find((s) => s.id === SPACE_ID);
   const task = !entry
-    ? await taskSpace("kuaishou publish " + (INPUT.title || "").slice(0, 12))
+    ? await taskSpace("kuaishou publish " + (INPUT.title || "").slice(0, 12), INPUT.profileId ? { profileId: INPUT.profileId } : {})
     : entry.ownership === "user"
       ? await claimTaskSpace(SPACE_ID)
       : entry.ownership === "agentDelegatedToUser"

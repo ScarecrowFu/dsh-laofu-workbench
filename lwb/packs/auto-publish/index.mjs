@@ -43,6 +43,11 @@ export async function apply(ctx, config = {}) {
     },
   })
 
+  scope.onStop?.(() => {
+    engine.stopping = true
+    if (engine.batch) engine.batch.stop = true
+    for (const id of engine.controllers.keys()) engine.cancel(id)
+  })
   ctx.provide('autoPublishScope', scope)
   ctx.provide('autoPublishStore', store)
   ctx.provide('autoPublishRuns', runs)

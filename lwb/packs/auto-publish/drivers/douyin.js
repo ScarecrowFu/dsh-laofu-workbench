@@ -100,8 +100,9 @@ async function pickSpace() {
       if (entry.ownership === "agentDelegatedToUser") return await takeOverTaskSpace(id);
       return await taskSpace(id);
     }
+    throw new Error("上次上传窗口已经关闭，请核实后台记录后再创建新任务。");
   }
-  return await taskSpace("douyin publish " + INPUT.episode);
+  return await taskSpace("douyin publish " + INPUT.episode, INPUT.profileId ? { profileId: INPUT.profileId } : {});
 }
 
 /* ------------------------------------------------------------------ *
@@ -121,6 +122,11 @@ async function uploadVideo(page, videoPath) {
   log("页面状态 " + JSON.stringify(state));
 
   if (state.onEdit && state.hasTitle) {
+    stage("wait_upload");
+    await waitFor(page, "恢复上传完成", () =>
+      ![...document.querySelectorAll('[class*="upload-progress"]')].some(el => el.getBoundingClientRect().width > 0)
+      && [...document.querySelectorAll("video")].some(v => v.duration > 1 && v.readyState >= 1 && v.videoWidth > 0),
+      { timeout: 900000, interval: 3000 });
     log("已在发布编辑页，跳过上传");
     return { skipped: true };
   }

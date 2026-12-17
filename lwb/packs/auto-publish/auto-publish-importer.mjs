@@ -15,7 +15,7 @@ import { homedir } from 'node:os'
 
 export const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm'])
 export const COVER_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp'])
-export const MATERIAL_NAMES = ['发布资料.md', '发布信息.md', 'publish.md']
+export const MATERIAL_NAMES = ['发布资料.md', '发布信息.md', 'publish.md', '发布草稿.md']
 
 /** Ratios keyed the way publish.json names them. */
 const RATIOS = { '16:9': 16 / 9, '4:3': 4 / 3, '3:4': 3 / 4, '9:16': 9 / 16, '1:1': 1 }
@@ -318,6 +318,7 @@ export async function importEpisode(dir, { now = new Date(), readBytes = readFil
   if (material) {
     for (const platform of ['youtube', 'douyin', 'bilibili', 'wechat', 'xiaohongshu', 'kuaishou']) {
       parsed[platform] = parseMaterial(material, platform)
+      if (basename(scan.material) === '发布草稿.md') parsed[platform].description = material.split('\n').slice(1).join('\n').trim()
     }
   }
 

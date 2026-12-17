@@ -73,22 +73,33 @@ function uniqueList(items, max) {
  * @returns `{ platforms, notes }` where platforms is a patch, not the whole task.
  */
 export function adaptByRules(task, accounts = { defaults: {} }) {
+  const initial = Object.fromEntries(PLATFORM_ORDER.map(id => {
+    const current = task.platforms?.[id] || {}
+    if (current.locked || !task.adapt?.at) return [id, current]
+    return [id, { ...current, title: '', description: '', hashtags: [], tags: [] }]
+  }))
   const contract = {
     title: task.copy?.title || '',
     description: task.copy?.description || '',
     tags: task.copy?.tags || [],
     hashtags: task.copy?.hashtags || [],
     covers: task.covers || {},
-    platforms: task.platforms || {},
+    platforms: initial,
   }
   const platforms = {}
   const notes = {}
 
   for (const platform of PLATFORM_ORDER) {
     const rule = PLATFORMS[platform]
-    const current = task.platforms?.[platform] || {}
+    const current = initial[platform]
     const say = (line) => { (notes[platform] = notes[platform] || []).push(line) }
     const patch = {}
+
+    if (current.locked) {
+      platforms[platform] = {}
+      say('沿用已确认的平台专稿')
+      continue
+    }
 
     // Title: clamp. 抖音 also wants it to end with punctuation, which must be
     // paid for out of the same budget — otherwise "裁到 30 字" becomes 31.
@@ -112,7 +123,7 @@ export function adaptByRules(task, accounts = { defaults: {} }) {
     // composes 「title + body」 itself, so only 视频号 needs the first line here.
     if (platform === 'wechat' && rule.titleInFirstLine) {
       const first = clipText(baseTitle, 60).text
-      if (first) description = `${first}\n\n${description}`.trim()
+      if (first && description.split('\n')[0] !== first) description = `${first}\n\n${description}`.trim()
       say('视频号没有标题框，标题写进了正文第一行')
     }
     if (rule.descriptionMax) {
@@ -130,6 +141,13 @@ export function adaptByRules(task, accounts = { defaults: {} }) {
       : uniqueList([...contract.hashtags, ...contract.tags.map(tagToHashtag)], 60)
     const cap = rule.hashtagRule?.max || 10
     const filled = uniqueList([...existing, ...pool], cap)
+    if (platform === 'kuaishou' || platform === 'wechat') {
+      const overhead = lengthOf(filled.join(' ')) + (platform === 'kuaishou' ? lengthOf(contract.title) + 4 : 2)
+      const budget = Math.max(1, rule.descriptionMax - overhead)
+      const body = description.replace(/(?:^|\n)\s*(?:#[^\s#]+\s*)+$/u, '').trim()
+      patch.description = clipText(body, budget).text
+      if (patch.description !== description) say('已为标题和话题预留字数')
+    }
     if (wantsTags) patch.tags = filled
     else patch.hashtags = filled
     // YouTube has no tag cap worth reporting (60), so "凑到 5 个" there would be noise.
@@ -220,7 +238,7 @@ export function buildAdaptPrompt(task) {
       bilibili: { title: 'string', description: 'string', tags: ['不带 # 的词'] },
       wechat: { description: 'string（第一行是标题）', shortTitle: 'string（6-10 字）', hashtags: ['#…'] },
       xiaohongshu: { title: 'string', description: 'string', hashtags: ['#…'] },
-      kuaishou: { description: 'string（第一行是标题）', hashtags: ['#…'] },
+      kuaishou: { description: 'string（仅正文，驱动会另加标题）', hashtags: ['#…'] },
     },
   }
   return `请按下面的输入完成适配，输出一个 JSON 对象，键是六个平台 id，值符合 schema。\n\n${JSON.stringify(payload, null, 2)}`
@@ -281,7 +299,7 @@ async function runTurn(agent, text, captured) {
 export function createAdapter({ ctx, packId }) {
   return async function adapt(task, { signal } = {}) {
     const scope = ctx?.lwbPackServices?.forPack?.(packId)
-    const rules = adaptByRules(task)
+    const rules = adaptByRules(task, ctx?.autoPublishStore?.getAccounts?.())
     if (!scope || typeof scope.withAgent !== 'function' || typeof ctx?.on !== 'function') return { ...rules, source: 'rules' }
     const captured = { messages: [], ends: [] }
     let childSessionId = null
@@ -303,7 +321,7 @@ export function createAdapter({ ctx, packId }) {
       const merged = rules
       for (const platform of PLATFORM_ORDER) {
         const own = parsed[platform]
-        if (!own || typeof own !== 'object') continue
+        if (task.platforms[platform]?.locked || !own || typeof own !== 'object') continue
         const rule = PLATFORMS[platform]
         if (rule.titleLabel && typeof own.title === 'string' && own.title.trim()) {
           merged.platforms[platform].title = clipText(own.title, rule.titleMax).text
@@ -319,7 +337,17 @@ export function createAdapter({ ctx, packId }) {
           merged.platforms[platform].shortTitle = clipText(own.shortTitle, rule.shortTitle.max).text
         }
       }
-      return { ...merged, source: 'model' }
+      const normalized = adaptByRules({ ...mergeAdaptation(task, merged), adapt: { at: null } })
+      for (const id of PLATFORM_ORDER) {
+        if (task.platforms[id]?.locked) continue
+        const row = normalized.platforms[id]
+        normalized.notes[id] = [
+          row.title && row.title !== task.copy.title && '标题已调整',
+          row.description !== task.copy.description && '正文已调整',
+          JSON.stringify(row.tags ?? row.hashtags) !== JSON.stringify(row.tags ? task.copy.tags : task.copy.hashtags) && '标签或话题已调整',
+        ].filter(Boolean)
+      }
+      return { ...normalized, source: 'model' }
     } catch {
       // No model configured, model error, or an unusable answer: the rules are
       // still a complete result, so a task never blocks on this.

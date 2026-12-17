@@ -127,8 +127,9 @@ async function pickSpace() {
       if (entry.ownership === "agentDelegatedToUser") return await takeOverTaskSpace(id);
       return await taskSpace(id);
     }
+    throw new Error("上次上传窗口已经关闭，请核实后台记录后再创建新任务。");
   }
-  return await taskSpace("publish youtube " + INPUT.episode);
+  return await taskSpace("publish youtube " + INPUT.episode, INPUT.profileId ? { profileId: INPUT.profileId } : {});
 }
 
 (async () => {

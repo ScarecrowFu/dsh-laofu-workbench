@@ -12,7 +12,8 @@ import { homedir } from 'node:os'
 import { checkWork, blockingIssues, platformRules, PLATFORM_ORDER, PLATFORMS, BILIBILI_ZONES } from './auto-publish-constraints.mjs'
 import { contractOf, assertVideoPath, normalizeTask } from './auto-publish-task.mjs'
 import { mergeAdaptation } from './auto-publish-adapt.mjs'
-import { importEpisode } from './auto-publish-importer.mjs'
+import { preparePlan } from './auto-publish-plan.mjs'
+import { importEpisode, fromPublishJson } from './auto-publish-importer.mjs'
 
 function text(value, label, max = 4000) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${label}不能为空。`)
@@ -28,6 +29,14 @@ function expandPath(value) {
 /** The 体检 for one task: blockers that would stop a platform, warnings that would only hurt. */
 function issuesOf(task) {
   return checkWork(contractOf(task), { now: Date.now() })
+}
+
+export function recoverSpace(history, item) {
+  const previous = history.find(run => run.platform === item.id)
+  if (!previous || previous.status !== 'failed' || previous.possibleSubmission || !item.fingerprint ||
+      previous.fingerprint !== item.fingerprint || !['douyin', 'youtube'].includes(item.id)) return null
+  if (previous.failure?.code !== 'NEED_LOGIN' && !/upload|choose_file/u.test(previous.stage || '')) return null
+  return previous.round?.spaceId || null
 }
 
 export class AutoPublishGateway extends LwbPackGateway {
@@ -66,13 +75,15 @@ export class AutoPublishGateway extends LwbPackGateway {
       const runs = await this.ctx.autoPublishRuns.list({ taskId: id })
       const options = {}
       for (const platform of PLATFORM_ORDER) options[platform] = this.ctx.autoPublishStore.optionsFor(platform)
-      return { task, runs, issues: issuesOf(task), options }
+      return { task, runs, activeBatch: this.ctx.autoPublishEngine.batch?.id === id, issues: issuesOf(task), options }
     })
   }
 
   async createTask() {
     return this.ctx.autoPublishScope.request(async () => {
-      const task = await this.ctx.autoPublishStore.createTask()
+      const task = await this.ctx.autoPublishStore.createTask({
+        platforms: Object.fromEntries(PLATFORM_ORDER.map(id => [id, { enabled: false }])),
+      })
       return { task, issues: issuesOf(task) }
     })
   }
@@ -86,7 +97,11 @@ export class AutoPublishGateway extends LwbPackGateway {
   }
 
   async deleteTask(request) {
-    return this.ctx.autoPublishScope.request(() => this.ctx.autoPublishStore.deleteTask(text(request?.id, '任务标识')))
+    return this.ctx.autoPublishScope.request(async () => {
+      const id = text(request?.id, '任务标识')
+      if (this.ctx.autoPublishEngine.batch?.id === id || (await this.ctx.autoPublishRuns.list({ taskId: id })).length) throw new Error('有执行记录的任务需保留。')
+      return this.ctx.autoPublishStore.deleteTask(id)
+    })
   }
 
   /**
@@ -102,9 +117,35 @@ export class AutoPublishGateway extends LwbPackGateway {
       const info = await stat(dir).catch(() => null)
       if (!info?.isDirectory()) throw new Error('这个文件夹不存在。')
       const imported = await importEpisode(dir)
+      const legacy = await readFile(join(dir, 'publish.json'), 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })
+      if (legacy) {
+        const previous = fromPublishJson(JSON.parse(legacy), { dir })
+        for (const key of ['title', 'description', 'video']) if (previous[key]) imported[key] = previous[key]
+        for (const key of ['tags', 'hashtags']) if (previous[key].length) imported[key] = previous[key]
+        Object.assign(imported.covers, previous.covers)
+        for (const id of PLATFORM_ORDER) {
+          const old = previous.platforms[id]
+          if (!old) continue
+          const row = { ...imported.platforms[id], ...old }
+          if (old.link?.course) row.linkCourse = old.link.course
+          for (const key of ['goods','collection']) if (typeof row[key] === 'object') row[key] = row[key]?.name || ''
+          imported.platforms[id] = row
+        }
+        imported.notes.push('沿用已有发布资料。请检查专稿和排期，已发布的平台请勿重复提交。')
+      }
+      const platforms = {}
+      for (const id of PLATFORM_ORDER) {
+        const row = imported.platforms[id]
+        const { enabled, visibility, declareOriginal, ...fields } = row
+        platforms[id] = { ...fields, locked: Boolean(row.title || row.description || legacy && (row.tags?.length || row.hashtags?.length)) }
+      }
       return {
         draft: {
-          video: { path: imported.video || '', bytes: 0, name: basename(imported.video || '') },
+          platforms,
+          video: { path: imported.video || '', bytes: (await stat(imported.video).catch(() => null))?.size || 0, name: basename(imported.video || '') },
           copy: { title: imported.title || '', description: imported.description || '', tags: imported.tags || [], hashtags: imported.hashtags || [] },
           covers: imported.covers || {},
         },
@@ -131,96 +172,77 @@ export class AutoPublishGateway extends LwbPackGateway {
     })
   }
 
-  /**
-   * Start the platforms in order, one at a time.
-   *
-   * Six uploads at once is not faster — it is six windows fighting for the same
-   * account and a queue nobody can read. The loop runs in the background and the
-   * page follows it through the run records.
-   */
-  async startTask(request) {
+  async previewTask(request) {
     return this.ctx.autoPublishScope.request(async () => {
       const store = this.ctx.autoPublishStore
-      const engine = this.ctx.autoPublishEngine
-      const id = text(request?.id, '任务标识')
+      const task = await store.getTask(text(request?.id, '任务标识'), { refresh: true })
+      if (task.revision !== request?.revision) throw new Error('内容已变化，请重新保存并核对。')
       const mode = request?.mode === 'rehearsal' ? 'rehearsal' : 'now'
-      const task = await store.getTask(id, { refresh: true })
-      const wanted = Array.isArray(request?.platforms) && request.platforms.length
-        ? request.platforms.filter((platform) => PLATFORMS[platform])
-        : PLATFORM_ORDER.filter((platform) => task.platforms?.[platform]?.enabled !== false)
-      if (!wanted.length) throw new Error('没有选中任何平台。')
-
-      const blocking = blockingIssues(issuesOf(task)).filter((issue) => !issue.platform || wanted.includes(issue.platform))
-      if (blocking.length) throw new Error(`还有 ${blocking.length} 项没解决：${blocking[0].message}`)
-
-      const loop = (async () => {
-        for (const platform of wanted) {
-          try {
-            const { driving } = await engine.start({ task: contractOf(task), platform, mode, scheduledFor: task.platforms?.[platform]?.schedule?.at || null })
-            await driving
-          } catch (error) {
-            // One platform failing must not stop the next one; the failure is
-            // already on that platform's run record.
-            await this.ctx.autoPublishRuns.create({
-              taskId: task.id,
-              taskRevision: task.revision,
-              platform,
-              mode,
-              status: 'failed',
-              failure: { at: 'preflight', code: 'PREFLIGHT', message: error?.message || String(error), resumable: false },
-              finishedAt: new Date().toISOString(),
-            }).catch(() => {})
-          }
-        }
-      })()
-      this.ctx.autoPublishScope.background(loop.catch(() => {}))
-      return { started: wanted }
+      const plan = await preparePlan(task, store.getAccounts(), await this.ctx.autoPublishScope.browser.status(), mode)
+      const history = await this.ctx.autoPublishRuns.list({ taskId: task.id, limit: Infinity })
+      for (const item of plan.items) item.resumeSpace = recoverSpace(history, item)
+      return plan
     })
   }
 
-  async resumeTask(request) {
+  async startTask(request) {
     return this.ctx.autoPublishScope.request(async () => {
-      const store = this.ctx.autoPublishStore
-      const engine = this.ctx.autoPublishEngine
+      const { autoPublishStore: store, autoPublishEngine: engine, autoPublishRuns: runs, autoPublishScope: scope } = this.ctx
       const id = text(request?.id, '任务标识')
-      const task = await store.getTask(id, { refresh: true })
-      const runs = await this.ctx.autoPublishRuns.list({ taskId: id })
-      const failed = runs.filter((run) => run.status === 'failed' || run.status === 'cancelled')
-      if (!failed.length) return { resumed: [] }
-      const loop = (async () => {
-        for (const run of failed) {
-          try { await engine.resume(run.id) } catch { /* recorded on the run */ }
+      if (engine.batch) throw new Error('已有一批任务执行中。')
+      const batch = { id, stop: false }
+      engine.batch = batch
+      let started = false
+      try {
+        const task = await store.getTask(id, { refresh: true })
+        const accounts = store.getAccounts()
+        const mode = request?.mode === 'rehearsal' ? 'rehearsal' : 'now'
+        const plan = await preparePlan(task, accounts, await scope.browser.status(), mode)
+        if (request?.digest !== plan.digest || request?.approved !== true) throw new Error('素材、账号或内容已变化，请重新核对。')
+        const past = await runs.list({ taskId: id, limit: Infinity })
+        const blocked = past.find(r => r.mode !== 'rehearsal' && plan.items.some(i => i.id === r.platform)
+          && (['succeeded','unverified','submitted','scheduled'].includes(r.status) || r.possibleSubmission))
+        if (blocked) throw new Error(PLATFORMS[blocked.platform].name + ' 已经提交或待核实。请取消勾选，避免重复发布。')
+        for (const item of plan.items) accounts.profiles[item.id] = item.profileId
+        const loop = async () => {
+          for (const item of plan.items) {
+            if (batch.stop || scope.signal.aborted) break
+            const platform = item.id
+            try {
+              const resumeSpace = recoverSpace(past, item)
+              if (resumeSpace !== (request.resume?.[platform] ?? null)) throw new Error('恢复窗口变化，请重新核对。')
+              const frozen = structuredClone(task)
+              for (const key of PLATFORM_ORDER) frozen.platforms[key].enabled = key === platform
+              const check = await preparePlan(frozen, accounts, await scope.browser.status(), mode)
+              if (check.items[0].fingerprint !== item.fingerprint) throw new Error('素材或账号已变化，已停止。')
+              if (batch.stop || scope.signal.aborted) break
+              const { driving } = await engine.start({ task: contractOf(task), platform, mode, accounts, fingerprint: item.fingerprint, resumeSpace,
+                scheduledFor: task.platforms[platform].schedule?.at || null })
+              const record = await driving
+              if (record.status === 'cancelled') break
+            } catch (error) {
+              await runs.create({ taskId: id, taskRevision: task.revision, platform, mode, status: 'failed',
+                failure: { at: 'preflight', code: 'PREFLIGHT', message: error.message, resumable: false },
+                finishedAt: new Date().toISOString() })
+            }
+          }
         }
-      })()
-      this.ctx.autoPublishScope.background(loop.catch(() => {}))
-      return { resumed: failed.map((run) => run.platform) }
+        scope.background(loop().finally(() => { engine.batch = null }))
+        started = true
+        return { started: plan.items.map(item => item.id) }
+      } finally { if (!started) engine.batch = null }
     })
   }
 
   async cancelTask(request) {
     return this.ctx.autoPublishScope.request(async () => {
       const id = text(request?.id, '任务标识')
-      const runs = await this.ctx.autoPublishRuns.list({ taskId: id })
-      for (const run of runs) if (['queued', 'running', 'checkpoint'].includes(run.status)) this.ctx.autoPublishEngine.cancel(run.id)
-      return { cancelled: runs.filter((run) => ['queued', 'running', 'checkpoint'].includes(run.status)).map((run) => run.platform) }
-    })
-  }
-
-  async resumeRun(request) {
-    return this.ctx.autoPublishScope.request(async () => {
-      const id = text(request?.id, '记录标识')
-      const promise = this.ctx.autoPublishEngine.resume(id)
-      const current = await this.ctx.autoPublishRuns.get(id, { refresh: true })
-      this.ctx.autoPublishScope.background(promise.catch(() => {}))
-      return current
-    })
-  }
-
-  async cancelRun(request) {
-    return this.ctx.autoPublishScope.request(async () => {
-      const id = text(request?.id, '记录标识')
-      this.ctx.autoPublishEngine.cancel(id)
-      return this.ctx.autoPublishRuns.get(id, { refresh: true })
+      const engine = this.ctx.autoPublishEngine
+      if (engine.batch?.id === id) engine.batch.stop = true
+      for (const run of await this.ctx.autoPublishRuns.list({ taskId: id })) {
+        if (['queued','running','checkpoint'].includes(run.status)) engine.cancel(run.id)
+      }
+      return { stopped: true }
     })
   }
 
@@ -254,7 +276,7 @@ export class AutoPublishGateway extends LwbPackGateway {
 
 const remotes = declareRemotes(AutoPublishGateway.prototype, [
   'overview', 'task', 'createTask', 'saveTask', 'deleteTask', 'fillFromFolder', 'adaptTask',
-  'startTask', 'resumeTask', 'cancelTask', 'resumeRun', 'cancelRun', 'run',
+  'previewTask', 'startTask', 'cancelTask', 'run',
   'accounts', 'saveAccounts', 'browserStatus',
 ])
 

@@ -132,7 +132,7 @@ export const PLATFORMS = Object.freeze({
     ],
     schedule: { minLeadMinutes: 30, maxDaysAhead: 30, granularityMinutes: 1 },
     requiredFields: [],
-    defaults: { album: '', declareOriginal: true, shortTitle: '' },
+    defaults: { album: '', declareOriginal: false, shortTitle: '', linkCourse: '' },
     titleInFirstLine: true,
   },
   xiaohongshu: {
@@ -148,7 +148,7 @@ export const PLATFORMS = Object.freeze({
     covers: [{ ratio: '3:4', role: '瀑布流卡片' }],
     schedule: { minLeadMinutes: 10, maxDaysAhead: 14, granularityMinutes: 1 },
     requiredFields: [],
-    defaults: { collection: '' },
+    defaults: { collection: '', declareOriginal: false },
     titleInFirstLine: false,
   },
   kuaishou: {

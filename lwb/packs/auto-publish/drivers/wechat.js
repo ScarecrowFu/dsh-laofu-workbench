@@ -1488,7 +1488,7 @@ async function openTaskSpace(spaceName) {
     }
     log("  ⚠️ --space", id, "对应的空间已不存在，改为新建");
   }
-  return await taskSpace(spaceName);
+  return await taskSpace(spaceName, INPUT.profileId ? { profileId: INPUT.profileId } : {});
 }
 
 async function main() {
@@ -1585,6 +1585,7 @@ async function main() {
 
     if (NO_SUBMIT) {
       step = "提交";
+    if (!NO_SUBMIT) log("STAGE submit");
       log("  --no-submit：核对通过即停，不点「发表」");
       const result = {
         platform: "wechat",
@@ -1610,6 +1611,7 @@ async function main() {
     }
 
     step = "提交";
+    if (!NO_SUBMIT) log("STAGE submit");
     const sub = await submit(page, DECLARE_ORIGINAL);
 
     step = "核对";

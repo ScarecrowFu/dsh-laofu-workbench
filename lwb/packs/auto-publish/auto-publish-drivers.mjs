@@ -63,14 +63,14 @@ export function buildDriverInput({ work, platform, accounts = { defaults: {} }, 
   if (platform === 'youtube') {
     p.channelUrl = pick('channelUrl', defaults.channelUrl || '')
     if (!p.channelUrl) throw new Error('YouTube 缺 channelUrl：先到「账号」页填频道地址。')
-    p.playlist = pick('playlist', defaults.playlist || '')
+    p.playlist = p.playlist ?? defaults.playlist ?? ''
     p.visibility = pick('visibility', defaults.visibility || 'private')
     if (p.madeForKids === undefined) p.madeForKids = false
   }
   if (platform === 'douyin') {
     p.homeUrl = pick('homeUrl', 'https://creator.douyin.com/creator-micro/home')
     p.cover = pick('cover', work.covers?.['3:4'] || work.covers?.['4:3'] || '')
-    p.collection = pick('collection', defaults.collection || '')
+    p.collection = p.collection ?? defaults.collection ?? ''
     p.hashtags = p.hashtags?.length ? p.hashtags : platformHashtags(work, 'douyin')
     p.visibility = pick('visibility', 'public')
   }
@@ -78,8 +78,8 @@ export function buildDriverInput({ work, platform, accounts = { defaults: {} }, 
     p.cover = pick('cover', work.covers?.['4:3'] || '')
     p.zone = pick('zone', defaults.zone || '人工智能')
     p.declare = pick('declare', defaults.declare || '内容无需标注')
-    p.season = pick('season', defaults.season || '')
-    p.goods = p.goods ?? (defaults.goods ? { name: defaults.goods, required: true } : null)
+    p.season = p.season ?? defaults.season ?? ''
+    p.goods = p.goods || null
     p.tags = p.tags?.length ? p.tags : (work.tags || [])
     p.timezone = pick('timezone', '(UTC+08:00) Beijing, Chongqing, Hong Kong SAR, Urumqi')
   }
@@ -87,19 +87,19 @@ export function buildDriverInput({ work, platform, accounts = { defaults: {} }, 
     p.cover34 = pick('cover34', work.covers?.['3:4'] || '')
     p.cover43 = pick('cover43', work.covers?.['4:3'] || '')
     p.shortTitle = pick('shortTitle', defaults.shortTitle || '')
-    p.album = pick('album', defaults.album || '')
+    p.album = p.album ?? defaults.album ?? ''
     p.hashtags = p.hashtags?.length ? p.hashtags : platformHashtags(work, 'wechat')
-    if (p.declareOriginal === undefined) p.declareOriginal = defaults.declareOriginal ?? true
+    if (p.declareOriginal === undefined) p.declareOriginal = false
     if (p.link === undefined) p.link = null
   }
   if (platform === 'xiaohongshu') {
     p.cover = pick('cover', work.covers?.['3:4'] || work.covers?.['4:3'] || '')
-    p.collection = pick('collection', defaults.collection || '')
+    p.collection = p.collection ?? defaults.collection ?? ''
     p.hashtags = p.hashtags?.length ? p.hashtags : platformHashtags(work, 'xiaohongshu')
   }
   if (platform === 'kuaishou') {
     p.cover = pick('cover', work.covers?.['3:4'] || work.covers?.['4:3'] || '')
-    p.collection = pick('collection', defaults.collection || '')
+    p.collection = p.collection ?? defaults.collection ?? ''
     p.declaration = pick('declaration', defaults.declaration || '')
     p.hashtags = p.hashtags?.length ? p.hashtags : platformHashtags(work, 'kuaishou')
   }
@@ -108,6 +108,7 @@ export function buildDriverInput({ work, platform, accounts = { defaults: {} }, 
   return {
     ...out,
     spaceId,
+    profileId: accounts.profiles?.[platform] || undefined,
     ...(DRIVERS[platform]?.rehearsal ? { noSubmit: Boolean(rehearsal) } : {}),
     ...(platform === 'wechat' ? { videoSizeMB: Math.round(Number(work.videoBytes || 0) / 1048576) || undefined } : {}),
   }

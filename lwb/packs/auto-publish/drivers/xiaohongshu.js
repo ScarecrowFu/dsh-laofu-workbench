@@ -1643,7 +1643,7 @@ async function main() {
     .filter(Boolean)
     .join(" ");
   const spaceName = ("xiaohongshu publish " + epTag + " " + (TITLE || "").slice(0, 12)).trim();
-  const task = await taskSpace(spaceName);
+  const task = await taskSpace(spaceName, INPUT.profileId ? { profileId: INPUT.profileId } : {});
   log("TaskSpace", task.spaceId, "ownership:", task.ownership);
 
   let page = null;
@@ -1707,6 +1707,7 @@ async function main() {
     originalResult = orig;
 
     step = "提交";
+    if (!NO_SUBMIT) log("STAGE submit");
     const submitResult = await submit(page);
 
     let verify = { card: null, count: null };

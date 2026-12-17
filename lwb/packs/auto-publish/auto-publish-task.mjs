@@ -76,9 +76,9 @@ export function normalizeTask(input, previous = null) {
     covers: { '16:9': '', '4:3': '', '3:4': '' },
     platforms: {},
     adapt: {
-      at: typeof input.adapt?.at === 'string' ? input.adapt.at : (previous ? previous.adapt.at : null),
+      at: input.adapt?.at === null ? null : typeof input.adapt?.at === 'string' ? input.adapt.at : previous?.adapt.at ?? null,
       source: input.adapt?.source === 'model' || input.adapt?.source === 'rules' ? input.adapt.source : (previous ? previous.adapt.source : null),
-      notes: {},
+      notes: input.adapt?.notes ?? previous?.adapt?.notes ?? {},
     },
     publish: { confirmEachTime: input.publish?.confirmEachTime !== false },
   }
@@ -93,7 +93,7 @@ export function normalizeTask(input, previous = null) {
     const previousOne = base.platforms?.[platform] || {}
     const entry = {
       enabled: incoming.enabled === undefined ? (previousOne.enabled !== false) : Boolean(incoming.enabled),
-      schedule: scheduleOf(incoming.schedule ?? previousOne.schedule),
+      schedule: scheduleOf(Object.hasOwn(incoming, 'schedule') ? incoming.schedule : previousOne.schedule),
     }
     // Per-platform copy overrides. An empty string means "use the task's copy",
     // which is what the drivers already do when the field is absent.
@@ -105,6 +105,14 @@ export function normalizeTask(input, previous = null) {
       const fallback = rule.defaults[key]
       const value = incoming[key] ?? previousOne[key]
       entry[key] = typeof fallback === 'boolean' ? (value === undefined ? fallback : Boolean(value)) : text(value ?? fallback, 300)
+    }
+    entry.locked = Boolean(incoming.locked ?? previousOne.locked)
+    if (previous && JSON.stringify(task.copy) !== JSON.stringify(previous.copy)) {
+      task.adapt = { at: null, source: null, notes: {} }
+      if (!entry.locked) {
+        Object.assign(entry, { title: '', description: '', tags: [], hashtags: [] })
+        if (platform === 'wechat') entry.shortTitle = ''
+      }
     }
     task.platforms[platform] = entry
   }
@@ -125,6 +133,7 @@ export function contractOf(task) {
     id: task.id,
     revision: task.revision,
     episode: task.video?.name || '',
+    videoBytes: task.video?.bytes,
     video: task.video?.path || '',
     title: task.copy?.title || '',
     description: task.copy?.description || '',

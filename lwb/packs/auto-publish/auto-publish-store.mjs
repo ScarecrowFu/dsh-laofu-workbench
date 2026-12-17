@@ -140,6 +140,14 @@ export class AutoPublishStore {
       const at = nowIso()
       const base = { ...blankTask(), ...draft, id, revision: 1, createdAt: at, updatedAt: at }
       const task = normalizeTask(base)
+      for (const id of PLATFORM_ORDER) {
+        const defaults = this.accounts?.defaults?.[id] || {}
+        const fields = task.platforms[id]
+        for (const key of Object.keys(PLATFORMS[id].defaults)) {
+          if (['visibility','declareOriginal','shortTitle'].includes(key)) continue
+          if (typeof defaults[key] === 'string' && defaults[key] && (!fields[key] || key === 'zone' && !draft.platforms?.[id]?.zone)) fields[key] = defaults[key]
+        }
+      }
       task.id = id
       task.revision = 1
       task.createdAt = at

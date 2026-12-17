@@ -19,7 +19,11 @@ window.__ModuleLoader__.load({
       queued: { label: '排队中', tone: 'muted' },
       running: { label: '正在发', tone: 'live' },
       checkpoint: { label: '续轮中', tone: 'live' },
-      succeeded: { label: '已发出', tone: 'ok' },
+      succeeded: { label: '已发布', tone: 'ok' },
+      submitted: { label: '已提交', tone: 'live' },
+      scheduled: { label: '已排定', tone: 'ok' },
+      rehearsed: { label: '预演完成，未提交', tone: 'muted' },
+      unverified: { label: '待核实，勿重发', tone: 'warm' },
       failed: { label: '卡住了', tone: 'bad' },
       cancelled: { label: '已取消', tone: 'muted' },
     };
@@ -206,9 +210,9 @@ window.__ModuleLoader__.load({
       }
       if (run.status === 'failed') return run.failure?.message || `卡在 ${runStage(run) || '发布'} 这步`;
       if (run.status === 'succeeded') return run.result?.url || run.result?.scheduledFor || '已发出';
-      return STATUS[run.status]?.label || run.status;
+      return run.failure?.message || run.result?.manageUrl || run.result?.scheduledFor || STATUS[run.status]?.label || run.status;
     }
-    function runTone(run) { return run.status === 'failed' ? 'bad' : ACTIVE.has(run.status) ? 'live' : run.status === 'succeeded' ? 'ok' : 'muted'; }
+    function runTone(run) { return STATUS[run.status]?.tone || 'muted'; }
 
     function issuesFor(issues, platform) {
       return (issues || []).filter((issue) => issue.platform === platform);
@@ -265,7 +269,7 @@ window.__ModuleLoader__.load({
         h(Intro, {
           eyebrow: '多平台自动发布',
           title: '发布',
-          hint: '一条视频、一份文案、一张封面，选好平台和时间。剩下的按平台规则来。',
+          hint: '一条视频、一份文案、对应画幅的封面，选好平台和时间。剩下的按平台规则来。',
           actions: [
             h('button', { key: 'new', type: 'button', className: 'lwb-primary-button', disabled: busy, onClick: () => void create() }, busy ? '正在建…' : '发布一条视频'),
             h('button', { key: 'r', type: 'button', className: 'lwb-plain-button', onClick: () => void overview.reload() }, '刷新'),
@@ -281,16 +285,16 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'ap-empty' },
             h('span', { className: 'ap-empty-glyph' }, '发'),
             h('b', null, '还没有发布过'),
-            h('p', null, '点「发布一条视频」：选视频、写标题和正文、放一张封面，勾平台，点开始。'),
+            h('p', null, '点「发布一条视频」：选视频、写标题和正文、添加封面，勾平台，点开始。'),
             h('button', { type: 'button', className: 'lwb-primary-button', disabled: busy, onClick: () => void create() }, '发布一条视频'))
           : h('div', { style: { display: 'grid', gap: 8 } }, tasks.map((task) => {
             const runs = (data.runs || []).filter((run) => run.taskId === task.id);
             const byPlatform = runsByPlatform(runs);
             const live = runs.find((run) => ACTIVE.has(run.status));
-            const failed = runs.find((run) => run.status === 'failed');
+            const failed = Object.values(byPlatform).find(run => ['failed','unverified'].includes(run.status));
             const tone = live ? 'live' : failed ? 'bad' : runs.some((run) => run.status === 'succeeded') ? 'ok' : undefined;
             const enabled = ORDER.filter((platform) => task.platforms?.[platform]?.enabled !== false);
-            const doneCount = enabled.filter((platform) => byPlatform[platform]?.status === 'succeeded').length;
+            const doneCount = enabled.filter((platform) => ['succeeded','submitted','scheduled'].includes(byPlatform[platform]?.status)).length;
             return h('button', {
               key: task.id, type: 'button', className: 'ap-card clickable', 'data-tone': tone,
               onClick: () => setOpenId(task.id),
@@ -303,7 +307,7 @@ window.__ModuleLoader__.load({
                 !runs.length ? h(Badge, { tone: 'muted' }, '还没发') : null),
               h('div', { className: 'ap-sub' },
                 `${task.video?.name || '没有视频'} · ${enabled.length} 个平台`,
-                runs.length ? ` · 已发出 ${doneCount}/${enabled.length}` : '',
+                runs.length ? ` · 已提交 ${doneCount}/${enabled.length}` : '',
                 ` · 更新 ${fmt(task.updatedAt)}`)),
             h('span', { style: { display: 'inline-flex', gap: 6 } }, enabled.map((platform) => {
               const run = byPlatform[platform];
@@ -318,6 +322,15 @@ window.__ModuleLoader__.load({
 
     /* -------------------------------------------------------------- Task view */
 
+    function TokenInput({ value, hashtags, onChange, placeholder }) {
+      const [raw, setRaw] = React.useState(null);
+      return h('input', { className: 'ap-input', placeholder, value: raw ?? listToText(value),
+        onBlur: () => setRaw(null), onChange: e => {
+          setRaw(e.target.value);
+          onChange(hashtags ? textToHashtags(e.target.value) : textToTags(e.target.value));
+        } });
+    }
+
     function TaskView({ taskId, data, onBack, onChanged }) {
       const query = useQuery('task', { id: taskId }, taskId);
       const [draft, setDraft] = React.useState(null);
@@ -326,7 +339,6 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = React.useState('');
       const [error, setError] = React.useState('');
       const [note, setNote] = React.useState('');
-      const [diff, setDiff] = React.useState(null);
       const [confirm, setConfirm] = React.useState(false);
       const [folder, setFolder] = React.useState('');
       const [showFolder, setShowFolder] = React.useState(false);
@@ -337,9 +349,9 @@ window.__ModuleLoader__.load({
       }, [query.value]);
 
       React.useEffect(() => {
-        const timer = setInterval(() => { if (runs.some((run) => ACTIVE.has(run.status))) void query.reload(); }, 3000);
+        const timer = setInterval(() => { if (query.value?.activeBatch || runs.some((run) => ACTIVE.has(run.status))) void query.reload(); }, 3000);
         return () => clearInterval(timer);
-      }, [runs, query.reload]);
+      }, [runs, query.reload, query.value?.activeBatch]);
 
       if (query.error) return h('div', { className: 'ap-root' }, h('p', { className: 'ap-error' }, query.error));
       if (!draft) return h('div', { className: 'ap-root' }, h('p', { className: 'ap-muted' }, '读取中…'));
@@ -347,10 +359,13 @@ window.__ModuleLoader__.load({
       const enabled = ORDER.filter((platform) => draft.platforms?.[platform]?.enabled !== false);
       const byPlatform = runsByPlatform(runs);
       const blocking = (issues || []).filter((issue) => issue.severity === 'blocker' && (!issue.platform || enabled.includes(issue.platform)));
-      const live = runs.find((run) => ACTIVE.has(run.status));
+      const live = query.value?.activeBatch || runs.find((run) => ACTIVE.has(run.status));
       const failed = runs.filter((run) => run.status === 'failed');
 
-      const patch = (next) => setDraft({ ...draft, ...next });
+      const patch = next => {
+        setIssues([]); setNote('');
+        setDraft({ ...draft, ...next, ...(next.copy || next.video ? { adapt: { at: null, notes: {} } } : {}) });
+      };
       const patchPlatform = (platform, next) => patch({ platforms: { ...draft.platforms, [platform]: { ...(draft.platforms?.[platform] || {}), ...next } } });
 
       const save = async () => {
@@ -369,7 +384,7 @@ window.__ModuleLoader__.load({
           const saved = await api('saveTask', { id: draft.id, task: draft, expectedRevision: draft.revision });
           setDraft(saved.task); setIssues(saved.issues);
           const result = await api('adaptTask', { id: draft.id });
-          setDraft(result.task); setIssues(result.issues); setDiff({ notes: result.notes, source: result.source }); onChanged?.();
+          setDraft(result.task); setIssues(result.issues); onChanged?.();
           setNote(result.source === 'model' ? '已按平台改好' : '已按规则改好（没有配置模型，或模型没答上来）');
         } catch (cause) { setError(errorText(cause)); }
         setSaving('');
@@ -379,31 +394,31 @@ window.__ModuleLoader__.load({
         setSaving('folder'); setError('');
         try {
           const result = await api('fillFromFolder', { path: folder });
-          patch({ ...result.draft, video: { ...draft.video, ...result.draft.video } });
+          const platforms = Object.fromEntries(ORDER.map(id => [id, { enabled: draft.platforms[id].enabled, ...result.draft.platforms[id] }]));
+          patch({ ...result.draft, platforms });
           setShowFolder(false);
           setNote(result.notes?.length ? `已填充。注意：${result.notes.join(' ')}` : '已从文件夹填充，检查一下再发。');
         } catch (cause) { setError(errorText(cause)); }
         setSaving('');
       };
 
-      const startTask = async (mode) => {
-        setSaving('start'); setError('');
+      const preview = async mode => {
+        setSaving('preview'); setError('');
         try {
           const saved = await api('saveTask', { id: draft.id, task: draft, expectedRevision: draft.revision });
           setDraft(saved.task); setIssues(saved.issues);
-          await api('startTask', { id: draft.id, mode });
-          setConfirm(false);
-          await query.reload();
-          onChanged?.();
-        } catch (cause) { setError(errorText(cause)); }
+          const plan = await api('previewTask', { id: draft.id, revision: saved.task.revision, mode });
+          setConfirm(plan);
+        } catch (e) { setError(errorText(e)); }
         setSaving('');
       };
-
-      const resumeTask = async () => {
-        setSaving('resume'); setError('');
-        try { await api('resumeTask', { id: draft.id }); await query.reload(); onChanged?.(); }
-        catch (cause) { setError(errorText(cause)); }
-        setSaving('');
+      const startTask = async () => {
+        setSaving('start'); setError('');
+        try {
+          await api('startTask', { id: draft.id, mode: confirm.mode, digest: confirm.digest, approved: true, resume: Object.fromEntries(confirm.items.map(item => [item.id, item.resumeSpace])) });
+          await query.reload(); onChanged?.();
+        } catch (cause) { setError(errorText(cause)); }
+        setConfirm(false); setSaving('');
       };
 
       /* one time for every platform: six date pickers is homework, not a decision */
@@ -418,8 +433,7 @@ window.__ModuleLoader__.load({
         patch({ platforms });
       };
       const defaultWhen = () => {
-        const at = new Date(Date.now() + 26 * 3600_000);
-        const date = at.toISOString().slice(0, 10);
+        const date = new Date(Date.now() + 32 * 3600000).toISOString().slice(0, 10);
         return { date, time: '19:30', at: `${date}T19:30`, timezone: 'Asia/Shanghai', utcOffset: '+08:00' };
       };
 
@@ -503,18 +517,12 @@ window.__ModuleLoader__.load({
             })),
           h('div', { className: 'ap-field' },
             h('label', null, h('span', null, '标签（逗号分隔）')),
-            h('input', {
-              className: 'ap-input', value: listToText(draft.copy?.tags), placeholder: 'AI, 视频, 教程',
-              onChange: (event) => patch({ copy: { ...draft.copy, tags: textToTags(event.target.value) } }),
-            })),
+            h(TokenInput, { value: draft.copy.tags, placeholder: 'AI, 视频, 教程', onChange: tags => patch({ copy: { ...draft.copy, tags } }) })),
           h('div', { className: 'ap-field' },
-            h('label', null, h('span', null, '话题（空格分隔）')),
-            h('input', {
-              className: 'ap-input', value: listToText(draft.copy?.hashtags), placeholder: '#AI #科技',
-              onChange: (event) => patch({ copy: { ...draft.copy, hashtags: textToHashtags(event.target.value) } }),
-            }))));
+            h('label', null, '话题（空格分隔）'),
+            h(TokenInput, { hashtags: true, value: draft.copy.hashtags, placeholder: '#AI #科技', onChange: hashtags => patch({ copy: { ...draft.copy, hashtags } }) }))));
 
-      const stepCovers = h(Step, { key: 'covers', index: '3', title: '封面', hint: '一张就够，缺的比例会按需要裁' },
+      const stepCovers = h(Step, { key: 'covers', index: '3', title: '封面', hint: '请准备选中平台所需的画幅' },
         h('div', { className: 'ap-fields' }, ['16:9', '4:3', '3:4'].map((ratio) => h('div', { key: ratio, className: 'ap-field' },
           h('label', null, h('span', null, ratio), h('span', { className: 'ap-count' }, draft.covers?.[ratio] ? '已选' : '缺')),
           h('input', {
@@ -529,7 +537,7 @@ window.__ModuleLoader__.load({
       h('div', { className: 'ap-plats' }, ORDER.map((platform) => platformRow(platform))),
       h('div', { className: 'ap-fields' },
         h('div', { className: 'ap-field wide' },
-          h('label', null, h('span', null, '发布时间'), h('span', { className: 'ap-count' }, sharedWhen ? `${sharedWhen.date} ${sharedWhen.time}` : '立即')),
+          h('label', null, h('span', null, '发布时间'), h('span', { className: 'ap-count' }, sharedWhen ? `${sharedWhen.date} ${sharedWhen.time}` : enabled.some(id => draft.platforms[id].schedule) ? '平台分别设置' : '立即')),
           h('div', { className: 'ap-row' },
             h('button', {
               type: 'button', className: sharedWhen ? 'lwb-plain-button' : 'lwb-primary-button',
@@ -568,21 +576,35 @@ window.__ModuleLoader__.load({
               })));
         }))));
 
-      const stepDiff = diff
-        ? h(Step, { key: 'diff', index: '5', title: '它会怎么发', hint: diff.source === 'model' ? '模型改写，规则兜底' : '按规则改写' },
-          h('ul', { className: 'ap-diff' }, ORDER.filter((platform) => draft.platforms?.[platform]?.enabled !== false).map((platform) => {
-            const notes = diff.notes?.[platform] || [];
-            const cfg = draft.platforms?.[platform] || {};
-            return h('li', { key: platform },
-              h(PlatformMark, { platform }),
-              h('div', { style: { display: 'grid', gap: 2, minWidth: 0 } },
-                h('b', null, `${NAME[platform]}${cfg.title ? ` · ${charCount(cfg.title)} 字标题` : ''}`),
-                h('span', null, notes.length ? notes.join('；') : '不需要改。')));
-          })))
-        : null;
+      const stepDiff = draft.adapt?.at && enabled.length
+        ? h(Step, { key: 'diff', index: '5', title: '平台最终稿', hint: '手动改过的专稿会锁定，重新适配时保留' },
+          enabled.map(platform => {
+            const cfg = draft.platforms[platform];
+            const details = {
+              youtube: { playlist: '播放列表' }, bilibili: { zone: '分区', season: '合集', goods: '商品' },
+              wechat: { shortTitle: '短标题', album: '合集', linkCourse: '课程' },
+              kuaishou: { collection: '合集', declaration: '作者声明' },
+            }[platform] || { collection: '合集' };
+            const input = (key, label, value, multiline = false) => h('label', { key, className: 'ap-field' }, label,
+              h(multiline ? 'textarea' : 'input', { className: multiline ? 'ap-textarea' : 'ap-input', value: value || '',
+                onChange: e => patchPlatform(platform, { [key]: e.target.value, locked: true }) }));
+            const tags = platform === 'bilibili' ? 'tags' : 'hashtags';
+            return h('details', { className: 'ap-step', key: platform },
+              h('summary', { style: { cursor: 'pointer' } }, NAME[platform] + ' · ' + (cfg.title || cfg.shortTitle || draft.copy.title) + (cfg.locked ? ' · 已锁定' : '')),
+              h('p', { className: 'ap-faint' }, draft.adapt.notes?.[platform]?.join(' · ')),
+              TITLE_MAX[platform] && input('title', '标题', cfg.title),
+              input('description', '正文', cfg.description, true),
+              platform !== 'youtube' && h('label', { className: 'ap-field' }, tags === 'tags' ? '标签' : '话题',
+                h(TokenInput, { value: cfg[tags], hashtags: tags === 'hashtags', onChange: value => patchPlatform(platform, { [tags]: value, locked: true }) })),
+              h('div', { className: 'ap-fields' }, Object.entries(details).map(([key,label]) => input(key,label,cfg[key]))),
+              ['wechat','xiaohongshu'].includes(platform) && h('label', { className: 'ap-row' },
+                h('input', { type: 'checkbox', checked: Boolean(cfg.declareOriginal), onChange: e => patchPlatform(platform, { declareOriginal: e.target.checked }) }),
+                '我拥有原创权利，同意对应平台的原创声明条款'),
+              cfg.locked && h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => patchPlatform(platform, { locked: false }) }, '解锁，下次适配使用基础文案'));
+          })) : null;
 
-      const stepRuns = (live || failed.length)
-        ? h(Step, { key: 'runs', index: null, title: '这次发布', hint: live ? '正在发，别关工作台' : '有平台卡住了' },
+      const stepRuns = (live || runs.length > 0)
+        ? h(Step, { key: 'runs', index: null, title: '这次发布', hint: live ? '正在发，别关工作台' : '每个平台请以实际回执为准' },
           h('div', { style: { display: 'grid', gap: 8 } }, runs.map((run) => h('div', { key: run.id, className: 'ap-card', 'data-tone': runTone(run) },
             h(PlatformMark, { platform: run.platform }),
             h('div', { className: 'ap-main' },
@@ -591,25 +613,26 @@ window.__ModuleLoader__.load({
                 h(Badge, { tone: runTone(run) }, STATUS[run.status]?.label || run.status)),
               h('div', { className: 'ap-sub' }, runLine(run))),
             h('div', { className: 'ap-side' },
-              h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setViewRun(run.id) }, '看现场'),
+              h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setViewRun(run.id) }, '查看回执'),
               ACTIVE.has(run.status) ? h('button', {
                 type: 'button', className: 'lwb-plain-button',
-                onClick: async () => { await api('cancelRun', { id: run.id }).catch(() => {}); await query.reload(); },
-              }, '取消') : null)))))
+                onClick: async () => { await api('cancelTask', { id: draft.id }).catch(() => {}); await query.reload(); },
+              }, '停止整批') : null)))))
         : null;
 
       const footer = h('div', { className: 'ap-foot', key: 'foot' },
         h('div', { className: 'ap-muted' },
-          blocking.length ? `${blocking.length} 项没解决` : `${enabled.length} 个平台就绪 · 默认私享`,
+          blocking.length ? `${blocking.length} 项没解决` : `${enabled.length} 个平台已选择`,
           draft.adapt?.at ? ` · 适配于 ${fmt(draft.adapt.at)}` : ' · 还没适配'),
         h('div', { className: 'ap-row' },
           h('button', { type: 'button', className: 'lwb-plain-button', disabled: Boolean(saving), onClick: () => void save() }, '保存'),
-          failed.length ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: Boolean(saving), onClick: () => void resumeTask() }, `续跑 ${failed.length} 个失败平台`) : null,
+          enabled.length > 0 && enabled.every(id => !['youtube','douyin'].includes(id)) &&
+            h('button', { type: 'button', className: 'lwb-plain-button', disabled: Boolean(saving || live || !draft.adapt?.at), onClick: () => void preview('rehearsal') }, '上传预演'),
           h('button', {
             type: 'button', className: 'lwb-primary-button',
-            disabled: Boolean(saving) || Boolean(live) || blocking.length > 0 || enabled.length === 0,
-            onClick: () => setConfirm(true),
-          }, live ? '正在发…' : '开始发布')));
+            disabled: Boolean(saving || live) || enabled.length === 0,
+            onClick: () => draft.adapt?.at ? void preview('now') : void adapt(),
+          }, live ? '执行中…' : draft.adapt?.at ? '核对发布方案' : '按平台适配')));
 
       return h('div', { className: 'ap-root' },
         h(Intro, {
@@ -625,44 +648,41 @@ window.__ModuleLoader__.load({
         }),
         error ? h('p', { className: 'ap-error' }, error) : null,
         note ? h('p', { className: 'ap-note' }, note) : null,
-        blocking.length ? h('p', { className: 'ap-error' }, `还有 ${blocking.length} 项没解决，最快的一个：${blocking[0].message}`) : null,
+        draft.video?.path && blocking.length ? h('p', { className: 'ap-error' }, `还有 ${blocking.length} 项没解决，最快的一个：${blocking[0].message}`) : null,
         draft.instruction && h('p', { className: 'ap-note' }, '原始要求 · ' + draft.instruction + '。请逐项核对平台和时间，未识别的要求需手动设置。'),
-        stepVideo,
-        stepCopy,
-        stepCovers,
-        stepPlatforms,
-        stepDiff,
+        h('fieldset', { disabled: Boolean(saving || live), style: { display: 'grid', gap: 16, minWidth: 0, margin: 0, padding: 0, border: 0 } },
+          stepVideo, stepCopy, stepCovers, stepPlatforms, stepDiff),
         stepRuns,
         footer,
-        confirm ? h(ConfirmPanel, { draft, enabled, runs, onClose: () => setConfirm(false), onStart: (mode) => void startTask(mode) }) : null,
+        confirm ? h(ConfirmPanel, { draft, plan: confirm, busy: Boolean(saving), onClose: () => setConfirm(false), onStart: () => void startTask() }) : null,
         viewRun ? h(RunPanel, { runId: viewRun, onClose: () => setViewRun(null), onChanged: () => { void query.reload(); } }) : null);
     }
-    function ConfirmPanel({ draft, enabled, runs, onClose, onStart }) {
-      const [skipNext, setSkipNext] = React.useState(draft.publish?.confirmEachTime === false);
+    function ConfirmPanel({ draft, plan, busy, onClose, onStart }) {
+      const [approved, setApproved] = React.useState(false);
+      const rehearsal = plan.mode === 'rehearsal';
       return h(Panel, {
-        title: '开始发布',
-        hint: draft.copy?.title || draft.video?.name || '',
+        title: rehearsal ? '核对预演内容' : '核对实际发布方案',
+        hint: draft.video.path,
         onClose,
         footer: [
-          h('small', { key: 'h' }, '默认私享；发出去之后你在平台里随时能改公开。'),
-          h('div', { key: 'a', className: 'ap-row' },
-            h('button', { type: 'button', className: 'lwb-plain-button', onClick: onClose }, '取消'),
-            h('button', { type: 'button', className: 'lwb-primary-button', onClick: () => onStart('now') }, `开始发布 ${enabled.length} 个平台`)),
+          h('label', { key: 'h', className: 'ap-row' },
+            h('input', { type: 'checkbox', checked: approved, onChange: e => setApproved(e.target.checked) }),
+            '已在浏览器内核对各平台账号，同意以上操作'),
+          h('button', { key: 'go', type: 'button', className: 'lwb-primary-button', disabled: busy || !approved, onClick: onStart },
+            rehearsal ? '确认上传预演' : '确认提交 ' + plan.items.length + ' 个平台'),
         ],
       },
-      h('div', { style: { display: 'grid', gap: 10 } },
-        h('p', { className: 'ap-muted', style: { margin: 0 } }, '它会一个一个平台来：上传、按平台填文案、设封面和归档、设定时，最后核对结果。卡住时会停下来告诉你卡在哪。'),
-        h('div', { style: { display: 'grid', gap: 8 } }, enabled.map((platform) => {
-          const cfg = draft.platforms?.[platform] || {};
-          return h('div', { key: platform, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '9px 11px', border: '1px solid var(--lwb-line)', borderRadius: 7 } },
-            h(PlatformMark, { platform }),
-            h('span', { style: { flex: 1 } }, NAME[platform]),
-            h('span', { className: 'ap-faint' }, cfg.title ? `${charCount(cfg.title)} 字标题` : '无标题框'),
-            h(Badge, { tone: cfg.schedule ? 'live' : 'muted' }, cfg.schedule ? `${cfg.schedule.date} ${cfg.schedule.time}` : '立即'));
-        })),
-        h('label', { className: 'ap-row', style: { marginTop: 4 } },
-          h('input', { className: 'ap-cb', type: 'checkbox', checked: !skipNext, onChange: (event) => setSkipNext(!event.target.checked) }),
-          h('span', { className: 'ap-muted' }, '每次发布都让我确认一次'))));
+      h('p', { className: 'ap-note' }, '浏览器身份不等于平台账号。请先在对应身份中核对登录账号。预演也会真实上传，可能产生草稿。'),
+      plan.items.map(({ id, config, title, profile, body, visibility, covers, resumeSpace }) =>
+        h('article', { className: 'ap-step', key: id },
+          h('strong', null, [NAME[id], profile, visibility, resumeSpace && '继续原上传窗口', config.schedule && config.schedule.date + ' ' + config.schedule.time + ' 北京时间'].filter(Boolean).join(' · ')),
+          id !== 'wechat' && h('b', null, title),
+          h('div', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, body),
+          h('span', null, (id === 'bilibili' ? config.tags : id === 'youtube' ? [] : config.hashtags)?.join(' ')),
+          h('div', { className: 'ap-muted' }, [config.channelUrl, config.playlist, config.zone, config.season, config.collection, config.album, config.shortTitle,
+            config.goods && '商品 ' + (config.goods.name || config.goods), config.linkCourse && '课程 ' + config.linkCourse,
+            config.declaration, config.declareOriginal && '同意原创条款并声明原创', id === 'youtube' && '非儿童内容'].filter(Boolean).join(' · ')),
+          ...covers.map(([path]) => h('small', { key: path, style: { overflowWrap: 'anywhere' } }, path)))));
     }
 
     /* --------------------------------------------------------------- Run view */
@@ -688,11 +708,6 @@ window.__ModuleLoader__.load({
         footer: [
           h('small', { key: 's' }, `第 ${run.round?.n || 0} 轮${run.round?.spaceId ? ` · 浏览器空间 ${run.round.spaceId}` : ''}`),
           h('div', { key: 'a', className: 'ap-row' },
-            (run.status === 'failed' || run.status === 'cancelled')
-              ? h('button', { type: 'button', className: 'lwb-primary-button', onClick: async () => {
-                try { await api('resumeRun', { id: run.id }); await query.reload(); onChanged?.(); } catch (cause) { setError(errorText(cause)); }
-              } }, '续跑')
-              : null,
             h('button', { type: 'button', className: 'lwb-plain-button', onClick: onClose }, '关闭')),
         ],
       },
@@ -701,8 +716,8 @@ window.__ModuleLoader__.load({
         h('dt', null, '阶段'), h('dd', null, runStage(run) || '—'),
         h('dt', null, '开始'), h('dd', null, fmt(run.startedAt || run.createdAt)),
         run.failure ? h('dt', null, '原因') : null, run.failure ? h('dd', null, run.failure.message) : null,
-        run.result?.url ? h('dt', null, '链接') : null,
-        run.result?.url ? h('dd', null, h('a', { href: run.result.url, target: '_blank', rel: 'noreferrer' }, run.result.url)) : null),
+        (run.result?.url || run.result?.manageUrl) ? h('dt', null, '链接') : null,
+        (run.result?.url || run.result?.manageUrl) ? h('dd', null, h('a', { href: run.result.url || run.result.manageUrl, target: '_blank', rel: 'noreferrer' }, run.result.url || run.result.manageUrl)) : null),
       lines.length ? h('pre', { className: 'ap-log' }, lines.join('\n')) : h('p', { className: 'ap-muted' }, '还没有日志。'));
     }
 
@@ -755,6 +770,7 @@ window.__ModuleLoader__.load({
         }
         if (platform === 'wechat') {
           rows.push(field('默认合集', draft.defaults?.wechat?.album, (value) => setDefault('wechat', 'album', value)));
+          rows.push(field('默认课程', draft.defaults?.wechat?.linkCourse, (value) => setDefault('wechat', 'linkCourse', value)));
           rows.push(field('默认短标题', draft.defaults?.wechat?.shortTitle, (value) => setDefault('wechat', 'shortTitle', value), { max: 10 }));
         }
         if (platform === 'xiaohongshu') rows.push(field('默认合集', draft.defaults?.xiaohongshu?.collection, (value) => setDefault('xiaohongshu', 'collection', value)));

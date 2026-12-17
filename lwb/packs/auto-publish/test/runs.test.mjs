@@ -209,13 +209,13 @@ test('a clean exit with no DONE or FAILED_AT is not treated as success', async (
   const { engine } = await engineWith(t, spawn)
   const { driving } = await engine.start({ task: contractOfTask(), platform: 'douyin' })
   const finished = await driving
-  assert.equal(finished.status, 'failed')
-  assert.equal(finished.failure.code, 'NO_VERDICT')
+  assert.equal(finished.status, 'unverified')
+  assert.equal(finished.failure.code, 'VERIFY_FIRST')
 })
 
 test('the loop stops at maxRounds with a resumable failure instead of spinning', async (t) => {
   let calls = 0
-  const spawn = async () => { calls += 1; return { code: null, output: 'STAGE upload_video', timedOut: true } }
+  const spawn = async () => { calls += 1; return { code: null, output: 'SPACE 37\nSTAGE upload_video', timedOut: true } }
   const { engine } = await engineWith(t, spawn, { maxRounds: 2 })
   const { driving } = await engine.start({ task: contractOfTask(), platform: 'douyin' })
   const finished = await driving

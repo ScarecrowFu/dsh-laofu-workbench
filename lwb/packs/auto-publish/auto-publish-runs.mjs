@@ -15,11 +15,23 @@ import { withInput, buildDriverInput, rehearsalSupported } from './auto-publish-
 import { DEFAULT_ROUND_MS } from './auto-publish-browser.mjs'
 import { checkWork, blockingIssues, PLATFORMS } from './auto-publish-constraints.mjs'
 
-export const RUN_STATUSES = Object.freeze(['queued', 'running', 'checkpoint', 'succeeded', 'failed', 'cancelled'])
-export const TERMINAL = new Set(['succeeded', 'failed', 'cancelled'])
+export const RUN_STATUSES = Object.freeze(['queued', 'running', 'checkpoint', 'succeeded', 'failed', 'cancelled', 'rehearsed', 'submitted', 'scheduled', 'unverified'])
+export const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'rehearsed', 'submitted', 'scheduled', 'unverified'])
 const ACTIVE = new Set(['queued', 'running', 'checkpoint'])
 
 function nowIso() { return new Date().toISOString() }
+
+function isSubmit(event) {
+  return event.type === 'stage' && /^(?:submit|click_publish|publish|schedule_confirm|read_result|verify|核对内容管理)/u.test(event.name)
+}
+
+export function resultStatus(mode, result) {
+  if (mode === 'rehearsal' || result.dryRun || result.noSubmit || result.published === false || result.submitted === false) return 'rehearsed'
+  if (result.raw || result.unverified || result.card === null || result.goodsAttached === false || result.linkInPayloadOk === false) return 'unverified'
+  if (result.scheduled || result.scheduleApplied || result.scheduledFor) return result.scheduledLabel ? 'scheduled' : 'submitted'
+  if (result.visibility === 'private' || result.visibility === 'unlisted') return 'submitted'
+  return result.videoId ? 'succeeded' : result.card ? 'submitted' : 'unverified'
+}
 
 /* ------------------------------------------------------------------ protocol */
 
@@ -34,7 +46,7 @@ function nowIso() { return new Date().toISOString() }
 export function parseLine(line) {
   const text = String(line ?? '').trimEnd()
   if (!text) return null
-  let m = text.match(/^STAGE\s+(\S+)(?:\s+(.*))?$/u)
+  let m = text.match(/^(?:STAGE|STEP)\s+(\S+)(?:\s+(.*))?$/u)
   if (m) {
     let data = null
     if (m[2]) { try { data = JSON.parse(m[2]) } catch { data = { text: m[2].slice(0, 400) } } }
@@ -99,7 +111,16 @@ export class AutoPublishRunStore {
     this.writes = new SerialQueue()
   }
 
-  async init() { await mkdir(this.root, { recursive: true, mode: 0o700 }); return this }
+  async init() {
+    await mkdir(this.root, { recursive: true, mode: 0o700 })
+    for (const run of await this.list({ limit: Infinity })) {
+      if (!ACTIVE.has(run.status)) continue
+      await this.update(run.id, { status: run.mode === 'rehearsal' ? 'cancelled' : 'unverified',
+        possibleSubmission: run.mode !== 'rehearsal', finishedAt: nowIso(),
+        failure: { code: 'INTERRUPTED', message: '上次工作台中断，请先核对平台记录。', resumable: false } })
+    }
+    return this
+  }
 
   #file(id) { return join(this.root, `${id}.json`) }
 
@@ -229,24 +250,29 @@ export class PublishEngine {
    * Create a run and start driving it. Returns the queued record; the caller
    * tracks the promise in the pack lifecycle (`scope.background`).
    */
-  async start({ task, platform, mode = 'now', scheduledFor = null }) {
+  async start({ task, platform, mode = 'now', scheduledFor = null, accounts = this.loadAccounts(), fingerprint = null, resumeSpace = null }) {
     await this.preflight({ work: task, platform, mode })
     const run = await this.runs.create({
       taskId: task.id,
       taskRevision: task.revision,
+      fingerprint, profileId: accounts.profiles?.[platform] || null,
+      ...(resumeSpace ? { round: { n: 0, spaceId: resumeSpace, startedAt: null, deadlineHit: false } } : {}),
       platform,
       mode,
       scheduledFor,
     })
-    const driving = this.drive(run.id)
+    const driving = this.drive(run.id, structuredClone(task), structuredClone(accounts))
     return { run, driving }
   }
 
   async resume(runId) {
     const run = await this.runs.get(runId, { refresh: true })
-    if (!ACTIVE.has(run.status) && run.status !== 'failed') throw new Error('这条记录不能再续跑了。')
+    if (run.status !== 'failed' || !run.failure?.resumable || run.possibleSubmission || run.fingerprint) throw new Error('这条记录不能再续跑了。')
     if (this.platforms.has(run.platform)) throw new Error('这个平台已经有一条在跑。')
     const task = await this.loadTask(run.taskId)
+    if (task.revision !== run.taskRevision || task.platforms?.[run.platform]?.enabled === false) throw new Error('任务已经变化，请重新核对。')
+    const last = (await this.runs.list({ taskId: run.taskId, platform: run.platform }))[0]
+    if (last?.id !== run.id) throw new Error('仅允许继续最新一次执行。')
     await this.preflight({ work: task, platform: run.platform, mode: run.mode })
     await this.runs.update(runId, { status: 'queued', failure: null, finishedAt: null })
     return this.drive(runId)
@@ -264,7 +290,7 @@ export class PublishEngine {
    * The loop. One round's output decides whether to stop, continue, or wait for
    * a person. It only ever has one round in flight for a run.
    */
-  async drive(runId) {
+  async drive(runId, frozenTask, frozenAccounts) {
     let run = await this.runs.get(runId, { refresh: true })
     if (this.controllers.has(runId)) throw new Error('这条记录正在跑。')
     const controller = new AbortController()
@@ -273,13 +299,15 @@ export class PublishEngine {
     if (this.cancelled.delete(runId)) controller.abort()
 
     let rounds = 0
+    let possibleSubmission = false
     try {
       await this.runs.update(runId, { status: 'running', startedAt: run.startedAt || nowIso() })
       while (true) {
+        if (this.batch?.stop || this.stopping) controller.abort()
         if (controller.signal.aborted) { run = await this.runs.update(runId, { status: 'cancelled', finishedAt: nowIso() }); break }
-        const task = await this.loadTask(run.taskId)
-        const accounts = this.loadAccounts()
-        if (run.round.n >= this.maxRounds) {
+        const task = frozenTask ?? await this.loadTask(run.taskId)
+        const accounts = frozenAccounts ?? this.loadAccounts()
+        if (rounds >= this.maxRounds) {
           run = await this.runs.update(runId, {
             status: 'failed', finishedAt: nowIso(),
             failure: { at: run.stage, message: `已经跑了 ${run.round.n} 轮还没完成，先停在这里。`, resumable: true, code: 'ROUND_LIMIT' },
@@ -302,6 +330,7 @@ export class PublishEngine {
             const event = parseLine(line)
             if (!event) return
             lines.push(event)
+            if (run.mode !== 'rehearsal' && isSubmit(event)) possibleSubmission = true
             if (event.type === 'space') run = { ...run, round: { ...run.round, spaceId: event.spaceId } }
             // Persist every stage boundary but keep per-line writes off the hot path.
             if (event.type === 'stage' && event.name !== seen.stage) {
@@ -312,7 +341,13 @@ export class PublishEngine {
         })
         const protocol = readProtocol(result.output)
         const events = lines.length ? lines : protocol.events
+        if (run.mode !== 'rehearsal' && events.some(isSubmit)) possibleSubmission = true
         await this.runs.appendLog(runId, events.map((event) => ({ ...event, at: nowIso(), round: run.round.n })))
+        if ((!protocol.done || controller.signal.aborted) && possibleSubmission) {
+          run = await this.runs.update(runId, { status: 'unverified', possibleSubmission, finishedAt: nowIso(),
+            failure: { at: protocol.lastStage, code: 'VERIFY_FIRST', message: '已进入提交阶段，结果未知。请到平台核实，请勿重发。', resumable: false } })
+          break
+        }
         if (controller.signal.aborted) {
           run = await this.runs.update(runId, { status: 'cancelled', finishedAt: nowIso() })
           break
@@ -321,7 +356,7 @@ export class PublishEngine {
         const spaceId = protocol.spaceId ?? run.round.spaceId
         if (protocol.done) {
           run = await this.runs.update(runId, {
-            status: 'succeeded', stage: protocol.lastStage || run.stage, finishedAt: nowIso(), failure: null,
+            status: resultStatus(run.mode, protocol.done), stage: protocol.lastStage || run.stage, finishedAt: nowIso(), failure: null,
             round: { ...run.round, spaceId },
             result: protocol.done ?? {},
           })
@@ -331,7 +366,7 @@ export class PublishEngine {
           run = await this.runs.update(runId, {
             status: 'failed', finishedAt: nowIso(),
             round: { ...run.round, spaceId },
-            failure: { at: 'login', code: 'NEED_LOGIN', message: '这个浏览器空间还没有登录这个平台。去浏览器里登录，然后点「续跑」——同一批页面还在。', resumable: true },
+            failure: { at: 'login', code: 'NEED_LOGIN', message: '这个浏览器空间还没有登录这个平台。去浏览器里登录，然后重新核对方案续跑。', resumable: true },
           })
           break
         }
@@ -339,12 +374,12 @@ export class PublishEngine {
           run = await this.runs.update(runId, {
             status: 'failed', finishedAt: nowIso(),
             round: { ...run.round, spaceId },
-            failure: { at: protocol.lastStage || run.stage, message: protocol.failed, resumable: true, code: 'DRIVER_FAILED' },
+            failure: { at: protocol.lastStage || run.stage, message: [protocol.failed, events.find(e => e.text?.startsWith('ERROR '))?.text].filter(Boolean).join(' · '), resumable: true, code: 'DRIVER_FAILED' },
           })
           break
         }
         // A round that ran out of clock is not a failure: the page is still there.
-        const ranOut = result.timedOut === true || (result.code !== 0 && result.code !== null)
+        const ranOut = result.timedOut === true && Boolean(spaceId) && ['douyin', 'youtube'].includes(run.platform) && /upload|choose_file/.test(protocol.lastStage ?? '')
         if (ranOut) {
           run = await this.runs.update(runId, {
             status: 'checkpoint', finishedAt: null,
@@ -364,7 +399,7 @@ export class PublishEngine {
       }
     } catch (error) {
       run = await this.runs.update(runId, {
-        status: 'failed', finishedAt: nowIso(),
+        status: possibleSubmission ? 'unverified' : 'failed', possibleSubmission, finishedAt: nowIso(),
         failure: { at: run?.stage || null, code: 'ENGINE_ERROR', message: error?.message || String(error), resumable: true },
       }).catch(() => run)
     } finally {
