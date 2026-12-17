@@ -22,7 +22,7 @@
 
 在隔离临时数据根、合成素材与模拟驱动/身份记录上复跑（`e310a41`）：
 
-- `npm test`（Node 24.22.3，本机 Chrome）：宿主与 SDK、桌面 433 项，七包 1,399 项，合计 1,832 项通过，零失败、零跳过。`npm run test:integration` 通过（原生鉴权、七包加载/卸载/重载、数据保留与启动恢复）。其中 `auto-publish` 238 项，包含指令解析 34 项、身份 37 项、回执 32 项、跨任务防重 8 项、提交边界 5 项、批次 6 项、网关安全链路 6 项、普通对话只读/准备工具 5 项、提交前驱动守卫 4 项、延迟回执只读复查 12 项、回执台账索引 4 项；`account-review` 46 项（其中回执对账 6 项）。
+- `npm test`（Node 24.22.3，本机 Chrome）：宿主与 SDK、桌面 433 项，七包 1,402 项，合计 1,835 项通过，零失败、零跳过。`npm run test:integration` 通过（原生鉴权、七包加载/卸载/重载、数据保留与启动恢复）。其中 `auto-publish` 241 项，包含指令解析 34 项、身份 37 项、回执 32 项、跨任务防重 8 项、提交边界 5 项、批次 6 项、网关安全链路 6 项、普通对话只读/准备工具 5 项、提交前驱动守卫 4 项、延迟回执只读复查 12 项、回执台账索引 4 项、后台只读复查 3 项；`account-review` 46 项（其中回执对账 6 项）。
 - Chrome 端到端烟测使用独立产品根和合成素材，未联网。在 1380×880 与 390×844 下：账号页可填写并显示预期平台账号、实际账号与核实时间；发布列表显示各平台实际账号和最近核实；确认页显示实际账号、检测时间、证据来源，并在发现旧投递时要求原因和再次确认；回执页显示平台回读来源、已发布状态、附加项和“更新回执”表单。页面无运行时错误，窄屏 `scrollWidth` 与视口一致。
 - `auto-publish` 离线链路覆盖：提交前账号由甲切为乙时驱动不启动并记录 `IDENTITY_MISMATCH`；同一成片复制到新任务、不同路径/标题时按内容 SHA-256 与核实身份识别旧投递，未核实记录必须先在平台核实并更新回执，已验证记录需填写原因和确认才可再发；不同账号、不同内容、预演和安全失败不误拦。点击提交前以同步写入保存 `possibleSubmission` 和提交时间，重启后进入待核实，不进自动重试；提交前的安全中断恢复为带原窗口的失败记录。批次在失败平台停下，后续平台保持未开始；服务重启不会自动启动未开始平台。
 - 回执与附加项分离：目标时间或脚本退出码不再单独证明已排期/已公开；平台确认排期必须有平台回读的具体时间；审核中、已公开、已提交未公开、已过目标时间待核实和平台未找到分别显示。商品、课程、合集、原创声明缺失只报告为附加项并给补挂入口，不把主作品降为未提交，也不建议重投整条作品。人工回执必须带来源和时间；`not_found` 必须再次确认并填写说明，才解除防重阻断。
@@ -52,7 +52,7 @@
 
 ## B站、抖音、快手与小红书延迟只读回执复查 · 2026-12-17 22:05
 
-`0b87f07` 增加了按需的 B站延迟复查；`30f0595` 接到抖音；`a76eca4` 接到快手；`e784cdc` 再接到小红书。组件是 `auto-publish-recheck.mjs`、网关 `recheckReceipt`、驱动 `verifyOnly` 和回执页「重新查平台」。它不是后台定时轮询，打开了人工触发的路径；也不是重试，不进入投稿页、不上传、不填表、不点提交。
+`0b87f07` 增加了按需的 B站延迟复查；`30f0595` 接到抖音；`a76eca4` 接到快手；`e784cdc` 再接到小红书。组件是 `auto-publish-recheck.mjs`、网关 `recheckReceipt`、驱动 `verifyOnly` 和回执页「重新查平台」。单条与任务页批量是人工触发的路径；后台定时复查是默认关闭的可选项（见「后台只读复查」）。都不是重试，不进入投稿页、不上传、不填表、不点提交。
 
 - **真实列表只读校准**：以默认 ego 档案、隔离数据根运行 `verifyOnly`，对 B站内容管理页里一张**已存在的真实卡片**做只读匹配（不创建新作品）：标题+提交窗口命中 `matchedBy=title-window`，读到 BV 号、`pubdate.is-success` 对应的“已发布”状态和作品链接，`unverified=false`；换成合成预演标题（平台上没有提交）时 `matchedBy=null`、`unverified=true`。没有把同名旧稿或未提交的预演当成成功。
 - **UI + RPC 端到端（隔离 scratch，种子运行）**：在临时隔离根植入一条待核实运行，标题/提交窗口指向上述真实卡片（种子运行不是产品投递）。在 1380×880 的真实界面点击「重新查平台」，经网关只读核对后，回执从 `unverified` 变为 `published`，`lastVerify.ok=true`，`possibleSubmission` 保持 `true`，运行数不变（没有新建 run）。390×844 下无横向溢出、无 pageerror；截图与日志在 `.tooling/recheck-e2e`。
@@ -60,7 +60,7 @@
 - **快手只读复查**：快手作品管理卡片明确给出 `status`（`已发布` / `待发布` / 审核中 / 未通过）与 `date`（已发布为具体时间，待发布为「定时发布: …」）；`verifyManaged` 仍用原运行标题+提交窗口匹配 `.video-item`，把 `{status,date,total}` 交给既有快手分类器。真实默认档案只读校准：12 月 16 日的已发布卡片命中 `title-window`，`status=已发布`，分类为 `published`；12 月 22 日的定时卡片命中同一窗口，`status=待发布`、`date=定时发布: 2026-12-22 19:45`，分类为 `scheduled` 并读到平台排期时间；换成未提交的合成预演标题未命中、`unverified=true`。隔离 scratch 种子运行经 `recheckReceipt` 实测：`unverified → published`、`lastVerify.ok=true`、`possibleSubmission` 保持、运行数 2→2，约 8.8 秒。没有稳定作品 ID，窗口不匹配/多张同名仍待核实；没有验证真实提交后的全链路。
 - **小红书只读复查**：笔记卡片的 `data-impression.noteTarget.value.noteId` 提供稳定 NOTE ID；`verifyManaged` 优先按原运行保存的 noteId 匹配，旧运行没有 ID 时按原运行标题+提交窗口匹配；随后只读切换「已发布 / 审核中 / 未通过」筛选标签，确认该 noteId 所在状态页，把对应 `statusTag` 交给既有小红书分类器。初始 `verifyManage` / `result` 现在也会保存 `noteId` 为 `workId`。真实默认档案只读校准：用标题+窗口命中 `title-window`、`tabStatus=已发布`、分类为 `published`；用已保存 noteId 命中 `workId`、`tabStatus=已发布`、分类为 `published`；未提交的合成标题未命中、`unverified=true`。隔离 scratch 种子运行经 `recheckReceipt` 实测：`unverified → published`、`lastVerify.ok=true`、`matchedBy=workId`、workId 保留、运行数 2→2，约 10.6 秒。只验证了读已有卡片与只读筛选，未验证刚提交后的全链路、定时/审核中等状态的真实切换，也没有验证视频号/YouTube。
 - **任务页批量复查（bc33689）**：任务页「这次发布」标题旁出现「复查待核实（N）」，调用网关 `recheckPending`：只选当前可以复查的待核实/已提交/审核中/已排期运行，按最新顺序每次最多复查 8 条，串行调用只读复查；单条失败不阻断其余，返回每条结果、失败数和剩余数，不新建 run。同一 run 的并发复查由 `ReceiptRechecker` 的 in-flight 锁拒绝，避免两边同时写回执。隔离 scratch 的 UI 实测（种子 B站运行）：1380×880 点「复查待核实（1）」后出现「已只读复查 1 条待核实回执」，回执 `unverified → published`，`lastVerify.ok=true`，运行数 2→2，按钮消失；390×844 无横向溢出、无 pageerror。批量仍只读，不上传、不提交。
-- **安全边界**：复查前检查账号记录（过期记录可由本次实时守卫重新核对；不匹配、登录失效、档案不符会在打开页面前被拦）；驱动里仍执行实时账号守卫；只允许 B站/抖音/快手/小红书、且只对 `unverified/submitted/reviewing/scheduled` 状态显示按钮；人工已确认的 `not_found`/`rejected` 不被列表复查覆盖；列表没有卡片、窗口不匹配、noteId 找不到或多张同名卡落在窗口内都保留待核实，不自动重投、不把失败写成成功。没有真实提交路径的复查验证，也没有验证其他平台或定时后台自动轮询。
+- **安全边界**：复查前检查账号记录（过期记录可由本次实时守卫重新核对；不匹配、登录失效、档案不符会在打开页面前被拦）；驱动里仍执行实时账号守卫；只允许 B站/抖音/快手/小红书、且只对 `unverified/submitted/reviewing/scheduled` 状态显示按钮；人工已确认的 `not_found`/`rejected` 不被列表复查覆盖；列表没有卡片、窗口不匹配、noteId 找不到或多张同名卡落在窗口内都保留待核实，不自动重投、不把失败写成成功。没有真实提交路径的复查验证，也没有验证其他平台；后台定时见下一节。
 
 ## 回执台账索引 · M7 起步 · 2026-12-17 22:35
 
@@ -94,3 +94,12 @@
 - 对账输出新增 `humanRejected` 与 `counts.rejected`；`confirmReceiptLink` 接受 `action:'reject'`，`clear:true` 可撤销排除。页面有判断时出现「下载人工判断」，导出 `schema: lwb.receipt-review-decisions/1` JSON（runId/平台/标题/decision/contentId/候选列表/decidedAt），供下一步人工合并或工具导入，**目前没有自动应用**。
 - 隔离 scratch UI 实测：点击「都不对，排除」→ 页面显示「人工已排除」「已排除 1」，RPC 复核 `rejected=1, confirmed=0`；`state/receipt-links.json` 写入 `decision=rejected`，`内容映射.csv` 逐字未变；点「撤销排除」后 `已排除 0`、状态文件清空；390×844 无溢出、无 pageerror。
 - **仍未完成**：判断导出只是 JSON 文件，没有导入/应用到映射或统计的路径，也没有切片/一对多和真实复盘项目验证。M7 仍只完成“对账 + 人工判断记录”，不是自动归因或完整闭环。
+
+
+## 后台只读复查（默认关闭）· 2026-12-17 23:20
+
+`539ff68` 增加可选的 `AutoRecheckScheduler`：默认 `accounts.prefs.autoRecheck=false`，在「账号」页「后台只读复查（可选）」勾选并保存后才生效。开启后工作台进程运行期间第一次约 45 秒、之后每约 5 分钟 tick 一次；每次最多 2 条，串行调用与「重新查平台」相同的只读 `ReceiptRechecker`；`unverified/submitted/reviewing` 需完成超过 10 分钟，`scheduled` 要等平台目标时间过 2 分钟才查；发布进行中（`engine.batch` 或任一 active run）或已有复查在跑时跳过。不上传、不填表、不提交、不新建 run。
+
+- 纯选择逻辑与 tick 测试通过：默认关闭；最近已完成/刚复查/进行中/预演/已公开/不支持的平台不选；到期排期才选；每次最多 2 条；某条失败不阻断其余；发布进行中或 `inFlight` 非空时跳过；尝试时间防止反复查同一条。
+- 隔离 scratch 实际开启 `autoRecheck=true` 后的端到端验证：加载 auto-publish 后约 46.6 秒后台 tick 自动查到到期的抖音 seed run，未点击任何复查按钮即写入 `lastVerify`（`ok=true`、`state=submitted`），运行数仍 3、未新建 run，`possibleSubmission` 保持；账号页复选框按预置值显示已勾选，取消并保存后 `accounts.prefs.autoRecheck=false`。390/1380 无 pageerror。
+- **边界**：后台只在工作台进程运行且该偏好开启时工作；对 `scheduled` 的“平台目标时间”解析失败则不自动查；没有通知/推送；没有验证真实提交后的后台全链路（仅种子运行与真实只读驱动）；后台结果仍只是只读回执证据，不能当已公开以外的结论（抖音仍是 submitted）。
