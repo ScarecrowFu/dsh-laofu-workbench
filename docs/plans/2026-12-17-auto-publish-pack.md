@@ -174,6 +174,28 @@ Chrome 通道降为**降级路径**：`browserStatus().ego.available === false` 
 
 约束进代码，知识进检索，注释留原地。三层不同步也不会互相骗。
 
+### J7 运行时：不保留 Python（与 account-review 的选择相反）
+
+同一批接入里，`account-review` 明确保留 Python。这个包不跟：
+
+| | account-review（保留） | auto-publish（Node 化） |
+|---|---|---|
+| Python 规模 | 6,030 行，其中 4,300 行是 f-string 报告 | 3,121 行，全是包装：argparse / 日期换算 / 上限校验 / 字符串注入 |
+| 重写代价 | 等于重做报告资产 | 每个函数都是确定性的，可以写成测试 |
+| 跑的频率 | 每周一次 | 每天 |
+| 结论 | 保留 | 重写 |
+
+三条理由：
+
+1. **发布是每天的路，不能多一个"你机器上没有"的失败点。** macOS 上 `python3` 可能是
+   未装命令行工具时的空壳；Windows 上根本没有。为了一个参数解析器把主链路压上去，不划算。
+2. **Python 层没有不可替代的资产。** 它不做统计、不做排版，只做「把 JSON 拼进脚本」和
+   「把上限检查一遍」——这两件事在 Node 里更短，而且能和页面共用同一份 `constraints.mjs`。
+3. **两个包的失败面应该分开。** 复盘以后真要把 Python 打进产品（或要求用户装），
+   也不该让发布跟着一起坏。
+
+代价是 3,121 行 Python 要过一遍。其中 `prepare.py` 的启发式解析是唯一有风险的（§8.2 用 6 个真实目录回归它）。
+
 ## 4. 方案
 
 ### 4.1 身份
@@ -544,6 +566,16 @@ export const PLATFORMS = {
 
 合计 46–62 人日。**MVP = P0 + P1 + P5 的一半**（约 16–20 人日，3–4 周）就能出「一个平台能用」的版本。
 
+### 5.1 P0 的三个 spike（先验证，再铺页面）
+
+骨架里最不确定的三件事，各用一天验证，做不出来就不要往 P1 走：
+
+| # | spike | 验证什么 | 失败的话 |
+|---|---|---|---|
+| 1 | **ego 轮次续跑** | 起一轮上传、`CHECKPOINT` 退出、第二轮 `useTaskSpace` 接上，上传是否照常完成；`--timeout-ms` 到点是被杀还是能自行退出 | 改成"上传阶段单独一个短轮 + host 侧轮询页面状态"，不依赖脚本内的等待 |
+| 2 | **脚本注入** | 在不拼字符串的前提下把 `work.json` 送进 ego（生成 `round-input.mjs` 再拼进脚本头），中文引号/换行/emoji 不破坏脚本 | 退回 base64 + `JSON.parse`，仍然由代码生成 |
+| 3 | **约束准确率** | 用 `06-AI 知识点/EP01` 这类真实目录回放导入，对比 `prepare.py` 的 `publish.json` | 差异项写进 §8.2 的允许清单，或先只支持"手工填契约"，把解析推迟 |
+
 ## 6. 风险
 
 | # | 风险 | 概率 | 后果 | 缓解 |
@@ -571,9 +603,181 @@ export const PLATFORMS = {
 4. **发布护栏**：默认私享是否可接受？如果用户希望「一条龙发公开」，护栏强度要另行定。
 5. **知识库归属**：`references/` 是复制进包内维护，还是保留在原目录做外部知识源？建议复制进包，原目录冻结为历史。
 
-## 8. 不在本期范围
+## 8. 迁移与验收
+
+### 8.1 导入现有资产
+
+| 输入 | 规则 |
+|---|---|
+| EP 目录 | **只引用，不搬动**。`work.json` 存绝对路径；文件后来被移走时，作品页显示「素材丢失：video」而不是静默失败 |
+| `publish.json` | 可导入；同一 EP 目录（按路径 + 视频大小 + mtime 判定）重复导入落到**同一个 work**，不产生副本 |
+| `发布资料.md` | 解析规则从 `prepare.py` 移植（标题分平台、简介分段、标签白名单、封面表格）；解析结果是草稿，必须过一次体检才算「可发」 |
+| 反向导出 | 保留 `work.json → publish.json`，灰度期命令行脚本仍然能发同一期 |
+
+**账号级白名单不内置。** 现有脚本把作者自己的播放列表、合集、分区、带货商品、课程名写死在代码和 SKILL.md 里。
+这些是**用户数据**，一律进 `accounts.json`，代码只提供空默认值和「从下拉里读到的候选」。
+否则第二个用户装上去，发布页会提示他去选「Agent X Vibe coding 实战课」。
+
+### 8.2 一致性验收（最重要）
+
+导入功能唯一要过的门：**用现有的 `publish.json` 回放，逐字段对比**。
+
+```
+对 6 个真实 EP 目录：
+  运行导入 → 比对 title / description / tags / hashtags / covers / zone / season / collection / shortTitle
+要求：每一处差异都能解释，并且列在允许清单里
+```
+
+允许清单（写进测试）：
+
+- 全角 / 半角标点归一化；
+- 首尾空白与连续空行折叠；
+- 章节时间码（`00:00`）保留原样，不改写；
+- 平台截断（抖音 30 字、视频号短标题 10 字）只发生在「改写」动作里，导入不动原文。
+
+### 8.3 灰度双跑
+
+- 第一版**不删旧脚本**，也不改原目录；包内导出 `publish.json` 之后，命令行照旧能发。
+- 连续 5 次真实发布、6 个平台都覆盖过、没有回归，才建议把旧路径标为「历史」。
+- 灰度期内两边同时跑同一期会造成重复发布——**同一期只允许一边发**，UI 上明确写。
+
+## 9. 测试
+
+真实平台不能进 CI，所以测试分四层，前三层自动、第四层手动：
+
+| 层 | 测什么 | 怎么测 |
+|---|---|---|
+| 单元 | 约束校验、日期与窗口换算、导入解析 | 表驱动边界值（每平台上限 ±1）；`Asia/Shanghai` 跨天、B 站 5 分钟对齐、抖音 2h 起 |
+| DOM fixture | 每个平台关键步骤的选择器还能不能选中 | 把关键页面的 HTML 存进 `test/fixtures/<platform>/<step>.html`，选择器函数对 fixture 跑，断言"命中且唯一" |
+| 假浏览器 | 驱动主流程、stage 顺序、预检拦截、续跑恢复点 | 一个 stub `page`（记录 `evaluate/click/setInputFiles` 调用序列），跑 driver，断言事件序列 |
+| 真机冒烟（手动） | 六个后台的登录态、只读探测、一次预演（不提交） | 每次改版或每周一次，结果记在 `knowledge/<platform>.md` 的"最近验证"一行 |
+
+门禁（缺一不可）：
+
+```bash
+node scripts/check-syntax.mjs
+npm run pack:test        # 至少 manifest + constraints + importer + 一个 driver 的 fixture 测试
+npm test
+npm run package:plan -- --edition community
+```
+
+**fixture 是这套东西唯一的防腐剂**：没有它，平台一改版就只能靠人肉发现；
+有了它，至少能在"打开浏览器之前"知道是哪一步的选择器先死了。
+
+## 10. 代码落点
+
+```
+lwb/packs/auto-publish/
+  lwb-pack.json                 # 清单、五个菜单、market
+  package.json                  # license / exports / dsh.client
+  index.mjs                     # 注册、scope、服务装配、effect
+  gateway.mjs                   # RPC 转发 + 流式日志，不写业务
+  client.js                     # 五个页面（h()，不引构建链）
+  auto-publish-paths.mjs        # 工作区内的路径与边界检查
+  auto-publish-store.mjs        # works / accounts / platforms（writeJsonAtomic + SerialQueue）
+  auto-publish-constraints.mjs  # 平台约束、词库、失败信号（页面与后端共用）
+  auto-publish-importer.mjs     # EP 目录 / 发布资料.md / publish.json
+  auto-publish-runs.mjs         # 队列、轮次、CHECKPOINT、失败结构
+  auto-publish-browser.mjs      # ego 进程：注入、stdin、stderr 合并、超时与 kill
+  auto-publish-diagnose.mjs     # 失败归因（executor）
+  auto-publish-copy.mjs         # 文案适配（executor）
+  drivers/
+    helpers.mjs                 # 拟人点击、运行时坐标、等待、回读
+    youtube.mjs douyin.mjs bilibili.mjs wechat.mjs xiaohongshu.mjs kuaishou.mjs
+  knowledge/                    # 从 references/ 迁入的诊断知识（按平台一份）
+  test/                         # *.test.mjs + fixtures/
+```
+
+前端不引构建链：页面组件用宿主 `h()`，和 `spoken-video` / `yuchi` 一致；
+对话框与遮罩用 `require('@scitiger-ai/lwb-dsh-bundle').ui.useDialog/useOverlay`。
+
+### 10.1 命名
+
+| 项 | 值 |
+|---|---|
+| pack id | `auto-publish` |
+| package name | `@scitiger-ai/lwb-auto-publish` |
+| 显示名 | 多平台自动发布 |
+| 菜单 id | `works` / `publish` / `schedule` / `accounts` / `records` |
+| 菜单文案 | 作品 / 发布 / 日历 / 账号 / 记录 |
+| 市场分类 | 内容分发（order 10） |
+| 市场图标 | 发（`publish`） |
+
+## 11. 分支与工作区
+
+- 基线：`main` 上的 docs 提交（2026-12-17）。
+- 开发分支：`feat/auto-publish`。
+- 工作区：`../.worktrees/auto-publish`（与 `account-review`、`review-film` 同目录）。
+- `node_modules` 软链到主仓库，和另外两个 worktree 一致；`npm run prepare:packs` 会补 SDK 链。
+- 所有实现、测试、包文档在本分支完成；`main` 只接评审后的合并。
+
+## 12. 不在本期范围
 
 - 已发作品的二次编辑（抖音 `?mid=` 改稿、B站改定时）——铁律 8e/12 有路径，但属于 v2。
-- 评论/数据回收（播放量、涨粉）。
+- 评论/数据回收（播放量、涨粉）——那是 `account-review` 的事，两个包不重叠。
 - 除六个平台外的新平台（`references/new-platform.md` 里那套结构保留，照此扩展）。
 - 多账号矩阵 / 团队协作 / 云端发布。云端发布是另一件事：把浏览器搬上服务器，登录态与风控模型全部不同。
+- Chrome / CDP 通道（见 J3，等真的出现"用户拒绝装 ego"再立项）。
+
+---
+
+## 附录 A：40 条铁律的归属
+
+迁移时最容易丢的不是代码，是这 40 条。逐条定归属，写代码时照着落：
+
+| 铁律 | 内容 | 归属 | 落点 |
+|---|---|---|---|
+| 1、2、29 | 真人鼠标事件；坐标运行时算；小控件不用屏幕绝对坐标 | 代码 | `drivers/helpers.mjs` 的 `clickAt` / `clickEl` / `clickLabel` |
+| 3、4 | 不可逆动作默认私享；说了才定时 | 产品 | 契约默认值 + 确认页（§4.3） |
+| 5 | 用用户的登录态；要人时交还控制 | 产品 + 代码 | 账号页 `loginProbe`；失败即停，不重试 |
+| 6、7、9 | 播放列表 / 合集必须显式且一字不差；重跑不清空已有设置 | 预检 + 代码 | `constraints` 白名单校验 + 账号默认值 |
+| 8、8b | 抖音双封面；标题带标点、话题写满 5 | 预检 + 驱动 | `constraints.douyin` + `drivers/douyin` |
+| 8c、18 | "上传完成"不能看页面文案；三条信号同时成立 | 代码 | 统一的 `assertUploadDone()`，两个平台共用 |
+| 8d | 话题退化会吞掉前一个话题 | 代码 | `drivers/douyin` 按缓冲区字数退格 + 回读 `data-mention` |
+| 8e | 改已发作品要滚到底再提交 | 代码（v2） | 本期不做，注释保留 |
+| 8f、26、28 | `prepare.py` 会覆盖；ego 的日志走 stderr；ESM 不能顶层 require | 执行内核 | `auto-publish-browser.mjs` 合并 stdout+stderr；注入由代码生成 |
+| 10、11 | B站预填 3 个标签；词库外静默失败 | 代码 + 预检 | 先删后填；逐词核对 chip 数；词库来自 `constraints` |
+| 12、37 | 定时/审核状态是两阶段渲染，别提前判失败 | 代码 | `verify` 只认平台接口或编辑页的值，不认列表标签 |
+| 13、14、15、19 | 视频号 shadowRoot；两张封面入口不同；话题逐字 + 空格；列表不显示标题 | 代码 | `drivers/wechat`，四件事分别有注释 |
+| 16、17 | 视频号没有标题框（标题进正文第一行）；原创弹窗关完要再点一次发表 | 代码 | `buildWechatDesc()` + 提交后二次点击 |
+| 20 | 收尾 `keep: []`；失败默认保留现场 | 代码 | `taskspace.finish` 策略；失败时保留并给「看现场」 |
+| 21 | B站带货弹窗是跨域 iframe，只能走 CDP | 代码 | `page.cdp` + 手写轮询（不能用 `waitFor`） |
+| 22、31、38 | 滚动容器不是 window（`.publish-page` / `.el-main`）；页面自己弹遮挡物 | 代码 | 每步开头 `scrollTop = 0`；`dismissBlockers()` |
+| 23、24、25、27、30、32 | 小红书：新建话题陷阱、`unchecked` 骗正则、canvas 按钮、裁剪默认 4:3、原创两步、按钮异步渲染 | 代码 | `drivers/xiaohongshu`，每条一个断言 |
+| 33、39 | 快手 HTTP 200 但作品不创建；toast 才是真相；上传后确认框会吞点击 | 代码 | `submit()` 同时等跳转和失败 toast；`dismissBlockers` |
+| 34、35、36 | 快手无标题框；封面向导默认原始比例；审核中不进合集 | 代码 + 预检 | 描述拼接 + 比例断言 + 合集窗口提示 |
+| 决策类（各节末尾的"不要…"） | 例如"不要重开新 space 逃问题"、"不要重试同一个标签" | 知识 | `knowledge/*.md`，只在诊断时取用 |
+
+## 附录 B：与 `account-review` 的边界
+
+两个包同时施工，都在 `03_自媒体` 那片数据上，都用 ego，必须提前划清：
+
+| 维度 | auto-publish | account-review |
+|---|---|---|
+| 动作方向 | 写（发出去） | 读（采回来） |
+| 频率 | 每天 | 每周 |
+| 浏览器 | 用户的 ego profile，会留下登录态页面 | 同一 profile，只读 |
+| space 命名 | `publish:<platform>:<episode>` | `review:<platform>:<l0/l1/l2>` |
+| 数据目录 | 自己的专属工作区 | 自己的专属工作区 |
+| 共享的东西 | 平台清单、账号列表的"平台"概念；不共享任务队列、不共享 run | 同左 |
+
+两条硬约束：
+
+1. **同一 ego profile 同时只能有一个"写"任务**（发布串行）；复盘是读，可以并行，但要避开同一 space 名。
+2. **发布在前、复盘在后**：复盘要统计的作品，必须是发布已经核验过的；否则会出现"平台有作品、我们没记录"。
+
+## 附录 C：页面状态与文案
+
+状态词一律用人的语言，四个阶段不许混：
+
+| 机器状态 | 页面文案 | 可用动作 |
+|---|---|---|
+| `queued` | 排队中（排在第 2 位） | 取消 |
+| `running` | 第 N 轮 · 上传 78% · 已用 6 分钟 | 取消、看现场 |
+| `checkpoint` | 暂停了一下，正在续上 | 取消、看现场 |
+| `succeeded` + 已核实 | 已排定 12-20 19:30 / 已发布 | 打开链接 |
+| `succeeded` + 未核实 | 发出去了，但还没在列表里看到 | 去核对 |
+| `failed`（可续跑） | 卡在封面这步 · 视频还在页面里 | 续跑、看现场、放弃 |
+| `failed`（不可续跑） | 平台没创建作品：话题超过 4 个 | 改完再来 |
+| 本地计划 | 计划 19:00 上传（还没传） | 现在开始、改期 |
+| 错过 | 错过了 19:00，机器当时关着 | 补发、改期、放弃 |
