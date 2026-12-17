@@ -761,10 +761,13 @@ test('buildIdentityProbeScript opens each platform home with the read-only ego A
       'const response = await fetch("https://api.bilibili.com/x/web-interface/nav", { credentials: "include" });',
     ])
   }
+  const wechat = buildIdentityProbeScript({ platform: 'wechat', expected: '老傅' })
+  assert.ok(wechat.includes('account-info'), 'WeChat account footer selector must be in the probe')
   const youtube = buildIdentityProbeScript({
     platform: 'youtube', expected: '老傅', channelUrl: 'https://studio.youtube.com/channel/UC1234567890',
   })
   assert.ok(youtube.includes('https://studio.youtube.com/channel/UC1234567890'))
+  assert.ok(youtube.includes('entity-label-container'), 'YouTube channel label selector must be in the probe')
   assert.throws(() => buildIdentityProbeScript({ platform: 'youtube', expected: '老傅' }), /channelUrl/)
   assert.throws(() => buildIdentityProbeScript({ platform: 'weibo', expected: '老傅' }), /没有/)
   assert.throws(

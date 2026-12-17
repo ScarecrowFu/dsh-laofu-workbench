@@ -10,6 +10,7 @@
  *  - 每一步打印 STAGE，失败打印 FAILED_AT，方便定位和续跑
  */
 const INPUT = __INPUT__;
+const NO_SUBMIT = !!INPUT.noSubmit;
 
 const { taskSpace, listTaskSpaces } = globalThis;
 
@@ -1132,6 +1133,30 @@ async function verifyManaged(page, options = {}) {
 
   // 最后一次只读账号复核：账号在预检后、提交前被切换或登录失效时停在这里。
   if (typeof __lwbGuardIdentity === "function") await __lwbGuardIdentity(task);
+  if (NO_SUBMIT) {
+    log("  --no-submit：预演核对通过即停，不点「发布」");
+    const result = {
+      platform: "douyin",
+      episode: INPUT.episode,
+      published: false,
+      dryRun: true,
+      noSubmit: true,
+      scheduled: !!schedule,
+      scheduledFor: scheduledFor || (schedule ? `${schedule.date} ${schedule.time}` : null),
+      timezone: schedule ? schedule.timezone : null,
+      title: INPUT.title,
+      collection: dy.collection || null,
+      collectionApplied,
+      hashtags,
+      mentions: descInfo.mentions,
+      descLen: descInfo.len,
+      covers: { "4:3": !!covers["4:3"], "3:4": !!covers["3:4"] },
+      note: "--no-submit：预演核对通过，未点发布",
+    };
+    log("DONE " + JSON.stringify(result));
+    try { await task.finish({ keep: [] }); } catch (_) {}
+    return;
+  }
   await clickPublish(page);
   const res = await verifyPublished(page, INPUT.title);
 

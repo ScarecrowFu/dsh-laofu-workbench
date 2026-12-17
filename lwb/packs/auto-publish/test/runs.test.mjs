@@ -101,9 +101,10 @@ test('the driver input is generated per platform, with the override applied', ()
   assert.equal(input.platforms.douyin.collection, '合集')
   assert.equal(input.platforms.douyin.cover, '/c34.png')
   assert.deepEqual(input.platforms.douyin.hashtags, work.platforms.douyin.hashtags)
-  assert.equal('noSubmit' in input, false, 'douyin has no rehearsal switch')
-  assert.equal(rehearsalSupported('douyin'), false)
+  assert.equal(input.noSubmit, false, 'douyin gets noSubmit:false unless rehearsal is requested')
+  assert.equal(rehearsalSupported('douyin'), true)
   assert.equal(rehearsalSupported('bilibili'), true)
+  assert.equal(rehearsalSupported('youtube'), false)
 })
 
 test('buildDriverInput fills platform defaults rather than leaving them undefined', () => {
@@ -233,7 +234,7 @@ test('preflight refuses a work that still has a blocker', async (t) => {
 
 test('preflight refuses rehearsal on a platform whose driver has no no-submit switch', async (t) => {
   const { engine } = await engineWith(t, async () => ({ code: 0, output: 'DONE {}', timedOut: false }))
-  await assert.rejects(() => engine.start({ task: contractOfTask(), platform: 'douyin', mode: 'rehearsal' }), /预演/u)
+  await assert.rejects(() => engine.start({ task: contractOfTask(), platform: 'youtube', mode: 'rehearsal' }), /预演/u)
 })
 
 test('only one run may be in flight for the same platform', async (t) => {

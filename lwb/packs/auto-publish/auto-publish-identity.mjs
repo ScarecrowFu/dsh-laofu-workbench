@@ -878,6 +878,33 @@ async function collect(page) {
         if (STOP.test(text) || BAD.test(text) || DATE.test(text)) continue;
         if (!accountTexts.includes(text)) accountTexts.push(text);
       }
+      // WeChat's account name sits in the bottom sidebar footer, outside the
+      // top 420px where the generic selectors look. Its own account-info node
+      // is unambiguous (diagnosed on the real creator page 2026-12-17).
+      if (platform === "wechat") {
+        for (const el of [...document.querySelectorAll('[class*="account-info" i]')].slice(0, 8)) {
+          if (!visible(el)) continue;
+          const text = norm(el.innerText || el.textContent || "");
+          if (text && text.length >= 2 && text.length <= 40 && !STOP.test(text) && !BAD.test(text)) {
+            add(text);
+            if (!accountTexts.includes(text)) accountTexts.push(text);
+          }
+        }
+      }
+      // YouTube Studio's channel label lives in the left drawer; "我的频道"
+      // is the label, the remaining line is the channel name. The stable key
+      // is already taken from /channel/UC... in the URL.
+      if (platform === "youtube") {
+        const label = document.querySelector("#entity-label-container");
+        if (label) {
+          const lines = String(label.innerText || "").split(/\n+/).map(norm).filter(Boolean).filter((text) => text !== "我的频道");
+          const text = lines.length ? lines[lines.length - 1] : "";
+          if (text && text.length >= 2 && text.length <= 80 && !STOP.test(text) && !BAD.test(text)) {
+            add(text);
+            if (!accountTexts.includes(text)) accountTexts.push(text);
+          }
+        }
+      }
       // Bilibili's creator header hides the uname behind an avatar popover;
       // its own same-origin nav endpoint is the reliable readback (GET only).
       let platformAccount = null;

@@ -76,10 +76,10 @@ test('youtube refuses to run without a channel url instead of opening a blank st
   assert.throws(() => buildDriverInput({ work: work(), platform: 'youtube', accounts: defaultAccounts() }), /channelUrl/u)
 })
 
-test('only the four drivers with a no-submit switch get a rehearsal input', () => {
+test('only the five drivers with a no-submit switch get a rehearsal input', () => {
   for (const platform of PLATFORM_ORDER) {
     const input = buildDriverInput({ work: work(), platform, accounts: accountsFor(), rehearsal: true })
-    const supported = ['bilibili', 'wechat', 'xiaohongshu', 'kuaishou'].includes(platform)
+    const supported = ['bilibili', 'douyin', 'wechat', 'xiaohongshu', 'kuaishou'].includes(platform)
     assert.equal('noSubmit' in input, supported, `${platform} rehearsal flag`)
     if (supported) assert.equal(input.noSubmit, true)
   }

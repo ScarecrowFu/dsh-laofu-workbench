@@ -22,7 +22,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 
 export const DRIVERS = Object.freeze({
   youtube: { file: 'youtube.js', rehearsal: false },
-  douyin: { file: 'douyin.js', rehearsal: false },
+  douyin: { file: 'douyin.js', rehearsal: true },
   bilibili: { file: 'bilibili.js', rehearsal: true },
   wechat: { file: 'wechat.js', rehearsal: true },
   xiaohongshu: { file: 'xiaohongshu.js', rehearsal: true },
