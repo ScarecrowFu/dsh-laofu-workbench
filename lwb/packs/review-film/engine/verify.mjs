@@ -91,7 +91,21 @@ export async function verifyFinal({ episodeDir, signal }) {
     }
     previous = frame
   }
-  report.black_frames_at = [...means].map((mean, index) => (mean < 6 ? Math.round(index / fps * 100) / 100 : null)).filter((value) => value !== null).slice(0, 40)
+  const blackIndices = []
+  for (let index = 0; index < means.length; index += 1) if (means[index] < 6) blackIndices.push(index)
+  const blackRuns = []
+  for (const index of blackIndices) {
+    const last = blackRuns[blackRuns.length - 1]
+    if (last && index === last[1] + 1) last[1] = index
+    else blackRuns.push([index, index])
+  }
+  // A single 0.25s sample is a source fade or a cut through black, not a broken
+  // clip. Only a sustained black stretch counts against delivery.
+  report.black_frames_at = blackIndices.map((index) => Math.round(index / fps * 100) / 100).slice(0, 40)
+  report.black_stretches_over_0_5s = blackRuns
+    .filter(([start, end]) => (end - start + 1) / fps >= 0.5)
+    .map(([start, end]) => [Math.round(start / fps * 100) / 100, Math.round((end + 1) / fps * 100) / 100])
+  report.black_ok = report.black_stretches_over_0_5s.length === 0
   const still = []
   let runStart = null
   for (let index = 0; index < diffs.length; index += 1) {
@@ -127,7 +141,7 @@ export async function verifyFinal({ episodeDir, signal }) {
   report.pass = Boolean(
     report.spec_ok
     && report.audio_ok
-    && report.black_frames_at.length === 0
+    && report.black_ok
     && state.sha256 === report.sha256
     && Number(video.nb_read_frames) === state.frames
     && Math.abs(report.duration - state.frames / 30) < 0.1,

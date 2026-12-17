@@ -85,3 +85,32 @@ test('no account service is a readable failure', async () => {
     /LWB 配音服务不可用/u,
   )
 })
+test('a rate-limited submission is retried after the service cooldown', async (t) => {
+  const wav = tone(0.4)
+  let posts = 0
+  const service = {
+    async request(path) {
+      if (path === '/api/v2/audio/speech') {
+        posts += 1
+        if (posts === 1) return { code: 429, message: 'Rate limit exceeded. Please retry after 0 seconds.' }
+        return { jobId: 'job-rl' }
+      }
+      if (path === '/api/v2/jobs/job-rl') return { status: 'succeeded', result: { audio_url: 'https://cdn.example/rl.wav' } }
+      throw new Error(`unexpected ${path}`)
+    },
+  }
+  const root = await mkdtemp(join(tmpdir(), 'rf-tts-rl-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const result = await synthesizeVoiceover({
+    service,
+    fetchImpl: async () => ({ ok: true, async arrayBuffer() { return wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength) } }),
+    rows: [{ stableId: 'a', index: 1, text: '限流重试。' }],
+    voiceDir: join(root, 'voice'),
+    cacheDir: join(root, 'voice', 'tts'),
+    pollMs: 10,
+    submitGapMs: 0,
+  })
+  assert.equal(result.voiced, 1)
+  assert.deepEqual(result.errors, [])
+  assert.equal(posts, 2)
+})

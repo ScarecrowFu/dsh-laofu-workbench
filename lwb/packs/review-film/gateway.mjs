@@ -13,7 +13,7 @@ import { buildStoryboardDraft } from './engine/draft.mjs'
 import { assertNumbersSourced } from './engine/numbers.mjs'
 import { synthesizeVoiceover } from './engine/tts.mjs'
 import { validateStoryboard } from './engine/storyboard.mjs'
-import { renderEpisode } from './engine/render.mjs'
+import { makePreview, renderEpisode } from './engine/render.mjs'
 import { verifyFinal } from './engine/verify.mjs'
 import { buildVoiceTimeline, parseWav } from './engine/timeline.mjs'
 import { buildCovers as runCovers, readCover as runReadCover } from './engine/cover.mjs'
@@ -552,6 +552,8 @@ export class ReviewFilmGateway extends LwbPackGateway {
     const render = await renderEpisode({ episodeDir: project.dir, signal, onProgress: (update) => progress(update) })
     progress({ phase: 'verify', label: '技术验收' })
     const report = await verifyFinal({ episodeDir: project.dir, signal })
+    progress({ phase: 'preview', label: '生成审片版' })
+    await makePreview({ episodeDir: project.dir, signal })
     await this.store.updateDelivery(id, {
       verifiedAt: new Date().toISOString(),
       pass: report.pass,
@@ -620,12 +622,14 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const dir = this.store.episodeDir(request?.id)
+      const proxy = request?.kind === 'sheet' ? null : join(dir, 'out', '审片版.mp4')
+      const proxyInfo = proxy ? await stat(proxy).catch(() => null) : null
       const target = request?.kind === 'sheet'
         ? join(dir, 'out', '关键帧.jpg')
-        : join(dir, 'out', '成片.mp4')
+        : proxyInfo?.isFile() ? proxy : join(dir, 'out', '成片.mp4')
       const info = await stat(target).catch(() => null)
       if (!info?.isFile()) throw new AssetError('还没有成片或关键帧，请先出片。', 'MEDIA_MISSING')
-      if (info.size > MAX_PREVIEW_BYTES) throw new AssetError('文件超过 80 MiB，请直接从工作目录打开。', 'MEDIA_TOO_LARGE')
+      if (info.size > MAX_PREVIEW_BYTES) throw new AssetError('文件超过 80 MiB 且审片版尚未生成，请重新出片或直接从工作目录打开。', 'MEDIA_TOO_LARGE')
       const mediaType = target.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg'
       return { mediaType, bytes: info.size, data: (await readFile(target)).toString('base64') }
     })

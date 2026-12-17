@@ -521,7 +521,17 @@ window.__ModuleLoader__.load({
               h('tr', null, h('td', null, '响度'), h('td', null, `${result.lufs} LUFS / 峰值 ${result.peak} dBFS`)),
               h('tr', null, h('td', null, '黑帧'), h('td', null, result.black && result.black.length ? result.black.join(', ') : '无')),
               h('tr', null, h('td', null, '静止段'), h('td', null, result.still && result.still.length ? result.still.map((row) => `${row[0]}–${row[1]}s`).join('；') : '无')))),
-            video ? h('video', { controls: true, src: video, style: { width: '100%', marginTop: 8, borderRadius: 8 } }) : h('button', { className: 'rf-button', type: 'button', style: { marginTop: 8 }, onClick: onLoadVideo }, '载入审片版')) : null),
+            video ? h('video', { controls: true, src: video, style: { width: '100%', marginTop: 8, borderRadius: 8 } }) : h('button', { className: 'rf-button', type: 'button', style: { marginTop: 8 }, onClick: onLoadVideo }, '载入审片版')) : null,
+          !result && detail.delivery && detail.delivery.pass
+            ? h('div', { className: 'rf-card', style: { marginTop: 10 } },
+              h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+                h('h3', null, '已交付'),
+                h('span', { className: 'rf-chip', 'data-tone': 'green' }, '验收通过')),
+              h('p', { className: 'rf-muted' }, `${Number(detail.delivery.duration || 0).toFixed(1)} 秒 · 上一版成片仍在，可直接播放审片版。`),
+              video
+                ? h('video', { controls: true, src: video, style: { width: '100%', marginTop: 8, borderRadius: 8 } })
+                : h('button', { className: 'rf-button', type: 'button', style: { marginTop: 8 }, onClick: onLoadVideo }, '载入审片版'))
+            : null),
         h('div', { className: 'rf-card' },
           h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
             h('h3', null, '交付'),

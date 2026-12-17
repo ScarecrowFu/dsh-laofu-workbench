@@ -293,3 +293,19 @@ export async function renderEpisode({ episodeDir, signal, onProgress }) {
   await writeFile(join(buildDir, 'render.json'), JSON.stringify(result, null, 2))
   return result
 }
+
+
+/** A browser-sized proxy: the master can be far beyond the 80 MiB preview limit. */
+export async function makePreview({ episodeDir, signal, onProgress }) {
+  const source = join(episodeDir, 'out', '成片.mp4')
+  const dest = join(episodeDir, 'out', '审片版.mp4')
+  onProgress?.({ phase: 'preview', label: '生成审片版' })
+  await runCommand(ffmpeg(), [
+    '-nostdin', '-v', 'error', '-y', '-i', source,
+    '-vf', 'scale=720:-2',
+    '-c:v', 'libx264', '-crf', '30', '-preset', 'veryfast',
+    '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart',
+    dest,
+  ], { signal, timeout: 1_800_000 })
+  return dest
+}

@@ -22,6 +22,8 @@ const POLL_MS = 1500
 const LINE_TIMEOUT_MS = 180_000
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024
 const CONCURRENCY = 3
+const SUBMIT_GAP_MS = 1200
+const MAX_SUBMIT_ATTEMPTS = 4
 
 export class TtsError extends Error {
   constructor(message, code = 'TTS') {
@@ -76,6 +78,29 @@ async function request(service, path, init, label) {
   }
 }
 
+/** Global pacing for submissions: a burst of 120 lines trips the service rate limit. */
+async function pace(gate, signal, gapMs) {
+  const now = Date.now()
+  const at = Math.max(now, gate.next, gate.blockedUntil)
+  gate.next = at + gapMs
+  if (at > now) await delay(at - now, signal)
+}
+
+async function submitTts({ service, body, signal, gate, gapMs, label }) {
+  for (let attempt = 1; attempt <= MAX_SUBMIT_ATTEMPTS; attempt += 1) {
+    await pace(gate, signal, gapMs)
+    try {
+      return await request(service, TTS_PATH, { method: 'POST', body: JSON.stringify(body), signal }, label)
+    } catch (error) {
+      const limited = /rate limit|too many requests|429/iu.test(String(error?.message ?? error))
+      if (!limited || attempt === MAX_SUBMIT_ATTEMPTS) throw error
+      const seconds = Number(/retry after (\d+)/iu.exec(String(error.message))?.[1] ?? 15)
+      gate.blockedUntil = Date.now() + (seconds + 1) * 1000
+    }
+  }
+  throw new TtsError(`${label}提交失败。`, 'TTS_SUBMIT')
+}
+
 async function pollJob(service, jobId, signal, label, pollMs = POLL_MS) {
   const deadline = Date.now() + LINE_TIMEOUT_MS
   while (Date.now() < deadline) {
@@ -121,7 +146,7 @@ async function convertToContract(source, destination, signal) {
   }
 }
 
-async function synthesizeOne({ service, fetchImpl, row, voice, model, cacheDir, voiceDir, signal, pollMs }) {
+async function synthesizeOne({ service, fetchImpl, row, voice, model, cacheDir, voiceDir, signal, pollMs, gate, submitGapMs }) {
   const key = cacheKey(row, voice, model)
   const cached = join(cacheDir, `${key}.wav`)
   const target = join(voiceDir, `${row.stableId}.wav`)
@@ -144,11 +169,9 @@ async function synthesizeOne({ service, fetchImpl, row, voice, model, cacheDir, 
       ...(voice.source === 'system' || voice.source === 'preset' ? { voice_source: voice.source } : {}),
       ...(voice.voiceId ? { voice_id: voice.voiceId } : {}),
     }
-    const submitted = await request(service, TTS_PATH, {
-      method: 'POST',
-      body: JSON.stringify(body),
-      signal,
-    }, `第 ${row.index} 句配音提交`)
+    const submitted = await submitTts({
+      service, body, signal, gate, gapMs: submitGapMs, label: `第 ${row.index} 句配音提交`,
+    })
     const jobId = stringAt(submitted, [['jobId'], ['job_id'], ['task_id'], ['id']])
     if (!jobId) throw new TtsError('LWB 配音没有返回任务标识。', 'TTS_SUBMIT')
     const job = await pollJob(service, jobId, signal, `第 ${row.index} 句配音`, pollMs)
@@ -178,7 +201,7 @@ async function synthesizeOne({ service, fetchImpl, row, voice, model, cacheDir, 
  */
 export async function synthesizeVoiceover({
   service, fetchImpl = globalThis.fetch, rows, voice = {}, model = process.env.LWB_REVIEW_FILM_TTS_MODEL?.trim() || TTS_MODEL,
-  voiceDir, cacheDir, signal, onProgress, concurrency = CONCURRENCY, pollMs = POLL_MS,
+  voiceDir, cacheDir, signal, onProgress, concurrency = CONCURRENCY, pollMs = POLL_MS, submitGapMs = SUBMIT_GAP_MS,
 }) {
   if (!service?.request) throw new TtsError('LWB 配音服务不可用，请先登录 LWB 账号。', 'TTS_ACCOUNT')
   if (!Array.isArray(rows) || rows.length === 0) throw new TtsError('没有可配音的句子。', 'TTS_INPUT')
@@ -186,6 +209,7 @@ export async function synthesizeVoiceover({
   await mkdir(cacheDir, { recursive: true, mode: 0o700 })
   const settings = { source: 'system', rate: 1, volume: 1, pitch: 1, ...voice }
   const results = new Array(rows.length)
+  const gate = { next: 0, blockedUntil: 0 }
   let cursor = 0
   const workers = Array.from({ length: Math.min(concurrency, rows.length) }, async () => {
     for (;;) {
@@ -195,7 +219,7 @@ export async function synthesizeVoiceover({
       signal?.throwIfAborted?.()
       const row = rows[index]
       try {
-        results[index] = await synthesizeOne({ service, fetchImpl, row, voice: settings, model, cacheDir, voiceDir, signal, pollMs })
+        results[index] = await synthesizeOne({ service, fetchImpl, row, voice: settings, model, cacheDir, voiceDir, signal, pollMs, gate, submitGapMs })
       } catch (error) {
         results[index] = {
           stableId: row.stableId,

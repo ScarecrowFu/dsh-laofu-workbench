@@ -238,17 +238,27 @@ export function resolveMark(info, mark) {
 }
 
 /** Create one trimmed clip for a shot segment; skip when the fingerprint is unchanged. */
-async function cutClip({ sourcePath, info, src, duration, dest, size, signal }) {
-  const start = resolveMark(info, src.in)
+async function cutClip({ sourcePath, info, src, duration, dest, size, signal, auto = false }) {
+  let start = resolveMark(info, src.in)
   if (start === undefined) throw new SceneError(`素材标记不存在：${src.in}`, 'SCENE_MARK')
   const rate = Number(src.rate ?? 1)
   if (!(start >= 0 && rate >= 0.1 && rate <= 12)) throw new SceneError('入点或倍速错误', 'SCENE_CUT')
-  const freeze = src.freeze === true
+  let freeze = src.freeze === true
   const image = info.kind === 'image'
   const need = duration * rate
   if (!image) {
-    if (!(start < info.duration)) throw new SceneError(`入点超出 ${src.id ?? ''}`, 'SCENE_CUT')
-    if (!freeze && start + need > info.duration + 0.06) throw new SceneError(`素材不足 ${src.id ?? ''}，需至 ${round(start + need, 2)} 秒，请换入点或显式 freeze`, 'SCENE_CUT')
+    if (!(start < info.duration)) {
+      if (!auto) throw new SceneError(`入点超出 ${src.id ?? ''}`, 'SCENE_CUT')
+      start = 0
+    }
+    if (!freeze && start + need > info.duration + 0.06) {
+      if (!auto) throw new SceneError(`素材不足 ${src.id ?? ''}，需至 ${round(start + need, 2)} 秒，请换入点或显式 freeze`, 'SCENE_CUT')
+      start = Math.max(0, info.duration - need - 0.05)
+      if (start + need > info.duration + 0.06) {
+        start = 0
+        freeze = true
+      }
+    }
   }
   const filters = []
   if (src.crop) {
@@ -327,7 +337,18 @@ export async function buildChapter({
       const size = [w + (w % 2), h + (h % 2)]
       const sid = `h1s${n}v${i}`
       const assetKey = keyOf([info.sha256, info.marks ?? {}, src, round(e - t, 5), size, 1])
-      cutPlan.set(sid, { src, info, size, duration: e - t, assetKey, file: info.file })
+      cutPlan.set(sid, {
+        src,
+        info,
+        size,
+        duration: e - t,
+        assetKey,
+        file: info.file,
+        // Draft-generated shots may start near the end of a clip. They were
+        // proposed without voice timing, so the compiler clamps them instead
+        // of failing production; hand-authored shots keep the hard error.
+        auto: shot.auto === true || typeof shot.rationale === 'string',
+      })
       seg.push({ id: sid, start: t, end: e, box: boxes[i], src: `assets/rec/${sid}.mp4`, radius: i && shot.loupe ? 257 : 0 })
     }
     segments.push(...seg)
@@ -402,6 +423,7 @@ export async function buildChapter({
         dest,
         size: item.size,
         signal,
+        auto: item.auto,
       })
     }
   }

@@ -106,6 +106,7 @@ export function buildStoryboardDraft({ rows, chapters, media, episode = {} }) {
         chapterIndex: chapter.index,
         order: rowIndex.get(group[0].stableId) ?? 0,
         layout: compare ? '左右' : '全屏',
+        auto: true,
         sources,
         rationale: `覆盖第 ${group[0].index}–${group[group.length - 1].index} 句；${first.why}${compare ? '；两个版本对照' : ''}`,
         confidence,

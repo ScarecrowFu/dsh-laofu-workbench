@@ -5,6 +5,9 @@
   "name": "测评制片",
   "version": "0.1.0",
   "description": "用本期真实录屏与实测数字，按章制作有证据、可验收、可归档的横版测评片。",
+  "requiredServices": [
+    "tts"
+  ],
   "market": {
     "category": "内容创作",
     "order": 20,
