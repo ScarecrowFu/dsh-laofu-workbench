@@ -6,7 +6,8 @@
  * 并给提交前一个不会把 profile 当账号的校验门。
  *
  * 纯 ESM、无第三方依赖、不读写磁盘、不 import 浏览器实现。只有生成出来的
- * 只读探测脚本会被交给 `ego-browser nodejs`，而且它只打开页面读取文本。
+ * 只读探测脚本会被交给 `ego-browser nodejs`，它打开页面读取文本；B 站另用
+ * 一次同源只读 GET 读取当前登录账号（uname/mid），不写任何平台状态。
  */
 
 /** 自动探测的事实有效期：24 小时。 */
@@ -242,8 +243,14 @@ export function identityGate(input = {}) {
       ? `平台页面显示的账号「${actual}」与预期「${expected}」不一致，请切换账号或重新确认。`
       : '平台页面显示的账号与预期不一致，请切换账号或重新确认。')
   }
-  if (recordStatus === 'login_required') return make('login_required', '平台登录已失效或尚未登录，请重新登录后再核实。')
-  if (recordStatus === 'unavailable') return make('unavailable', '平台页面没有读到可确认的账号信息，请人工核对。')
+  if (recordStatus === 'login_required') {
+    const detail = trimText(record.reason, 300)
+    return make('login_required', detail || '平台登录已失效或尚未登录，请重新登录后再核实。')
+  }
+  if (recordStatus === 'unavailable') {
+    const detail = trimText(record.reason, 300)
+    return make('unavailable', detail || '平台页面没有读到可确认的账号信息，请人工核对。')
+  }
 
   if (recordStatus === 'verified') {
     if (sourceKind === 'none') {
@@ -716,7 +723,8 @@ export function buildIdentityProbeScript({
 
 const PROBE_SCRIPT = String.raw`/**
  * 只读身份探测：打开平台创作后台或频道页，只读取页面上可见的账号候选。
- * 不点击发布/上传，不填写任何表单，不调用平台写接口；只做 page.goto 与 page.evaluate。
+ * 不点击发布/上传，不填写任何表单，不调用平台写接口；只做 page.goto、
+ * page.evaluate，以及 B 站一次同源只读账号信息 GET。
  * 由 ego-browser nodejs 从 stdin 执行；协议行：IDENTITY <json>
  */
 const { listTaskSpaces, taskSpace, claimTaskSpace, takeOverTaskSpace } = globalThis;
@@ -776,7 +784,7 @@ async function settle(page) {
 
 async function collect(page) {
   try {
-    const value = await page.evaluate(() => {
+    const value = await page.evaluate(async (platform) => {
       const norm = (value) => String(value == null ? "" : value)
         .normalize("NFKC")
         .replace(/\u200b|\u200c|\u200d|\ufeff/g, "")
@@ -824,11 +832,20 @@ async function collect(page) {
       }
 
       // 2) 顶部账号/昵称/头像相关节点；不扫正文，避免把视频标题当账号证据。
-      const strong = 'header [class*="nickname" i], header [class*="userName" i], header [class*="user-name" i], header [class*="username" i], header [class*="account" i], [class*="nickname" i], [class*="userName" i], [class*="user-name" i], [class*="username" i], [data-username], [data-user-name], [data-nickname], [data-account], [aria-label*="账号"], [aria-label*="用户"]';
+      // The real creator consoles use hashed name classes (抖音 name-_lSSDc,
+      // 快手 user-info-name). Only extend the strong selectors for that
+      // platform; never treat a page heading or video title as the account.
+      const extraStrong = platform === "douyin" ? ', [class*="name-" i]'
+        : platform === "kuaishou" ? ', [class*="user-info-name" i]'
+          : platform === "xiaohongshu" ? ', [class*="name-box" i]' : '';
+      // 抖音把账号名放在 <main> 里的页头区域；只有这个平台专用强选择器
+      // 允许越过 main 排除，且仍受顶部区域与文字长度限制。
+      const inMainAllowed = (el) => platform === "douyin" && /(?:^|\s)name-/i.test(String(el.className || ""));
+      const strong = 'header [class*="nickname" i], header [class*="userName" i], header [class*="user-name" i], header [class*="username" i], header [class*="account" i], [class*="nickname" i], [class*="userName" i], [class*="user-name" i], [class*="username" i], [data-username], [data-user-name], [data-nickname], [data-account], [aria-label*="账号"], [aria-label*="用户"]' + extraStrong;
       for (const el of [...document.querySelectorAll(strong)].slice(0, 60)) {
         const rect = el.getBoundingClientRect();
         if (rect.width < 1 || rect.height < 1 || rect.top < 0 || rect.top > topLimit) continue;
-        if (el.closest("main, article")) continue;
+        if (el.closest("main, article") && !inMainAllowed(el)) continue;
         add(el.getAttribute("aria-label") || el.getAttribute("title") || el.innerText || el.textContent || "");
         for (const img of el.querySelectorAll ? el.querySelectorAll("img[alt], img[title]") : []) {
           add(img.getAttribute("alt") || img.getAttribute("title") || "");
@@ -850,24 +867,39 @@ async function collect(page) {
       }
 
       // 账号名只信强账号选择器；不强求，读不到就让 host 走 unavailable。
-      const accountNodes = [...document.querySelectorAll('[class*="nickname" i], [class*="userName" i], [class*="user-name" i], [class*="username" i], [data-username], [data-user-name], [data-nickname]')];
+      const accountNodes = [...document.querySelectorAll('[class*="nickname" i], [class*="userName" i], [class*="user-name" i], [class*="username" i], [data-username], [data-user-name], [data-nickname]' + extraStrong)];
       const accountTexts = [];
       for (const el of accountNodes.slice(0, 20)) {
         const rect = el.getBoundingClientRect();
         if (rect.width < 1 || rect.height < 1 || rect.top < 0 || rect.top > topLimit) continue;
-        if (el.closest("main, article")) continue;
+        if (el.closest("main, article") && !inMainAllowed(el)) continue;
         const text = norm(el.innerText || el.textContent || el.getAttribute("aria-label") || "");
         if (!text || text.length < 2 || text.length > 40) continue;
         if (STOP.test(text) || BAD.test(text) || DATE.test(text)) continue;
         if (!accountTexts.includes(text)) accountTexts.push(text);
       }
-      const account = accountTexts.length === 1 ? accountTexts[0] : null;
+      // Bilibili's creator header hides the uname behind an avatar popover;
+      // its own same-origin nav endpoint is the reliable readback (GET only).
+      let platformAccount = null;
+      let platformKey = null;
+      if (platform === "bilibili") {
+        try {
+          const response = await fetch("https://api.bilibili.com/x/web-interface/nav", { credentials: "include" });
+          const data = await response.json();
+          if (data && data.code === 0 && data.data && data.data.isLogin && data.data.uname) {
+            platformAccount = norm(data.data.uname);
+            platformKey = data.data.mid == null ? null : String(data.data.mid);
+            if (platformAccount) add(platformAccount);
+          }
+        } catch (_) {}
+      }
+      const account = platformAccount || (accountTexts.length === 1 ? accountTexts[0] : null);
 
       // 3) 登录失效线索：URL 指向认证页，或出现明确的登录提示；「退出登录」不算。
       const url = location.href;
       const title = document.title || "";
       const bodyText = String((document.body && document.body.innerText) || "").slice(0, 30000);
-      const urlHit = /passport|accounts\.google\.com|youtube\.com\/signin|\/(?:login|signin|sign-in)(?:[/?#]|$)|oauth2?\//i.test(url);
+      const urlHit = /passport|accounts\.google\.com|youtube\.com\/signin|\/(?:login|signin|sign-in)(?:[/?#.]|$)|oauth2?\//i.test(url);
       const textHit = /(扫码登录|手机号登录|验证码登录|请先登录|请登录|登录已失效|登录失效|重新登录|立即登录|账号登录|未登录|登录后(?:继续|即可|查看|使用|可)|Sign in to|Sign in|Log in|登录\s*[\/|｜]\s*注册)/i.exec(bodyText);
       const titleHit = /(登录|Sign in|Log in)/i.exec(title);
       let loginRequired = false;
@@ -886,6 +918,15 @@ async function collect(page) {
       // 4) 账号稳定 ID：只从 URL / meta / 明确 data 属性读，读不到就是 null。
       let accountKey = null;
       try {
+        accountKey = platformKey || null;
+        if (!accountKey && platform === "douyin") {
+          const m = bodyText.match(/抖音号[：:]\s*([A-Za-z0-9._-]{2,80})/u);
+          if (m) accountKey = m[1];
+        }
+        if (!accountKey && platform === "xiaohongshu") {
+          const m = bodyText.match(/小红书账号[：:]\s*([0-9A-Za-z._-]{3,80})/u);
+          if (m) accountKey = m[1];
+        }
         const pathMatch = location.pathname.match(/\/channel\/(UC[0-9A-Za-z_-]{10,})/);
         if (pathMatch) accountKey = pathMatch[1];
         if (!accountKey) {
@@ -920,7 +961,7 @@ async function collect(page) {
         loginRequired: loginRequired,
         loginReason: loginReason,
       };
-    });
+    }, INPUT.platform);
     return value && typeof value === "object" ? value : {};
   } catch (error) {
     return { error: messageOf(error), candidates: [] };

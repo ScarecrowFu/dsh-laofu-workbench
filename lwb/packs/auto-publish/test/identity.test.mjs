@@ -755,7 +755,11 @@ test('buildIdentityProbeScript opens each platform home with the read-only ego A
     assert.ok(script.includes('loginRequired'))
     assert.ok(script.includes('header, nav'))
     assert.match(script, /只读/)
-    assert.doesNotMatch(script, /\.click\s*\(|\bfetch\s*\(|XMLHttpRequest|setInputFiles|page\.keyboard|\.type\s*\(|\bPOST\b/)
+    assert.doesNotMatch(script, /\.click\s*\(|XMLHttpRequest|setInputFiles|page\.keyboard|\.type\s*\(|\bPOST\b/)
+    const fetchLines = script.split('\n').filter(line => line.includes('fetch('))
+    assert.deepEqual(fetchLines.map(line => line.trim()), [
+      'const response = await fetch("https://api.bilibili.com/x/web-interface/nav", { credentials: "include" });',
+    ])
   }
   const youtube = buildIdentityProbeScript({
     platform: 'youtube', expected: '老傅', channelUrl: 'https://studio.youtube.com/channel/UC1234567890',
@@ -861,9 +865,15 @@ test('expected with quotes, newlines, U+2028 and template syntax is inert data i
 
 test('the probe script contains no submit, upload, form-fill or network write operations', () => {
   const script = buildIdentityProbeScript({ platform: 'bilibili', expected: '老傅', profileId: 'profile-a' })
-  assert.doesNotMatch(script, /\.click\s*\(|\bfetch\s*\(|XMLHttpRequest|setInputFiles|page\.keyboard|\.type\s*\(|\bPOST\b/)
+  assert.doesNotMatch(script, /\.click\s*\(|XMLHttpRequest|setInputFiles|page\.keyboard|\.type\s*\(|\bPOST\b/)
   assert.doesNotMatch(script, /(?:^|\n)\s*(?:await\s+)?(?:fetch|axios|request)\b/)
   assert.doesNotMatch(script, /upload\s*\(|submit\s*\(|fill\s*\(|setInputValue|insertText/i)
+  // The one HTTP read is Bilibili's own login/account status endpoint; it is a
+  // credential-including GET, never a write or a user-supplied URL.
+  const fetches = script.split('\n').filter(line => line.includes('fetch('))
+  assert.deepEqual(fetches.map(line => line.trim()), [
+    'const response = await fetch("https://api.bilibili.com/x/web-interface/nav", { credentials: "include" });',
+  ])
   assert.match(script, /page\.goto\(INPUT\.homeUrl/)
   assert.match(script, /page\.evaluate\(/)
   assert.match(script, /task\.finish\(\{ keep: \[\] \}\)/)
