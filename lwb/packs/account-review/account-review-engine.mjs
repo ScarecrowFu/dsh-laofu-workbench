@@ -31,6 +31,7 @@ export function reportArgs(kinds) {
 
 /** The pack's own export scripts, run from the imported project root. */
 export const EXPORTERS = Object.freeze({
+  first: 'export_first_review.py',
   facts: 'export_facts.py',
   topics: 'export_topics.py',
 })
@@ -86,6 +87,8 @@ function runPython(cwd, args, options = {}) {
  * Cancellation kills the process so an unload does not leave a writer behind.
  */
 export function buildReport(workspacePath, kinds, options = {}) {
+  const list = Array.isArray(kinds) ? kinds : [kinds]
+  if (list.length === 1 && list[0] === 'first') return runExporter(workspacePath, 'first', options)
   return runPython(projectRoot(workspacePath), reportArgs(kinds), options)
 }
 

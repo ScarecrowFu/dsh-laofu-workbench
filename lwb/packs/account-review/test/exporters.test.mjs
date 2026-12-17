@@ -45,3 +45,29 @@ test('export_facts writes facts.json from the contract layer', async (t) => {
     await rm(workspace, { recursive: true, force: true })
   }
 })
+
+test('export_first_review writes a standalone first diagnosis', async (t) => {
+  if (!pythonAvailable()) return t.skip('python3 is not available on this host')
+  const workspace = await mkdtemp(join(tmpdir(), 'ar-first-'))
+  try {
+    const project = join(workspace, 'project')
+    await mkdir(join(project, '数据', '契约'), { recursive: true })
+    await mkdir(join(project, '数据', 'douyin'), { recursive: true })
+    await writeFile(join(project, '数据', '契约', '统一作品表.csv'), [
+      '平台,平台作品ID,标题,发布时刻,播放,点赞,收藏,涨粉,已发布',
+      'douyin,1,第一条,2026-12-01,1000,10,2,1,是',
+      'douyin,2,第二条,2026-12-02,2000,20,3,2,是',
+    ].join('\n'), 'utf8')
+    await writeFile(join(project, '数据', 'douyin', '账号.json'), JSON.stringify({ nick: '测试账号', follower: 123 }), 'utf8')
+    await mkdir(join(project, '报告'), { recursive: true })
+
+    const result = await runExporter(workspace, 'first')
+    assert.equal(result.ok, true, result.output)
+    const html = await readFile(join(project, '报告', '首次复盘.html'), 'utf8')
+    assert.match(html, /测试账号/u)
+    assert.match(html, /第一条/u)
+    assert.doesNotMatch(html, /https?:\/\/(?!www\.w3\.org)/u)
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+})

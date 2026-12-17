@@ -50,6 +50,10 @@ window.__ModuleLoader__.load({
       .ar-button:disabled { opacity:.5; cursor:not-allowed; }
       .ar-list { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
       .ar-list li { display:flex; gap:12px; align-items:center; justify-content:space-between; padding:10px 12px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-sm,8px); }
+      .ar-steps { margin:12px 0 0; padding-left:20px; display:grid; gap:8px; color:var(--lwb-muted); line-height:1.6; }
+      .ar-steps b { margin-right:6px; color:var(--lwb-ink); }
+      .ar-card summary { cursor:pointer; font-weight:650; color:var(--lwb-ink); }
+      .ar-card[open] summary { margin-bottom:4px; }
       .ar-log { max-height:220px; overflow:auto; margin:0; padding:10px 12px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-sm,8px); background:var(--lwb-sunken); color:var(--lwb-muted); font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; white-space:pre-wrap; }
       .ar-dialog-backdrop { position:fixed; inset:0; z-index:80; background:rgba(15,20,25,.45); }
       .ar-dialog { position:fixed; z-index:81; top:50%; left:50%; width:min(440px,calc(100vw - 32px)); transform:translate(-50%,-50%); padding:20px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-lg,12px); background:var(--lwb-surface); box-shadow:var(--lwb-shadow-float); display:grid; gap:12px; }
@@ -175,6 +179,98 @@ window.__ModuleLoader__.load({
       return h('span', { className: `ar-tag ${ok ? 'ok' : warn ? 'warn' : 'bad'}` }, children);
     }
 
+    /**
+     * The first-run path: no project, no path, no Python setup.
+     *
+     * Clicking the only button starts the Douyin L0 collector. The collector
+     * opens the owner's signed-in browser; once it succeeds the pack builds the
+     * first diagnosis automatically, so the new user sees a review rather than
+     * a file manager.
+     */
+    function FirstReview({ api, openPackMenu, onDone }) {
+      const [run, setRun] = React.useState(null);
+      const [building, setBuilding] = React.useState(false);
+      const [report, setReport] = React.useState(null);
+      const [error, setError] = React.useState('');
+
+      React.useEffect(() => {
+        if (!run || run.status !== 'running') return undefined;
+        let live = true;
+        const timer = setInterval(async () => {
+          try {
+            const next = await api('runStatus', { runId: run.id });
+            if (!live) return;
+            setRun(next);
+            if (next.status === 'running') return;
+            clearInterval(timer);
+            if (next.status !== 'succeeded') {
+              setError(next.error || '采集没有完成。可以重试，或先确认浏览器里的抖音已登录。');
+              return;
+            }
+            setBuilding(true);
+            try {
+              const built = await api('buildReport', { kinds: ['first'] });
+              if (!built?.ok) throw new Error((built?.output || '报告生成失败。').slice(-1_200));
+              setReport(built);
+            } catch (cause) {
+              setError(cause?.message || '报告生成失败。');
+            } finally {
+              if (live) setBuilding(false);
+            }
+          } catch (cause) {
+            if (!live) return;
+            clearInterval(timer);
+            setError(cause?.message || '读取采集状态失败。');
+          }
+        }, 2000);
+        return () => { live = false; clearInterval(timer); };
+      }, [api, run?.id, run?.status]);
+
+      const start = async () => {
+        setError(''); setReport(null);
+        try {
+          setRun(await api('startCollect', { chain: 'douyin-l0' }));
+        } catch (cause) {
+          setError(cause?.message || '启动失败。');
+        }
+      };
+
+      const cancel = async () => {
+        if (!run) return;
+        try {
+          setRun(await api('cancelRun', { runId: run.id }));
+        } catch (cause) {
+          setError(cause?.message || '取消失败。');
+        }
+      };
+
+      const running = run?.status === 'running';
+      return h('div', { className: 'ar-card' },
+        h('h3', null, '第一次复盘'),
+        h('p', { className: 'ar-muted' }, '不需要准备目录或填路径。点开始后，浏览器会打开抖音创作者中心；如果还没登录，先登录，采集会自动继续。'),
+        h('ol', { className: 'ar-steps' },
+          h('li', null, h('b', null, '连接账号'), h('span', null, '打开你的抖音创作者中心，用已登录的浏览器。')),
+          h('li', null, h('b', null, '采集最近作品'), h('span', null, '约 1–2 分钟，只读页面已经返回的数据。')),
+          h('li', null, h('b', null, '自动生成第一份诊断'), h('span', null, '采集成功后自动生成，不需要再点“生成报告”。'))),
+        h('div', { className: 'ar-actions', style: { marginTop: 14 } },
+          h('button', {
+            type: 'button',
+            className: 'ar-button primary',
+            disabled: running || building,
+            onClick: () => void start(),
+          }, running ? '正在采集…' : building ? '正在生成报告…' : report ? '再采一次' : '开始第一次复盘'),
+          running ? h('button', { type: 'button', className: 'ar-button', onClick: () => void cancel() }, '取消') : null,
+          report ? h('button', { type: 'button', className: 'ar-button', onClick: () => { onDone(); openPackMenu('reports'); } }, '看第一份报告') : null),
+        run ? h('p', { className: 'ar-muted', style: { marginTop: 10 } }, [
+          `${RUN_STATUS[run.status] || run.status}`,
+          run.startedAt ? ` · 开始于 ${stampText(run.startedAt)}` : '',
+        ].join('')) : null,
+        run?.outputTail ? h('pre', { className: 'ar-log', style: { marginTop: 10 } }, run.outputTail) : null,
+        report ? h('p', { className: 'ar-note', style: { marginTop: 10 } }, `第一份诊断已生成，用时 ${report.seconds ?? '—'} 秒。`) : null,
+        error ? h('div', { className: 'ar-error', role: 'alert', style: { marginTop: 10 } },
+          h('p', { style: { margin: 0 } }, error)) : null);
+    }
+
     function Home({ openPackMenu }) {
       const api = useApi();
       const data = useAsync(() => api('status'), []);
@@ -182,16 +278,12 @@ window.__ModuleLoader__.load({
       if (data.loading && !data.value) return h(Frame, { kicker: '账号复盘', title: '复盘' }, h(Loading, { label: '正在读取复盘状态…' }));
       if (data.error) return h(Frame, { kicker: '账号复盘', title: '复盘' }, h(ErrorBox, { message: data.error, onRetry: data.reload }));
       const status = data.value;
-      if (!status.imported) {
+      if (!status.hasData) {
         return h(Frame, {
           kicker: '账号复盘',
-          title: '先把你的复盘项目接进来',
-          subtitle: '这个包不内置任何账号数据。导入现有项目后，这里会显示账号状态、数据新鲜度和下一步动作。',
-        }, h(Empty, {
-          title: '还没有数据',
-          copy: '在「数据」里导入现有的复盘项目，或等采集链路接入后直接采集。',
-          action: h('button', { type: 'button', className: 'ar-button primary', onClick: () => openPackMenu('data') }, '去导入'),
-        }));
+          title: '开始你的第一次复盘',
+          subtitle: '连接你的抖音账号，采集最近作品，生成第一份诊断。整个过程不需要准备任何目录。',
+        }, h(FirstReview, { api, openPackMenu, onDone: data.reload }));
       }
 
       const account = status.account || {};
@@ -315,21 +407,21 @@ window.__ModuleLoader__.load({
 
       const doImport = async () => {
         const path = sourcePath.trim();
-        if (!path) { setError('请填写复盘项目的绝对路径。'); return; }
-        if (status.imported && !replace) { setError('已经导入过项目。要替换请勾选「替换现有项目」。'); return; }
+        if (!path) { setError('请填写旧版复盘项目的目录。'); return; }
+        if (status.hasData && !replace) { setError('已经有账号数据了。要替换请勾选「替换现有数据」。'); return; }
         const confirmed = await dialog.confirm({
-          title: '导入这个项目？',
-          description: status.imported ? '现有项目会移到可恢复副本，然后用新的目录替换。' : '会把配置、脚本、数据与报告复制到这个能力包的工作区。',
-          confirmLabel: '导入',
+          title: '迁移这个旧项目？',
+          description: status.hasData ? '现有数据会移到可恢复副本，然后用旧项目的数据替换。' : '会把配置、脚本、数据与报告复制到这个能力包的工作区，不会删除原目录。',
+          confirmLabel: '迁移',
         });
         if (!confirmed) return;
         setBusy(true); setError(''); setNotice('');
         try {
           await api('importProject', { sourcePath: path, replace });
-          setNotice('导入完成。');
+          setNotice('迁移完成。');
           data.reload();
         } catch (cause) {
-          setError(cause?.message || '导入失败。');
+          setError(cause?.message || '迁移失败。');
         } finally {
           setBusy(false);
         }
@@ -395,35 +487,48 @@ window.__ModuleLoader__.load({
               onClick: () => void start(chain.id),
             }, run?.status === 'running' ? '采集中…' : '运行')));
         });
+      const hasData = status.hasData === true;
+      const douyinCount = status.chains.find((chain) => chain.id === 'douyin-l0')?.count;
+      const biliCount = status.chains.find((chain) => chain.id === 'bili-l0')?.count;
+      const peerCount = status.chains.filter((chain) => chain.group === '对标').reduce((sum, chain) => sum + (chain.count || 0), 0);
       return h(Frame, {
         kicker: '数据',
         title: '数据',
-        subtitle: '九条采集链路与六份报告。一次周更按依赖顺序跑完；单条链路可以单独重跑。',
+        subtitle: hasData ? '账号数据、采集与迁移。日常复盘从「复盘」开始，这里管理数据源和高级操作。' : '还没有采集过。回到「复盘」点「开始第一次复盘」，不需要导入任何目录。',
         actions: h(React.Fragment, null,
-          h('button', {
-            type: 'button',
-            className: 'ar-button primary',
-            disabled: !status.imported || weekly?.status === 'running' || weekly?.status === 'cancelling' || run?.status === 'running',
-            onClick: () => void startWeekly(),
-          }, weekly?.status === 'running' ? '周更进行中…' : weekly?.status === 'cancelling' ? '正在取消…' : '一键周更'),
+          hasData
+            ? h('button', {
+              type: 'button',
+              className: 'ar-button primary',
+              disabled: weekly?.status === 'running' || weekly?.status === 'cancelling' || run?.status === 'running',
+              onClick: () => void startWeekly(),
+            }, weekly?.status === 'running' ? '周更进行中…' : weekly?.status === 'cancelling' ? '正在取消…' : '一键周更')
+            : h('button', { type: 'button', className: 'ar-button primary', onClick: () => openPackMenu('home') }, '开始第一次复盘'),
           h('button', { type: 'button', className: 'ar-button', onClick: data.reload }, '刷新')),
       },
         h('div', { className: 'ar-card' },
-          h('h3', null, status.imported ? '已导入项目' : '导入现有项目'),
-          h('p', { className: 'ar-muted' }, status.imported
-            ? `当前项目里有 ${numberText(status.chains.find((chain) => chain.id === 'douyin-l0')?.count)} 条抖音作品。`
-            : '选择原复盘项目目录；归档、探针与调试快照不会被复制。'),
+          h('h3', null, hasData ? '账号数据' : '还没有采集过'),
+          h('p', { className: 'ar-muted' }, hasData
+            ? `抖音 ${numberText(douyinCount)} 条 · B站 ${numberText(biliCount)} 条 · 对标 ${numberText(peerCount)} 条。上次更新 ${stampText(status.updatedAt)}。`
+            : '第一次复盘会打开浏览器，采集你的抖音作品，并自动生成第一份诊断。'),
+          hasData
+            ? null
+            : h('div', { className: 'ar-actions', style: { marginTop: 12 } },
+              h('button', { type: 'button', className: 'ar-button primary', onClick: () => openPackMenu('home') }, '去开始'))),
+        h('details', { className: 'ar-card' },
+          h('summary', null, '从旧版复盘项目迁移（高级）'),
+          h('p', { className: 'ar-muted', style: { marginTop: 10 } }, '只有你之前用过旧版复盘目录时才需要。它会把配置、数据、脚本和报告复制到本能力包，不删除原目录。'),
           h('div', { className: 'ar-form', style: { marginTop: 12 } },
             h('input', {
               className: 'ar-input',
               value: sourcePath,
-              placeholder: '例如 /Users/you/Documents/03_自媒体/抖音账号复盘',
+              placeholder: '旧版复盘项目目录',
               onChange: (event) => setSourcePath(event.target.value),
             }),
             h('label', { className: 'ar-check' },
               h('input', { type: 'checkbox', checked: replace, onChange: (event) => setReplace(event.target.checked) }),
-              '替换现有项目'),
-            h('button', { type: 'button', className: 'ar-button primary', disabled: busy, onClick: () => void doImport() }, busy ? '导入中…' : '导入')),
+              '替换现有数据'),
+            h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void doImport() }, busy ? '迁移中…' : '迁移')),
           notice ? h('p', { className: 'ar-note', style: { marginTop: 10 } }, notice) : null,
           error ? h('p', { className: 'ar-error', style: { marginTop: 10 }, role: 'alert' }, error) : null),
         runError ? h('p', { className: 'ar-error', role: 'alert' }, runError) : null,
@@ -483,28 +588,27 @@ window.__ModuleLoader__.load({
                 ? h('button', { type: 'button', className: 'ar-button', onClick: () => void cancel() }, '取消')
                 : h('button', { type: 'button', className: 'ar-button', onClick: () => setRun(null) }, '收起'))),
           h('pre', { className: 'ar-log' }, run.outputTail || '等待输出…')) : null,
-        status.imported
-          ? h('div', { className: 'ar-card' },
-            h('h3', null, '采集链路'),
-            groups.map((group) => h('div', { key: group },
-              h('p', { className: 'ar-group' }, group),
-              h('table', { className: 'ar-table' },
-                h('thead', null, h('tr', null,
-                  h('th', null, '链路'), h('th', null, '条数'), h('th', null, '快照'), h('th', null, '状态'), h('th', null, '操作'))),
-                h('tbody', null, chainRows(group))))))
-          : null,
-        status.contract
-          ? h('div', { className: 'ar-card' },
-            h('h3', null, '契约层'),
-            h('p', { className: 'ar-muted' }, `生成于 ${stampText(status.contract.generatedAt)}，合计 ${numberText(status.contract.works)} 条作品 / ${numberText(status.contract.contents)} 个内容。`),
-            status.contract.warnings?.length
-              ? h('ul', { className: 'ar-list', style: { marginTop: 10 } }, status.contract.warnings.map((warning, index) => h('li', { key: index }, warning)))
-              : null)
-          : null,
+        hasData ? h('details', { className: 'ar-card' },
+          h('summary', null, '采集详情（高级）'),
+          h('p', { className: 'ar-muted', style: { marginTop: 10 } }, '九条链路、快照与数据口径。日常复盘不需要打开。'),
+          groups.map((group) => h('div', { key: group },
+            h('p', { className: 'ar-group' }, group),
+            h('table', { className: 'ar-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '链路'), h('th', null, '条数'), h('th', null, '快照'), h('th', null, '状态'), h('th', null, '操作'))),
+              h('tbody', null, chainRows(group))))),
+          status.contract
+            ? h('div', { style: { marginTop: 14 } },
+              h('h3', null, '数据口径'),
+              h('p', { className: 'ar-muted' }, `生成于 ${stampText(status.contract.generatedAt)}，合计 ${numberText(status.contract.works)} 条作品 / ${numberText(status.contract.contents)} 个内容。`),
+              status.contract.warnings?.length
+                ? h('ul', { className: 'ar-list', style: { marginTop: 10 } }, status.contract.warnings.map((warning, index) => h('li', { key: index }, warning)))
+                : null)
+            : null) : null,
         dialog.request ? h(ConfirmDialog, { dialog }) : null);
     }
 
-    function Reports() {
+    function Reports({ openPackMenu }) {
       const api = useApi();
       const data = useAsync(() => api('status'), []);
       const [kind, setKind] = React.useState('');
@@ -552,14 +656,19 @@ window.__ModuleLoader__.load({
       if (data.error) return h(Frame, { kicker: '报告', title: '报告' }, h(ErrorBox, { message: data.error, onRetry: data.reload }));
       const reports = data.value.reports;
       const existing = reports.filter((item) => item.exists);
+      if (!data.value.hasData) {
+        return h(Frame, { kicker: '报告', title: '报告' }, h(Empty, {
+          title: '还没有账号数据',
+          copy: '先完成一次采集，报告会自动生成。',
+          action: h('button', { type: 'button', className: 'ar-button primary', onClick: () => openPackMenu('home') }, '去开始第一次复盘'),
+        }));
+      }
       if (!existing.length) {
         return h(Frame, { kicker: '报告', title: '报告' },
           h(Empty, {
             title: '还没有报告',
-            copy: data.value.imported ? '项目已导入，可以先生成一份抖音诊断。' : '先在「数据」导入项目，再生成报告。',
-            action: data.value.imported
-              ? h('button', { type: 'button', className: 'ar-button primary', disabled: building, onClick: () => void build('douyin') }, building ? '生成中…' : '生成抖音诊断')
-              : null,
+            copy: '采集完成后报告会自动生成；也可以现在生成一份首次账号体检。',
+            action: h('button', { type: 'button', className: 'ar-button primary', disabled: building, onClick: () => void build('first') }, building ? '生成中…' : '生成首次体检'),
           }),
           buildNote ? h('p', { className: 'ar-note' }, buildNote) : null,
           buildError ? h('p', { className: 'ar-error', role: 'alert' }, buildError) : null,
@@ -586,7 +695,7 @@ window.__ModuleLoader__.load({
               h('h3', null, current.label),
               h('p', { className: 'ar-muted' }, `${current.name} · ${bytesText(current.bytes)} · ${stampText(current.updatedAt)}`)),
             h('div', { className: 'ar-actions' },
-              h('button', { type: 'button', className: 'ar-button', disabled: building, onClick: () => void build(current.kind) }, building ? '生成中…' : '生成这份报告'),
+              h('button', { type: 'button', className: 'ar-button', disabled: building, onClick: () => void build(current.kind) }, building ? '生成中…' : '重新生成'),
               url ? h('a', { className: 'ar-button', href: url, download: current.name }, '下载') : null,
               h('button', { type: 'button', className: 'ar-button', onClick: report.reload }, '重新读取'))),
           buildNote ? h('p', { className: 'ar-note' }, buildNote) : null,
@@ -619,8 +728,8 @@ window.__ModuleLoader__.load({
         return h(Frame, { kicker: '选题', title: '选题' },
           h(Empty, {
             title: '还没有对标缺口',
-            copy: '先在「报告」生成一次报告，缺口与证据会一起导出。',
-            action: h('button', { type: 'button', className: 'ar-button primary', onClick: () => openPackMenu('reports') }, '去报告页'),
+            copy: '先完成一次采集或周更，缺口与证据会一起出现在这里。',
+            action: h('button', { type: 'button', className: 'ar-button primary', onClick: () => openPackMenu('home') }, '去开始'),
           }));
       }
       const platforms = Object.keys(dataValue.platforms);
@@ -778,9 +887,9 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'ar-button', disabled: checking, onClick: () => void check() }, checking ? '检查中…' : '重新检查'))),
         h('div', { className: 'ar-card' },
           h('h3', null, '工作区'),
-          h('p', { className: 'ar-muted' }, status.imported
-            ? `已导入项目，最近更新 ${stampText(status.updatedAt)}。数据保存在能力包专属工作区，卸载包不会删除。`
-            : '还没有导入项目。数据保存在能力包专属工作区，卸载包不会删除。')),
+          h('p', { className: 'ar-muted' }, status.hasData
+            ? `已有账号数据，最近更新 ${stampText(status.updatedAt)}。数据保存在能力包专属工作区，卸载包不会删除。`
+            : '还没有账号数据。数据保存在能力包专属工作区，卸载包不会删除。')),
         h('p', { className: 'ar-note' }, 'AI 解读会在后续阶段接入；它只读 facts.json，不重算统计。'));
     }
 

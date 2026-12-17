@@ -8,6 +8,7 @@ import { childPath, projectRoot } from './account-review-paths.mjs'
  * the name, so they are resolved by pattern and the newest one wins.
  */
 export const REPORT_KINDS = Object.freeze({
+  first: { label: '首次复盘', file: '首次复盘.html' },
   overview: { label: '账号总览', file: '账号总览.html' },
   douyin: { label: '平台 · 抖音', file: '平台_抖音.html' },
   bili: { label: '平台 · B站', file: '平台_B站.html' },

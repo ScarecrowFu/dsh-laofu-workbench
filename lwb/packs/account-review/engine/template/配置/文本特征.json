@@ -1,0 +1,25 @@
+{
+  "_说明": "标题层面的特征口径。这些规则只看标题文本，与平台无关——所以放在配置里，加小红书/快手时不用改代码。改这里等于改全平台所有报告的结论，改前先跑 scripts/报告/check_textfeat.py 核对命中率。",
+
+  "tools": {
+    "_说明": "工具/厂商词频。一个标题命中多个词就算多个工具，各算各的占比（分母是作品条数，所以占比相加不等于 100%）。正则是大小写不敏感的。",
+    "Claude": "Claude|Opus|Sonnet|Claude Code",
+    "GPT": "GPT|ChatGPT|OpenAI",
+    "Gemini": "Gemini|Bard",
+    "DeepSeek": "DeepSeek|Deepseek|DSH|DeepInfer",
+    "Kimi": "Kimi|Moonshot|K3",
+    "豆包": "豆包|Doubao",
+    "Qwen": "Qwen|通义|千问",
+    "Midjourney": "Midjourney|【MJ】|\\bMJ\\b",
+    "Cursor": "Cursor",
+    "Codex": "Codex",
+    "Sora": "Sora",
+    "即梦/可灵": "即梦|可灵|Kling",
+    "Agent": "Agent|agent|智能体|智能代理"
+  },
+
+  "activity": "新星计划|前沿科技首发计划|vibe知识大赏",
+  "activity_why": "只认这三个平台官方活动标签（#ai新星计划 / #抖音前沿科技首发计划 / #vibe知识大赏）。不用宽泛的「活动|计划|大赛」——实测那样会把「蓝色大肥鱼清除计划」「STEPX许愿池计划」这类创作者自己的品牌标签也算进来，本号会从 4.8% 虚高到 5.8%，对标会从 25.8% 虚高到 36.5%。",
+
+  "title_len_why": "数的是标题字符数（含 #话题 与 emoji）。抖音信息流只显示前 20–30 字，但完整标题进搜索索引，所以「长度」本身不是好坏，是「钩子有没有前置」的代理指标。"
+}

@@ -18,7 +18,7 @@ test('listReports marks every kind, present or not', async () => {
   const fixture = await workspaceWithReports({ '平台_抖音.html': '<html>douyin</html>' })
   try {
     const rows = await listReports(fixture.workspace)
-    assert.equal(rows.length, 6)
+    assert.equal(rows.length, 7)
     assert.equal(rows.find((row) => row.kind === 'douyin').exists, true)
     assert.equal(rows.find((row) => row.kind === 'bili').exists, false)
   } finally {

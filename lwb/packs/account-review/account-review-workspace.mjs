@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { cp, mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
 
 import {
   RETAINED_DIR,
@@ -13,6 +14,7 @@ import {
 import { listReports } from './account-review-reports.mjs'
 
 const exec = promisify(execFile)
+const TEMPLATE_ROOT = fileURLToPath(new URL('./engine/template/', import.meta.url))
 
 /**
  * Path segments that never travel with an import.
@@ -75,15 +77,6 @@ async function isDirectory(file) {
   }
 }
 
-async function isEmptyDirectory(dir) {
-  try {
-    return (await readdir(dir)).length === 0
-  } catch (error) {
-    if (error?.code === 'ENOENT') return true
-    throw error
-  }
-}
-
 async function probe(command, args) {
   try {
     const { stdout, stderr } = await exec(command, args, { timeout: 5_000 })
@@ -128,16 +121,57 @@ export class AccountReviewWorkspace {
 
   async init() {
     await ensureWorkspace(this.workspacePath)
+    await this.seedTemplate()
     return this
   }
 
+  /**
+   * Give a new workspace a working engine.
+   *
+   * A first-time user has no old review project to import, so the pack ships
+   * its own sanitized copy of the collectors, report engine and default
+   * configuration. Existing files are never overwritten: an imported project
+   * keeps its own scripts and settings.
+   */
+  async seedTemplate() {
+    const copyIfMissing = async (name) => {
+      const target = join(this.project, name)
+      let exists = false
+      try {
+        const info = await stat(target)
+        exists = info.isDirectory() || info.isFile()
+        if (info.isDirectory() && name === '配置') {
+          const entries = await readdir(target)
+          if (entries.length === 0) exists = false
+        }
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error
+      }
+      if (exists) return false
+      await cp(join(TEMPLATE_ROOT, name), target, { recursive: true, force: false, errorOnExist: false })
+      return true
+    }
+    await mkdir(this.project, { recursive: true, mode: 0o700 })
+    await copyIfMissing('scripts')
+    await copyIfMissing('skills')
+    await copyIfMissing('配置')
+    await mkdir(join(this.project, '数据'), { recursive: true, mode: 0o700 })
+    await mkdir(join(this.project, '报告'), { recursive: true, mode: 0o700 })
+  }
+
   async status() {
-    const imported = await isDirectory(join(this.project, '数据'))
+    const hasData = await exists(join(this.project, '数据', 'douyin', '作品清单.csv'))
+      || await exists(join(this.project, '数据', 'douyin', '账号.json'))
+    const projectReady = await exists(join(this.project, 'scripts', '报告', 'build_report.py'))
+      && await exists(join(this.project, 'skills', 'douyin-self', 'l0_list.js'))
+    const imported = hasData
     const reports = await listReports(this.workspacePath)
     const dependencies = await this.dependencies()
     if (!imported) {
       return {
         imported: false,
+        hasData: false,
+        projectReady,
         account: null,
         chains: [],
         contract: null,
@@ -170,6 +204,8 @@ export class AccountReviewWorkspace {
 
     return {
       imported: true,
+      hasData: true,
+      projectReady,
       account: account ? {
         nick: account.nick ?? null,
         uniqueId: account.unique_id ?? null,
@@ -229,7 +265,10 @@ export class AccountReviewWorkspace {
         throw new Error('导入不完整：复制后缺少 配置/ 或 数据/。')
       }
       if (await exists(this.project)) {
-        if (!await isEmptyDirectory(this.project)) {
+        // A freshly seeded workspace already has scripts/config but no data;
+        // that is not an "existing project" the user needs to confirm replacing.
+        const hasData = await readdir(join(this.project, '数据')).then((entries) => entries.length > 0, () => false)
+        if (hasData) {
           if (!replace) throw new Error('已经导入过项目。确认替换后再试。')
           const retained = join(this.state, RETAINED_DIR, `project-${new Date().toISOString().replace(/[:.]/gu, '-')}`)
           await mkdir(join(this.state, RETAINED_DIR), { recursive: true, mode: 0o700 })
@@ -239,6 +278,7 @@ export class AccountReviewWorkspace {
         }
       }
       await rename(staging, this.project)
+      await this.seedTemplate()
       return await this.status()
     } catch (error) {
       await rm(staging, { recursive: true, force: true }).catch(() => {})

@@ -17,7 +17,7 @@ test('an empty workspace is usable and says it has no project', async () => {
     const workspace = await new AccountReviewWorkspace(fixture.workspace).init()
     const status = await workspace.status()
     assert.equal(status.imported, false)
-    assert.equal(status.reports.length, 6)
+    assert.equal(status.reports.length, 7)
     assert.equal(typeof status.dependencies.python.ok, 'boolean')
   } finally {
     await fixture.cleanup()

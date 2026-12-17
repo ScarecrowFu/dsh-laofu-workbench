@@ -1,0 +1,43 @@
+{
+  "_说明": "选题主题分桶。与平台无关——只看标题文本，加小红书/快手时在这里补正则即可，不用改代码。顺序敏感：dict 有序，先匹配到的即归类。所以要把具体的放前面、宽泛的放后面，否则「DeepSeek Harness 插件」会被 Agent 抢走。改这里等于改所有平台的选题结论，改前先跑 scripts/契约/check_topics.py 核对命中率。",
+
+  "topics": {
+    "_顺序说明": "顺序敏感：先具体后宽泛。三条硬规则：① harness/pretext 排最前，它含「插件/Agent」等词，晚了会被抢走；② 具体工具词（PPT / Git / Obsidian 等）必须排在「生图」「设计」这类泛词之前——第一版没管，「AI做PPT」「一个视频学会 Git」都被生图的「封面/设计感」抢走，导致生图桶 9 条里 4 条是误判，中位数从 8,066 虚高到 277,674，整条选题的证据链都是假的；③ 英文规则与中文并列写在同一项，YouTube 60% 是英文标题，只写中文正则会让英文全落进「其他」。",
+
+    "DeepSeek Harness / 插件折腾": "harness|dsh\\b|deepinfer|插件|plugin|skill[s]?\\b|扩展包|自定义指令|mcp server",
+
+    "笔记与效率工具": "ppt\\b|幻灯片|演示文稿|slides?\\b|obsidian|notion|excel|spreadsheet|待办|日程|笔记软件|知识库选型|dashboard|模板站|productivity app",
+    "_笔记与效率说明": "这一项只放「效率软件本身」。第一版写了「工作台|知识库|文档|模板」这些宽泛词，结果 46 条挤进来——Claude Code 教程、Git 教程、豆包教师工作台、爆款复刻工作台全被算成效率工具，连「复刻爆款」的带货小号内容都进来了。宽泛词在这里的代价是：占比从 5.7% 虚高到 13%，和「覆盖缺口」的结论直接相反。",
+
+    "编程与开发": "编程|写代码|codex|claude code|cursor|github|git\\b|api|sdk|部署|开发|前端|后端|全栈|vibe coding|ide\\b|debug|代码|build an? app|website|coding|developer|no-?code|lovable|bolt\\.new|replit",
+
+    "生图与视觉设计": "生图|midjourney|\\bmj\\b|stable diffusion|\\bsd\\b|webui|comfyui|扩散模型|seedream|nano banana|image-?\\d|image gen|flux|dall-?e|出图|画图|海报|封面图|视觉风格|thumbnail|image model|美术|插画",
+
+    "视频与影像创作": "短剧|分镜|运镜|剪辑|视频生成|sora|即梦|可灵|kling|seedance|pv\\b|动画|短片|影像|ai视频|做视频|镜头|video gen|veo|runway|film|short film|b-roll|capcut|editing|cinematic",
+
+    "变现与商业化": "变现|赚钱|副业|接单|报价|定价|卖课|私域|客户|商业|收入|流水|\\$\\d|月入|赚\\d|付费|转化率|拉新|sell|client|agency|business|revenue|monetiz|freelanc|pricing|\\$\\d+k|income|offer|funnel|dropship",
+
+    "Agent 自动化工作流": "agent|智能体|工作流|workflow|自动化|自动化流水线|n8n|coze|dify|扣子|multi-agent|编排|automation|automate|n8n|zapier|make\\.com|pipeline",
+
+    "模型横评与实测": "横评|实测|对比|跑分|评测|vs\\b|pk\\b|哪个强|谁更强|benchmark|榜单|首测|上车|翻车|打不过|review|tested|comparison|is it worth|insane|best .* (model|ai)|ranked|tier list|hands-on|first look|tried",
+
+    "手机端与新硬件": "手机|硬件|设备|机器人|遥控|nfc|穿戴|眼镜|耳机|平板|mac\\b|mini pc|显卡|gpu|本地部署|local (ai|model|llm)|hardware|laptop|phone|device|robot|rig\\b|vram"
+  },
+
+  "fallback": "其他",
+
+  "styles": {
+    "_说明": "标题写法的代理指标。这些不是题材，是「怎么包装」。每项都与题材正交：同一个题材可以写成教程也可以写成横评。命中率本身无意义，要看命中组 vs 未命中组的表现差。",
+    "零基础/终极教程型": "零基础|终极教程|保姆级|从0到1|从零到|全攻略|系统教程|手把手|一条视频|一期视频",
+    "实测/横评型": "实测|横评|对比|跑分|评测|vs\\b|打不过|翻车|到底行不行",
+    "疑问/悬念型": "为什么|怎么|如何|是什么|到底|真的|居然|竟然|\\?|？",
+    "身份/成果前置型": "我(把|用|做|给|造)|教你|带你|学会|不需要|不用|零代码|不写代码",
+    "数字量化型": "\\d+\\s*(个|招|步|分钟|小时|天|倍|种|条|分钟)|[一二三四五六七八九十]+\\s*(个|招|步|分钟|小时|天|倍)"
+  },
+
+  "score_key": "互动量",
+  "score_key_why": "抖音对标表只有互动量，没有播放量——采集时平台未返回。互动量受粉丝量强烈影响，所以只在同一平台内部横向比较题材，绝不跨平台比绝对值。B站/YouTube 用各自的穿透倍数（播放/粉丝），这个指标本身已经消掉了粉丝量差异，可以跨博主比较。",
+
+  "min_evidence": 3,
+  "min_evidence_why": "一个题材至少要 3 条作品才纳入推荐。1–2 条可能只是某个博主的单次尝试，当机会推荐等于赌博。"
+}
