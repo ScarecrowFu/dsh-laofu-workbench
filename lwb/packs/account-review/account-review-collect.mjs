@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
-import { readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
 import { projectRoot } from './account-review-paths.mjs'
 
@@ -28,14 +28,27 @@ export const CHAINS = Object.freeze({
 export async function readChainState(workspacePath, chainId, options = {}) {
   const spec = CHAINS[chainId]
   if (!spec) return null
-  const file = join(projectRoot(workspacePath), spec.state)
+  const root = projectRoot(workspacePath)
+  const fixed = join(root, spec.state)
+  const candidates = [fixed]
+  // A guard keeps the fixed-name file untouched and writes its state beside
+  // the snapshot instead. Look at the newest snapshots so a guarded run is
+  // still visible, while the mtime filter keeps yesterday's guard out.
   try {
-    const info = await stat(file)
-    if (options.sinceMs && info.mtimeMs < options.sinceMs) return null
-    return JSON.parse(await readFile(file, 'utf8'))
-  } catch {
-    return null
+    const snapRoot = join(root, dirname(spec.state), '快照')
+    const stamps = (await readdir(snapRoot)).sort().slice(-3)
+    for (const stamp of stamps) candidates.push(join(snapRoot, stamp, '采集状态.json'))
+  } catch { /* no snapshot directory */ }
+  let best = null
+  for (const file of candidates) {
+    try {
+      const info = await stat(file)
+      if (options.sinceMs && info.mtimeMs < options.sinceMs) continue
+      const data = JSON.parse(await readFile(file, 'utf8'))
+      if (!best || info.mtimeMs > best.mtimeMs) best = { data, mtimeMs: info.mtimeMs }
+    } catch { /* missing or malformed candidate */ }
   }
+  return best?.data || null
 }
 
 /**

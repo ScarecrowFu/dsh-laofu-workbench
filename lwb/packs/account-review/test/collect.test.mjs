@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { injectRoot, runChain } from '../account-review-collect.mjs'
+import { injectRoot, readChainState, runChain } from '../account-review-collect.mjs'
 
 test('injectRoot replaces the one absolute root line', () => {
   const source = 'const ROOT = "/Users/someone/old";\nconsole.log("ok");\n'
@@ -45,6 +45,21 @@ test('runChain names a missing collector instead of failing silently', async () 
     const result = await runChain(workspace, 'douyin-l0', { egoCommand: '/bin/false', timeoutMs: 5_000 })
     assert.equal(result.ok, false)
     assert.match(result.output, /读不到采集脚本/u)
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('readChainState finds a guard written beside the snapshot', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'ar-collect-'))
+  try {
+    const snapshot = join(workspace, 'project', '数据', 'douyin', '详情', '快照', '20261217_1153')
+    await mkdir(snapshot, { recursive: true })
+    await writeFile(join(snapshot, '采集状态.json'), JSON.stringify({ 被守卫拦下: true, 快照: '20261217_1153' }), 'utf8')
+    const state = await readChainState(workspace, 'douyin-l1')
+    assert.equal(state.被守卫拦下, true)
+    const stale = await readChainState(workspace, 'douyin-l1', { sinceMs: Date.now() + 60_000 })
+    assert.equal(stale, null)
   } finally {
     await rm(workspace, { recursive: true, force: true })
   }
