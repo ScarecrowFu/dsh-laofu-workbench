@@ -277,12 +277,24 @@ window.__ModuleLoader__.load({
       const [result, setResult] = React.useState(null);
       const [error, setError] = React.useState('');
       const labels = { exact: 'ID 精确匹配', candidate: '标题/时间候选（待确认）', unmatched: '未对上', unsupported: '该平台不参与复盘' };
+      const refresh = async () => {
+        const index = await auto('receiptWorkIndex');
+        setResult(await api('receiptCrossCheck', { receipts: index.rows || [] }));
+      };
       const run = async () => {
         setBusy(true); setError('');
+        try { await refresh(); } catch (cause) { setError(cause?.message || '对账失败。'); }
+        setBusy(false);
+      };
+      const decide = async (row, contentId, clear = false) => {
+        setBusy(true); setError('');
         try {
-          const index = await auto('receiptWorkIndex');
-          setResult(await api('receiptCrossCheck', { receipts: index.rows || [] }));
-        } catch (cause) { setError(cause?.message || '对账失败。'); }
+          await api('confirmReceiptLink', {
+            runId: row.runId, platform: row.platform, contentId,
+            ...(clear ? { clear: true } : {}),
+          });
+          await refresh();
+        } catch (cause) { setError(cause?.message || '保存确认失败。'); }
         setBusy(false);
       };
       let body = null;
@@ -290,34 +302,51 @@ window.__ModuleLoader__.load({
       else if (result?.available === true) {
         const counts = result.counts || {};
         const rows = result.results.slice(0, 24).map((row) => {
+          const confirmedCandidate = row.humanConfirmed && row.confirmedContentId
+            ? (row.candidates || []).find(candidate => candidate.contentId === row.confirmedContentId) || null
+            : null;
           const reviewCell = row.contentId
-            ? h('span', null, h('b', null, row.contentId), row.matchedTitle ? h('div', { className: 'ar-muted' }, row.matchedTitle) : null)
+            ? h('span', null, h('b', null, row.humanConfirmed ? (row.confirmedContentId || row.contentId) : row.contentId),
+              h('div', { className: 'ar-muted' }, row.humanConfirmed ? (confirmedCandidate?.title || row.matchedTitle) : row.matchedTitle))
             : h('span', { className: 'ar-muted' }, '—');
+          let decisionCell = h('span', { className: 'ar-muted' }, '—');
+          if (row.humanConfirmed) {
+            decisionCell = h('div', null, h('b', null, '人工已确认'),
+              h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void decide(row, row.confirmedContentId || row.contentId, true) }, '撤销确认'));
+          } else if (row.status === 'candidate') {
+            decisionCell = h('div', null, (row.candidates || []).slice(0, 3).map(candidate =>
+              h('button', {
+                key: candidate.contentId, type: 'button', className: 'ar-button', disabled: busy,
+                title: candidate.title, onClick: () => void decide(row, candidate.contentId),
+              }, `确认 ${candidate.contentId}`)));
+          }
+          const displayLabel = row.humanConfirmed ? '人工已确认（标题/时间）' : (labels[row.status] || row.status);
           return h('tr', { key: row.runId || `${row.platform}-${row.title}` },
             h('td', null, row.platformName || row.platform),
             h('td', null, h('b', null, row.title || '（无标题）'),
               h('div', { className: 'ar-muted' }, `${row.state || ''}${row.workId ? ' · ' + row.workId : ' · 无作品 ID'}`)),
-            h('td', null, h('b', null, labels[row.status] || row.status),
+            h('td', null, h('b', null, displayLabel),
               row.note ? h('div', { className: 'ar-muted' }, row.note) : null),
             h('td', null, reviewCell,
               row.status === 'candidate'
                 ? h('div', { className: 'ar-muted' }, `相似度 ${row.similarity}${row.timeDeltaDays === null ? '' : ` · 时间差 ${row.timeDeltaDays} 天`}`)
-                : null));
+                : null),
+            h('td', null, decisionCell));
         });
         body = h('div', null,
           h('p', { className: 'ar-note', style: { marginTop: 10 } },
-            `回执 ${counts.receipts} 条：精确 ${counts.exact} · 候选 ${counts.candidates} · 未对上 ${counts.unmatched} · 不参与 ${counts.unsupported}；复盘映射 ${result.mappingRows} 行。`),
+            `回执 ${counts.receipts} 条：精确 ${counts.exact} · 候选 ${counts.candidates} · 未对上 ${counts.unmatched} · 不参与 ${counts.unsupported} · 已确认 ${counts.confirmed || 0}；复盘映射 ${result.mappingRows} 行。`),
           result.results.length
             ? h('div', { style: { overflowX: 'auto', marginTop: 10 } },
               h('table', { className: 'ar-table' },
-                h('thead', null, h('tr', null, ['平台', '回执', '对账结果', '复盘内容'].map(name => h('th', { key: name }, name)))),
+                h('thead', null, h('tr', null, ['平台', '回执', '对账结果', '复盘内容', '人工确认'].map(name => h('th', { key: name }, name)))),
                 h('tbody', null, rows)))
             : null,
           h('p', { className: 'ar-note' }, result.note));
       }
       return h('div', { className: 'ar-card' },
         h('h3', null, '发布回执对账'),
-        h('p', { className: 'ar-muted' }, '把「多平台自动发布」已确认的回执和这里的「内容映射」只读对照：有平台作品 ID 的按 ID 精确匹配；没有 ID 的只给标题/时间候选，必须由人确认。不会改写内容映射、旧库或报告。'),
+        h('p', { className: 'ar-muted' }, '把「多平台自动发布」已确认的回执和这里的「内容映射」只读对照：有平台作品 ID 的按 ID 精确匹配；没有 ID 的只给标题/时间候选。确认候选只记录在账号复盘自己的状态里，不改内容映射、旧库或报告；候选也不会自动变成 exact。'),
         h('div', { className: 'ar-actions', style: { marginTop: 12 } },
           h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void run() }, busy ? '正在对账…' : '开始只读对账')),
         error ? h('p', { className: 'ar-error', role: 'alert', style: { marginTop: 10 } }, error) : null,

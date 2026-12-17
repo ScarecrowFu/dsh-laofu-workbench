@@ -1,11 +1,31 @@
 import { LwbPackGateway, declareRemotes } from '@scitiger-ai/lwb-pack-sdk/gateway'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
 import { buildReport, exportDerived } from './account-review-engine.mjs'
 import { projectRoot } from './account-review-paths.mjs'
 import { archiveReports, listReportHistory, readReport } from './account-review-reports.mjs'
-import { buildReceiptCrossCheck, parseMappingCsv } from './account-review-receipts.mjs'
+import { buildReceiptCrossCheck, parseMappingCsv, reviewPlatformFor } from './account-review-receipts.mjs'
+
+function receiptLinksPath(workspace) {
+  return join(workspace.state || join(workspace.workspacePath, 'state'), 'receipt-links.json')
+}
+
+async function readReceiptLinks(workspace) {
+  try {
+    const parsed = JSON.parse(await readFile(receiptLinksPath(workspace), 'utf8'))
+    return parsed && typeof parsed.links === 'object' && parsed.links ? parsed.links : {}
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error instanceof SyntaxError) return {}
+    throw error
+  }
+}
+
+async function writeReceiptLinks(workspace, links) {
+  const file = receiptLinksPath(workspace)
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  await writeFile(file, JSON.stringify({ schemaVersion: 1, updatedAt: new Date().toISOString(), links }, null, 2), { mode: 0o600 })
+}
 
 /**
  * The browser's way into the pack.
@@ -158,7 +178,42 @@ export class AccountReviewGateway extends LwbPackGateway {
         }
         throw error
       }
-      return buildReceiptCrossCheck({ mapping: parseMappingCsv(csv), receipts, now: Date.now() })
+      const decisions = await readReceiptLinks(this.ctx.accountReviewWorkspace)
+      return buildReceiptCrossCheck({ mapping: parseMappingCsv(csv), receipts, decisions, now: Date.now() })
+    })
+  }
+
+  /** Record a person's candidate confirmation in the pack's own state, never in 内容映射.csv. */
+  async confirmReceiptLink(request) {
+    return this.ctx.accountReviewScope.request(async () => {
+      const workspace = this.ctx.accountReviewWorkspace
+      const runId = String(request?.runId || '').trim()
+      if (!runId) throw new Error('需要回执运行标识。')
+      const links = await readReceiptLinks(workspace)
+      if (request?.clear === true) {
+        delete links[runId]
+        await writeReceiptLinks(workspace, links)
+        return { cleared: true, runId, confirmedCount: Object.keys(links).length }
+      }
+      const platform = String(request?.platform || '').trim()
+      const reviewPlatform = reviewPlatformFor(platform)
+      if (!reviewPlatform) throw new Error('这个平台不在账号复盘支持范围内。')
+      const contentId = String(request?.contentId || '').trim()
+      if (!contentId) throw new Error('需要要确认的内容ID。')
+      const file = join(projectRoot(workspace.workspacePath), '数据', '契约', '内容映射.csv')
+      let csv
+      try { csv = await readFile(file, 'utf8') } catch (error) {
+        if (error?.code === 'ENOENT') throw new Error('还没有 内容映射.csv；请先生成一次报告。')
+        throw error
+      }
+      const row = parseMappingCsv(csv).find(entry => entry.contentId === contentId && entry.platform === reviewPlatform)
+      if (!row) throw new Error('这条内容ID不在当前内容映射里；请重新生成映射后再确认。')
+      links[runId] = {
+        runId, platform, reviewPlatform, contentId,
+        mappingWorkId: row.workId, title: row.title, confirmedAt: new Date().toISOString(),
+      }
+      await writeReceiptLinks(workspace, links)
+      return { confirmed: true, decision: links[runId], confirmedCount: Object.keys(links).length }
     })
   }
 }
@@ -168,7 +223,7 @@ const remotes = declareRemotes(AccountReviewGateway.prototype, [
   'facts', 'topics',
   'startCollect', 'runStatus', 'runs', 'cancelRun',
   'startWeekly', 'weeklyStatus', 'weeklyRuns', 'cancelWeekly', 'reportHistory',
-  'schedule', 'saveSchedule', 'receiptCrossCheck',
+  'schedule', 'saveSchedule', 'receiptCrossCheck', 'confirmReceiptLink',
   'importProject', 'dependencies',
 ])
 

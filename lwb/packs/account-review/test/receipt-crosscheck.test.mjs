@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -39,7 +39,7 @@ test('only a matching work id is exact; title/time lookup stays a manual candida
   const result = buildReceiptCrossCheck({ mapping, receipts, now: Date.parse('2026-12-17T14:30:00.000Z') })
   assert.equal(result.schema, 'lwb.receipt-review-crosscheck/1')
   assert.equal(result.mappingRows, 3)
-  assert.deepEqual(result.counts, { receipts: 4, exact: 1, candidates: 1, unmatched: 1, unsupported: 1 })
+  assert.deepEqual(result.counts, { receipts: 4, exact: 1, candidates: 1, unmatched: 1, unsupported: 1, confirmed: 0 })
   const bili = result.results.find(row => row.runId === 'r-bili')
   assert.equal(bili.status, 'exact')
   assert.equal(bili.contentId, 'C1')
@@ -53,7 +53,23 @@ test('only a matching work id is exact; title/time lookup stays a manual candida
   assert.match(dy.note, /人工确认/u)
   assert.equal(result.results.find(row => row.runId === 'r-xhs').status, 'unsupported')
   assert.equal(result.results.find(row => row.runId === 'r-unknown').status, 'unmatched')
-  assert.equal(JSON.stringify(result).includes('不会改写'), true)
+  assert.equal(JSON.stringify(result).includes('不改写'), true)
+})
+
+test('a person can confirm a candidate, but it stays a candidate annotation and never becomes exact', () => {
+  const mapping = parseMappingCsv(mappingCsv)
+  const receipts = [{ runId: 'r-dy', platform: 'douyin', title: '抖音标题 实测', state: 'submitted', workId: null, observedAt: '2026-12-16T11:45:00.000Z' }]
+  const result = buildReceiptCrossCheck({
+    mapping, receipts, now: Date.parse('2026-12-17T14:30:00.000Z'),
+    decisions: { 'r-dy': { platform: 'douyin', contentId: 'C2', confirmedAt: '2026-12-17T14:20:00.000Z' } },
+  })
+  const row = result.results[0]
+  assert.equal(result.counts.confirmed, 1)
+  assert.equal(row.status, 'candidate')
+  assert.equal(row.humanConfirmed, true)
+  assert.equal(row.confirmedContentId, 'C2')
+  assert.equal(row.matchMethod, 'title-time-candidate')
+  assert.equal(row.confirmedAt, '2026-12-17T14:20:00.000Z')
 })
 
 test('receiptCrossCheck reads 内容映射.csv and does not fail with no exported mapping', async t => {
@@ -77,4 +93,24 @@ test('receiptCrossCheck reads 内容映射.csv and does not fail with no exporte
   assert.equal(result.available, true)
   assert.equal(result.counts.exact, 1)
   assert.equal(result.results[0].contentId, 'C1')
+
+  const before = await readFile(join(contract, '内容映射.csv'), 'utf8')
+  const confirmed = await gateway.confirmReceiptLink({ runId: 'r-dy', platform: 'douyin', contentId: 'C2' })
+  assert.equal(confirmed.confirmed, true)
+  assert.equal(confirmed.confirmedCount, 1)
+  const cross = await gateway.receiptCrossCheck({ receipts: [
+    { runId: 'r-dy', platform: 'douyin', title: '抖音标题 实测', state: 'submitted', observedAt: '2026-12-16T11:45:00.000Z' },
+  ] })
+  assert.equal(cross.counts.confirmed, 1)
+  assert.equal(cross.counts.exact, 0)
+  assert.equal(cross.results[0].humanConfirmed, true)
+  assert.equal(cross.results[0].status, 'candidate')
+  const after = await readFile(join(contract, '内容映射.csv'), 'utf8')
+  assert.equal(after, before, 'confirmation must not rewrite 内容映射.csv')
+  await gateway.confirmReceiptLink({ runId: 'r-dy', clear: true })
+  const cleared = await gateway.receiptCrossCheck({ receipts: [
+    { runId: 'r-dy', platform: 'douyin', title: '抖音标题 实测', state: 'submitted', observedAt: '2026-12-16T11:45:00.000Z' },
+  ] })
+  assert.equal(cleared.counts.confirmed, 0)
+  await assert.rejects(gateway.confirmReceiptLink({ runId: 'r-dy', platform: 'douyin', contentId: 'NOPE' }), /不在当前内容映射/u)
 })

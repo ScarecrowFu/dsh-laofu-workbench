@@ -12,6 +12,10 @@ const PLATFORM_ALIASES = Object.freeze({ bili: 'bili', bilibili: 'bili', douyin:
 const PLATFORM_NAMES = Object.freeze({ bili: 'B站', douyin: '抖音', bilibili: 'B站', xiaohongshu: '小红书', kuaishou: '快手', wechat: '视频号', youtube: 'YouTube' })
 const MAX_RECEIPTS = 300
 
+export function reviewPlatformFor(platform) {
+  return PLATFORM_ALIASES[text(platform, 30)] || null
+}
+
 function text(value, max = 300) {
   return String(value == null ? '' : value).replace(/\s+/gu, ' ').trim().slice(0, max)
 }
@@ -139,10 +143,10 @@ function candidateFor(receipt, rows) {
 }
 
 /** Pure cross-check: inputs in, suggestions out. No file or state writes. */
-export function buildReceiptCrossCheck({ mapping = [], receipts = [], now = Date.now() } = {}) {
+export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions = {}, now = Date.now() } = {}) {
   const safeReceipts = (Array.isArray(receipts) ? receipts : []).slice(0, MAX_RECEIPTS)
   const rows = Array.isArray(mapping) ? mapping : []
-  const counts = { receipts: safeReceipts.length, exact: 0, candidates: 0, unmatched: 0, unsupported: 0 }
+  const counts = { receipts: safeReceipts.length, exact: 0, candidates: 0, unmatched: 0, unsupported: 0, confirmed: 0 }
   const results = []
   for (const receipt of safeReceipts) {
     const platform = text(receipt?.platform, 30)
@@ -156,7 +160,8 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], now = Date
     if (!reviewPlatform) {
       counts.unsupported += 1
       results.push({ ...base, status: 'unsupported', contentId: null, matchedWorkId: null, matchedTitle: null,
-        matchMethod: null, similarity: null, timeDeltaDays: null, candidates: [], note: '账号复盘目前只有抖音与 B站的映射，这个平台的回执未参与对账。' })
+        matchMethod: null, similarity: null, timeDeltaDays: null, candidates: [], humanConfirmed: false, confirmedAt: null,
+        note: '账号复盘目前只有抖音与 B站的映射，这个平台的回执未参与对账。' })
       continue
     }
     const platformRows = rows.filter(row => row.platform === reviewPlatform)
@@ -165,9 +170,13 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], now = Date
       : null
     if (exact) {
       counts.exact += 1
+      const decision = decisions?.[base.runId]
+      const humanConfirmed = Boolean(decision && decision.platform === platform && decision.contentId === exact.contentId)
+      if (humanConfirmed) counts.confirmed += 1
       results.push({ ...base, status: 'exact', contentId: exact.contentId, matchedWorkId: exact.workId,
         matchedTitle: exact.title, matchMethod: 'workId', similarity: 1, timeDeltaDays: null,
-        candidates: [], note: '平台作品 ID 与复盘映射完全一致；仍只读对照，不改写映射或统计。' })
+        candidates: [], humanConfirmed, confirmedAt: humanConfirmed ? decision.confirmedAt || null : null,
+        note: '平台作品 ID 与复盘映射完全一致；仍只读对照，不改写映射或统计。' })
       continue
     }
     const candidates = candidateFor(receipt, platformRows)
@@ -175,20 +184,27 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], now = Date
     if (top) {
       counts.candidates += 1
       const strong = top.similarity >= 0.8 && (top.timeDeltaDays === null || top.timeDeltaDays <= 3)
+      const decision = decisions?.[base.runId]
+      const humanConfirmed = Boolean(decision && decision.platform === platform &&
+        candidates.some(item => item.contentId === decision.contentId))
+      if (humanConfirmed) counts.confirmed += 1
       results.push({ ...base, status: 'candidate', contentId: top.contentId, matchedWorkId: top.workId,
         matchedTitle: top.title, matchMethod: 'title-time-candidate', similarity: top.similarity,
-        timeDeltaDays: top.timeDeltaDays, candidates,
+        timeDeltaDays: top.timeDeltaDays, candidates, humanConfirmed,
+        confirmedAt: humanConfirmed ? decision.confirmedAt || null : null,
+        confirmedContentId: humanConfirmed ? decision.contentId : null,
         note: `${strong ? '较高相似' : '低置信'}候选，必须人工确认；${base.workId ? '回执作品 ID 未出现在复盘映射中，可能尚未重新采集。' : '该平台回执没有作品 ID。'}` })
     } else {
       counts.unmatched += 1
       results.push({ ...base, status: 'unmatched', contentId: null, matchedWorkId: null, matchedTitle: null,
         matchMethod: null, similarity: null, timeDeltaDays: null, candidates: [],
+        humanConfirmed: false, confirmedAt: null,
         note: base.workId ? '回执作品 ID 不在复盘映射中，也没有可用的标题/时间候选；可能尚未重新采集。' : '没有找到标题/时间候选。' })
     }
   }
   return {
     schema: CROSSCHECK_SCHEMA, generatedAt: new Date(now).toISOString(), available: true,
     mappingRows: rows.length, counts, results,
-    note: '只读对照：exact 只在平台作品 ID 一致时成立；candidate 是标题/时间候选项，必须由人确认。不会改写内容映射.csv、旧库或报告。',
+    note: 'exact 只在平台作品 ID 一致时成立；candidate 是标题/时间候选项。人工确认只记录在账号复盘自己的状态文件里，仍不改写内容映射.csv、旧库或报告。',
   }
 }
