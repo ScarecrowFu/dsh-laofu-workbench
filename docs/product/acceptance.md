@@ -280,8 +280,8 @@
 **M3 跨包交接恢复**
 - `studio` 每次交接会在调用目标 `receive` 前把 `pendingHandoffs`（key、handoffId、来源/目标、版本、尝试次数）持久化；把同一 `handoffId` 传给接收端做幂等。成功后写回 link 并清 pending；写 link 失败或 receive 中断时 pending 保留，同 key 重放会命中已有任务/项目而不重复创建。
 - auto-publish（先查 `sourceHandoff`，早于冻结素材）、spoken-video、review-film 三个接收端都能按 handoffId 找回原记录并返回原结果；若历史创建只完成一半（review-film 缺 facts）会补齐而不覆盖已有内容。没有幂等标记的接收端在 pending 存在时拒绝自动重试，提示先核对。
-- 新增 `studio.pendingHandoffs()`、`studio.overview().pendingHandoffs`、`studio.change({op:'handoff-dismiss', ...})`；`studio.writeState` 为可测写入 seam。旧 studio/index/task/project/episode 缺字段兼容。
-- 测试：`dsh-bundle/test/studio.test.mjs` 11 项、三个 pack 的 `studio-handoff.test.mjs` 共 9 项通过；全量测试 1,900 项通过（439 宿主/桌面 + 1,461 包），check-syntax 479 files，`test:integration` 通过（Host + 35 工具会话验收）。未做真正浏览器 UI 的 pending 显示/清除按钮（API 已有）。
+- 新增 `studio.pendingHandoffs()`、`studio.overview().pendingHandoffs`、`studio.change({op:'handoff-dismiss', ...})`；`studio.writeState` 为可测写入 seam。旧 studio/index/task/project/episode 缺字段兼容。`68d6eba` 在工作室首页加待确认交接提示（label、目标、上次错误）与「已核对，清除」按钮；未在浏览器里实际构造 pending 查看，但 `node --check` 与 dsh-bundle client/studio 测试通过。
+- 测试：`dsh-bundle/test/studio.test.mjs` 11 项、三个 pack 的 `studio-handoff.test.mjs` 共 9 项通过；全量测试 1,900 项通过（439 宿主/桌面 + 1,461 包），check-syntax 479 files，`test:integration` 通过（Host + 35 工具会话验收）。
 - **真实应用点击**：在 01:48 重建后的工作台，从 AI 策划保存的 3 条计划中点击「创建制片项目」，成功在 review-film 创建 1 个 episode；`studio/index.json` 有 1 条 link、pending 为 0，episode 中记录了 `sourceHandoff {handoffId,key}`。新 episode 的分镜页加载出「AI 语义选镜」入口（因无稿件/素材按钮禁用）。这验证了 M3 交接路径与 M6 UI 接线在真实重启后的应用里可用。
 
 **M6 AI 语义选镜建议**
