@@ -287,5 +287,6 @@
 **M6 AI 语义选镜建议**
 - 新增 `suggestStoryboard`：把逐句稿件、章节、素材 alias/title/时长/打点摘要和确定性草案摘要（白名单字段，上限 300 句/60 素材/80k 字符）交给场景模型；返回建议经严格 JSON 与 `validateStoryboard`/`planProject` 校验，另存 `storyboard.suggestion.json`，**不改**已确认分镜或 revision；无脚本/无素材/解析失败/旧 revision 等明确报错。
 - `applyStoryboardSuggestion` 是唯一采用路径，要求 `baseRevision` 匹配并重新校验，经用户显式点击「采用建议并替换分镜」才写 `storyboard.json`；`discardStoryboardSuggestion` 可忽略建议。分镜页新增「AI 语义选镜」卡片、建议状态/低置信核对列表与采用/忽略按钮。
-- 测试：review-film 101 项通过（新增语义相关 21 项）；模型调用测试使用 fake `withAgent`/`session/event`，**未用真实模型、未渲染长片**。真实 LWB 场景模型只验证过工作室 AI 策划（3 条计划），没有验证本次语义选镜的真实模型输出；自动录屏、全长真实制片复验仍未完成。
+- 测试：review-film 101 项通过（新增语义相关 21 项）；模型调用测试使用 fake `withAgent`/`session/event`。
+- **真实 LWB 语义选镜验证**：在 01:48 重建后的应用中，给新建 episode 保存 2 章 4 句短稿并上传合成 `sample.mp4`，点击「AI 语义选镜」。真实 `LWB 模型服务 · DeepSeek V4.1 Flash` 返回并通过校验后保存了 `storyboard.suggestion.json`：`source=model`、`status=suggested`、2 章 2 镜、1 条诊断、baseRevision 3；2 镜 confidence 均为 low。`storyboard.json` 保持 `{"shots": []}` 未变，建议未自动采用（采用/忽略按钮尚未在 UI 点击；屏幕随后锁定，UI 验收暂停）。这验证了真实模型 → 严格校验 → 建议文件 → 用户确认前的边界；自动录屏、全长真实制片复验仍未完成。
 - 依赖：review-film `peerDependencies` 增加 `@deepseek-ai/dsh-llm@0.2.2-rc.5`（与 auto-publish / spoken-video 一致），当前链接已准备；fresh checkout 需 `node scripts/prepare-pack-links.mjs`。
