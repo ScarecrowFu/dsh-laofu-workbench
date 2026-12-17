@@ -416,22 +416,50 @@ window.__ModuleLoader__.load({
           row.voice ? h('button', { className: 'rf-button', type: 'button', disabled: busy || uploading, onClick: () => onDelete(row.stableId) }, '删除') : null));
     }
 
-    function VoiceTab({ plan, voice, busy, uploadingId, onUpload, onDelete, onRefresh, account, onGenerate }) {
+    function VoiceTab({ plan, voice, busy, uploadingId, onUpload, onDelete, onRefresh, account, onGenerate, onSmoke, run, onCancel }) {
       const rows = (voice && voice.rows) || [];
       const complete = voice && voice.complete;
       const blocked = account && !account.authenticated;
+      const [smoke, setSmoke] = React.useState(null);
+      const [testing, setTesting] = React.useState(false);
+      const [smokeError, setSmokeError] = React.useState('');
+      const running = run && ['queued', 'running', 'cancelling'].includes(run.status)
+        && (run.kind === 'voice' || run.kind === 'production');
+      const latest = running ? [...(run.progress || [])].reverse().find((item) => item.done !== undefined) : null;
+      const smokeTest = async () => {
+        setTesting(true);
+        setSmokeError('');
+        try {
+          setSmoke(await onSmoke());
+        } catch (cause) {
+          setSmokeError(cause.message);
+        } finally {
+          setTesting(false);
+        }
+      };
       return h('div', { className: 'rf-card' },
         h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
           h('h3', null, complete ? '声音 · 已就绪' : `声音 · ${voice ? voice.voiced : 0}/${plan.rows.length} 句`),
           h('div', { className: 'rf-actions' },
-            h('span', { className: 'rf-chip', 'data-tone': complete ? 'green' : 'orange' }, complete ? '全部有配音' : '还差配音'),
-            h('button', { className: 'rf-button', type: 'button', onClick: onRefresh }, '刷新'),
-            complete ? null : h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || blocked, onClick: onGenerate }, busy ? '生成中…' : '用 LWB 生成配音'))),
+            running
+              ? h(Chip, { tone: 'orange' }, latest ? `配音 ${latest.done}/${latest.total}` : `配音 ${run.phase}`)
+              : h('span', { className: 'rf-chip', 'data-tone': complete ? 'green' : 'orange' }, complete ? '全部有配音' : '还差配音'),
+            running
+              ? h('button', { className: 'rf-button', type: 'button', onClick: onCancel }, '取消')
+              : h('button', { className: 'rf-button', type: 'button', onClick: onRefresh }, '刷新'),
+            complete || running ? null : h('button', { className: 'rf-button', type: 'button', disabled: testing || blocked, onClick: smokeTest }, testing ? '试配中…' : '试配一句'),
+            complete || running ? null : h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || blocked, onClick: onGenerate }, busy ? '生成中…' : '用 LWB 生成配音'))),
         account && !account.authenticated
           ? h('p', { className: 'rf-error' }, account.reason || '请先在设置里登录 LWB 账号，再用 LWB 生成配音。')
           : null,
         account && account.authenticated && !account.configured
           ? h('p', { className: 'rf-error' }, account.reason || 'LWB 配音服务暂不可用。')
+          : null,
+        smokeError ? h('p', { className: 'rf-error' }, smokeError) : null,
+        smoke
+          ? h('div', { className: 'rf-card', style: { background: 'var(--lwb-blue-soft)' } },
+            h('p', { className: 'rf-muted' }, `试配成功：第 1 句「${smoke.text}」· ${Number(smoke.duration).toFixed(2)} 秒`),
+            h('audio', { controls: true, src: `data:${smoke.mediaType};base64,${smoke.data}`, style: { width: '100%' } }))
           : null,
         h('p', { className: 'rf-muted' }, '逐句合成、按文字缓存，改一句只重配一句。下面的逐句上传只在你要用自己的录音时使用。'),
         rows.length === 0
@@ -1166,6 +1194,9 @@ window.__ModuleLoader__.load({
             },
             account: voiceAccount,
             onGenerate: generateVoice,
+            onSmoke: () => api('testVoice', { id: episodeId }),
+            run,
+            onCancel: cancelRun,
           });
         }
         return h(CutTab, {

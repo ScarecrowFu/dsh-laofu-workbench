@@ -417,6 +417,38 @@ export class ReviewFilmGateway extends LwbPackGateway {
     })
   }
 
+  /** Synthesize the first sentence only: a cheap way to verify login and billing. */
+  testVoice(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const project = await this.store.readProject(request?.id)
+      const plan = planProject(project)
+      if (!plan.rows.length) throw new AssetError('还没有句子，先保存口播稿。', 'TTS_INPUT')
+      const service = await this.ttsService()
+      const dir = join(project.dir, 'voice', '.smoke')
+      const row = plan.rows[0]
+      const result = await synthesizeVoiceover({
+        service,
+        fetchImpl: this.scope.fetch,
+        rows: [row],
+        voice: { source: 'system', rate: 1, volume: 1, pitch: 1 },
+        voiceDir: dir,
+        cacheDir: join(project.dir, 'voice', 'tts'),
+        signal: this.scope.signal,
+        pollMs: 1000,
+      })
+      if (result.errors.length > 0) throw new AssetError(result.errors[0].message, 'TTS_FAILED')
+      const bytes = await readFile(join(dir, `${row.stableId}.wav`))
+      return {
+        stableId: row.stableId,
+        text: row.sub,
+        duration: result.results[0].duration,
+        mediaType: 'audio/wav',
+        data: bytes.toString('base64'),
+      }
+    })
+  }
+
   startVoiceover(request) {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
@@ -734,6 +766,7 @@ const remotes = declareRemotes(ReviewFilmGateway.prototype, [
   'approveChapter',
   'approveAll',
   'discardProposal',
+  'testVoice',
   'startVoiceover',
   'continueProduction',
   'uploadVoice',
