@@ -230,9 +230,16 @@ function shotHtml(segment, index) {
   return { html, meta }
 }
 
+/** Resolve a named in-point: an explicit mark wins over an automatic candidate. */
+export function resolveMark(info, mark) {
+  if (typeof mark !== 'string') return mark ?? 0
+  const marks = { ...(info?.autoMarks ?? {}), ...(info?.marks ?? {}) }
+  return marks[mark]
+}
+
 /** Create one trimmed clip for a shot segment; skip when the fingerprint is unchanged. */
 async function cutClip({ sourcePath, info, src, duration, dest, size, signal }) {
-  const start = typeof src.in === 'string' ? info.marks?.[src.in] : (src.in ?? 0)
+  const start = resolveMark(info, src.in)
   if (start === undefined) throw new SceneError(`素材标记不存在：${src.in}`, 'SCENE_MARK')
   const rate = Number(src.rate ?? 1)
   if (!(start >= 0 && rate >= 0.1 && rate <= 12)) throw new SceneError('入点或倍速错误', 'SCENE_CUT')

@@ -119,8 +119,8 @@ export function planProject(input = {}) {
       evidenceIssues ? '事实表有错误' : !hasRuns && !hasAssets ? '还没有事实或素材' : `${Object.keys(factsSource.runs ?? {}).length} 组数字 · ${Object.keys(assets).length} 个素材`),
     stage('storyboard', storyboardIssues ? 'issues' : shots.length === 0 ? 'empty' : 'ready',
       storyboardIssues ? '分镜有错误' : shots.length === 0 ? '还没有镜头' : `${shots.length} 个镜头`),
-    stage('voice', 'empty', 'M3 接入：逐句配音与词时间'),
-    stage('cut', 'empty', 'M2 接入：逐章渲染、混音与验收'),
+    stage('voice', 'empty', '还没有配音'),
+    stage('cut', 'empty', '还未出片'),
   ]
 
   const firstOpen = stages.find((item) => item.state !== 'ready')

@@ -9,9 +9,12 @@ import {
 import { auditLibrary, importLibrary, readCatalog } from './engine/library.mjs'
 import { analyzeEpisodeAssets } from './engine/analyze.mjs'
 import { buildEpisodeScenes, hyperframes } from './engine/scene-compiler.mjs'
+import { buildStoryboardDraft } from './engine/draft.mjs'
+import { synthesizeVoiceover } from './engine/tts.mjs'
+import { validateStoryboard } from './engine/storyboard.mjs'
 import { renderEpisode } from './engine/render.mjs'
 import { verifyFinal } from './engine/verify.mjs'
-import { parseWav } from './engine/timeline.mjs'
+import { buildVoiceTimeline, parseWav } from './engine/timeline.mjs'
 import { buildCovers as runCovers, readCover as runReadCover } from './engine/cover.mjs'
 import { archiveEpisode as runArchive, checkArchive as runCheckArchive } from './engine/archive.mjs'
 
@@ -68,7 +71,12 @@ export class ReviewFilmGateway extends LwbPackGateway {
       this.store.assertWorkspace(context)
       const project = await this.store.getEpisode(request?.id)
       const entry = this.store.entries().find((item) => item.id === request.id)
-      return { ...project, delivery: entry?.delivery ?? null, plan: await this.planFor(request.id) }
+      return {
+        ...project,
+        delivery: entry?.delivery ?? null,
+        proposal: await this.store.readProposal(request.id),
+        plan: await this.planFor(request.id),
+      }
     })
   }
 
@@ -326,49 +334,196 @@ export class ReviewFilmGateway extends LwbPackGateway {
     })
   }
 
+  voiceAccount() {
+    return this.scope.request(async () => {
+      const status = await this.scope.account.status('tts')
+      return {
+        authenticated: Boolean(status?.authenticated),
+        configured: Boolean(status?.configured),
+        reason: status?.reason ?? null,
+        points: null,
+      }
+    })
+  }
+
+  /** Analyze materials, build the deterministic draft, and stop for review. */
+  startDraft(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      if (this.runs.active(id)) throw new AssetError('这一期已经有任务在跑。', 'RUN_BUSY')
+      return this.runs.start('draft', id, async ({ signal, progress }) => {
+        const project = await this.store.readProject(id)
+        const plan = planProject(project)
+        if (!plan.rows.length) throw new AssetError('先保存口播稿，再开始制作。', 'DRAFT_NO_SCRIPT')
+        progress({ phase: 'analyze', label: '分析素材与打点' })
+        const { media } = await analyzeEpisodeAssets({ episodeDir: project.dir, assets: project.assets ?? {}, signal })
+        if (!Object.keys(media).length) throw new AssetError('还没有可用素材，请先上传。', 'DRAFT_NO_ASSET')
+        progress({ phase: 'draft', label: '生成分镜草案' })
+        const proposal = buildStoryboardDraft({
+          rows: plan.rows,
+          chapters: plan.chapters,
+          media,
+          episode: project.episode,
+        })
+        const check = validateStoryboard({ shots: proposal.shots }, { rows: plan.rows, assets: project.assets ?? {} })
+        const errors = check.diagnostics.filter((item) => item.level === 'error')
+        if (errors.length) throw new AssetError(`草案未通过校验：${errors[0].message}`, 'DRAFT_INVALID')
+        await this.store.saveProposal(id, proposal)
+        return { proposal }
+      })
+    })
+  }
+
+  proposal(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      return this.store.readProposal(request?.id)
+    })
+  }
+
+  async approveChapter(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const { episode, proposal } = await this.store.approveProposalChapter(
+        request?.id, request?.chapterIndex, request?.expectedRevision,
+      )
+      return { episode, proposal, plan: await this.planFor(request.id) }
+    })
+  }
+
+  async approveAll(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const { episode, proposal } = await this.store.approveAllProposal(request?.id, request?.expectedRevision)
+      return { episode, proposal, plan: await this.planFor(request.id) }
+    })
+  }
+
+  async discardProposal(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      await this.store.discardProposal(request?.id)
+      return { plan: await this.planFor(request.id) }
+    })
+  }
+
+  startVoiceover(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      if (this.runs.active(id)) throw new AssetError('这一期已经有任务在跑。', 'RUN_BUSY')
+      return this.runs.start('voice', id, ({ signal, progress }) => this.synthesizeProject(id, { signal, progress }))
+    })
+  }
+
+  /** One click after the storyboard is approved: voice (if missing) then cut. */
+  continueProduction(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      if (this.runs.active(id)) throw new AssetError('这一期已经有任务在跑。', 'RUN_BUSY')
+      return this.runs.start('production', id, async ({ signal, progress }) => {
+        const project = await this.store.readProject(id)
+        const plan = planProject(project)
+        if (!plan.shots.length) throw new AssetError('分镜还没有确认。', 'PRODUCTION_NO_STORYBOARD')
+        let missing = 0
+        for (const row of plan.rows) {
+          const present = await stat(join(project.dir, 'voice', `${row.stableId}.wav`)).then(() => true, () => false)
+          if (!present) missing += 1
+        }
+        if (missing > 0) {
+          progress({ phase: 'voice', label: '生成配音', missing })
+          const voice = await this.synthesizeProject(id, { signal, progress })
+          if (voice.errors.length > 0) {
+            throw new AssetError(`还有 ${voice.errors.length} 句配音失败：${voice.errors[0].message}`, 'VOICE_FAILED')
+          }
+        }
+        return this.produceProject(id, { signal, progress })
+      })
+    })
+  }
+
   produce(request) {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const id = request?.id
       if (this.runs.active(id)) throw new AssetError('这一期已经有任务在跑。', 'RUN_BUSY')
-      return this.runs.start('produce', id, async ({ signal, progress }) => {
-        const project = await this.store.readProject(id)
-        progress({ phase: 'analyze', label: '分析素材' })
-        const { assetInfo } = await analyzeEpisodeAssets({ episodeDir: project.dir, assets: project.assets, signal })
-        progress({ phase: 'build', label: '编译分镜' })
-        const built = await buildEpisodeScenes({
-          episodeDir: project.dir,
-          episode: project.episode,
-          scriptText: project.script,
-          factsSource: project.facts ?? {},
-          assets: project.assets ?? {},
-          storyboard: project.storyboard ?? { shots: [] },
-          assetInfo,
-          signal,
-          onProgress: (update) => progress({ phase: 'build', ...update }),
-        })
-        progress({ phase: 'render', label: '逐章渲染' })
-        const render = await renderEpisode({ episodeDir: project.dir, signal, onProgress: (update) => progress(update) })
-        progress({ phase: 'verify', label: '技术验收' })
-        const report = await verifyFinal({ episodeDir: project.dir, signal })
-        await this.store.updateDelivery(id, {
-          verifiedAt: new Date().toISOString(),
-          pass: report.pass,
-          duration: report.duration,
-          sha256: report.sha256,
-        })
-        return {
-          pass: report.pass,
-          duration: report.duration,
-          frames: render.frames,
-          lufs: report.integrated_lufs,
-          peak: report.true_peak_dbfs,
-          black: report.black_frames_at,
-          still: report.static_stretches_over_2s,
-          chapters: built.scenes.length,
-        }
-      })
+      return this.runs.start('produce', id, ({ signal, progress }) => this.produceProject(id, { signal, progress }))
     })
+  }
+
+  async ttsService() {
+    const status = await this.scope.account.status('tts')
+    if (!status?.authenticated) throw new AssetError(status?.reason || '请先登录 LWB 账号。', 'TTS_ACCOUNT')
+    if (!status?.configured) throw new AssetError(status?.reason || 'LWB 配音服务暂不可用。', 'TTS_UNAVAILABLE')
+    return this.scope.account.open('tts')
+  }
+
+  async synthesizeProject(id, { signal, progress }) {
+    const project = await this.store.readProject(id)
+    const plan = planProject(project)
+    if (!plan.shots.length) throw new AssetError('分镜还没有确认。', 'PRODUCTION_NO_STORYBOARD')
+    const service = await this.ttsService()
+    progress({ phase: 'voice', label: '生成配音', done: 0, total: plan.rows.length })
+    const result = await synthesizeVoiceover({
+      service,
+      fetchImpl: this.scope.fetch,
+      rows: plan.rows,
+      voice: { source: 'system', rate: 1, volume: 1, pitch: 1 },
+      voiceDir: join(project.dir, 'voice'),
+      cacheDir: join(project.dir, 'voice', 'tts'),
+      signal,
+      onProgress: (update) => progress({ phase: 'voice', ...update }),
+    })
+    if (result.errors.length > 0) {
+      return { ...result, timeline: null }
+    }
+    const timeline = await buildVoiceTimeline({
+      episodeDir: project.dir,
+      rows: plan.rows,
+      episode: project.episode,
+      signal,
+    })
+    return { ...result, timeline }
+  }
+
+  async produceProject(id, { signal, progress }) {
+    const project = await this.store.readProject(id)
+    progress({ phase: 'analyze', label: '分析素材' })
+    const { assetInfo } = await analyzeEpisodeAssets({ episodeDir: project.dir, assets: project.assets, signal })
+    progress({ phase: 'build', label: '编译分镜' })
+    const built = await buildEpisodeScenes({
+      episodeDir: project.dir,
+      episode: project.episode,
+      scriptText: project.script,
+      factsSource: project.facts ?? {},
+      assets: project.assets ?? {},
+      storyboard: project.storyboard ?? { shots: [] },
+      assetInfo,
+      signal,
+      onProgress: (update) => progress({ phase: 'build', ...update }),
+    })
+    progress({ phase: 'render', label: '逐章渲染' })
+    const render = await renderEpisode({ episodeDir: project.dir, signal, onProgress: (update) => progress(update) })
+    progress({ phase: 'verify', label: '技术验收' })
+    const report = await verifyFinal({ episodeDir: project.dir, signal })
+    await this.store.updateDelivery(id, {
+      verifiedAt: new Date().toISOString(),
+      pass: report.pass,
+      duration: report.duration,
+      sha256: report.sha256,
+    })
+    return {
+      pass: report.pass,
+      duration: report.duration,
+      frames: render.frames,
+      lufs: report.integrated_lufs,
+      peak: report.true_peak_dbfs,
+      black: report.black_frames_at,
+      still: report.static_stretches_over_2s,
+      chapters: built.scenes.length,
+    }
   }
 
   previewChapter(request) {
@@ -560,6 +715,14 @@ const remotes = declareRemotes(ReviewFilmGateway.prototype, [
   'library',
   'checkEnvironment',
   'voiceStatus',
+  'voiceAccount',
+  'startDraft',
+  'proposal',
+  'approveChapter',
+  'approveAll',
+  'discardProposal',
+  'startVoiceover',
+  'continueProduction',
   'uploadVoice',
   'deleteVoice',
   'produce',

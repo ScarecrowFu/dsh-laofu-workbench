@@ -9,6 +9,7 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { extname, join, relative, resolve, sep } from 'node:path'
 import { AssetError, contactSheet, probeMedia, sha256File } from './assets.mjs'
+import { autoMarksFor } from './automarks.mjs'
 
 function inside(root, target) {
   const rel = relative(root, target)
@@ -41,6 +42,7 @@ export async function analyzeEpisodeAssets({ episodeDir, assets, signal, onProgr
     }
     let digest
     let info
+    let autoMarks = {}
     try {
       const fileStat = await stat(file)
       item.mtimeMs = fileStat.mtimeMs
@@ -53,6 +55,9 @@ export async function analyzeEpisodeAssets({ episodeDir, assets, signal, onProgr
         digest = await sha256File(file)
         info = await probeMedia(file, { signal })
       }
+      autoMarks = info.kind === 'video'
+        ? (previous && previous.sha256 === digest && previous.autoMarks ? previous.autoMarks : await autoMarksFor(file, info, { signal, max: 40 }).catch(() => ({})))
+        : {}
     } catch (error) {
       media[alias] = { ...item, error: error instanceof AssetError ? error.message : String(error?.message ?? error) }
       continue
@@ -77,7 +82,7 @@ export async function analyzeEpisodeAssets({ episodeDir, assets, signal, onProgr
     try {
       thumb = `data:image/jpeg;base64,${(await readFile(thumbPath)).toString('base64')}`
     } catch { /* thumbnail is a convenience */ }
-    const record = { ...item, ...info, sha256: digest, marks: item.marks ?? {} }
+    const record = { ...item, ...info, sha256: digest, marks: item.marks ?? {}, autoMarks }
     assetInfo[alias] = record
     media[alias] = { ...record, thumb }
   }

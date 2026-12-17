@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { SerialQueue, writeAtomic, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 
@@ -283,6 +283,67 @@ export default class ReviewFilmStore {
   }
 
   /** Record the last successful cut so the episode list can say "已出片". */
+  /** A storyboard draft awaiting review; kept apart from the approved file. */
+  async saveProposal(id, proposal) {
+    return this.writes.run('review-film:store', async () => {
+      const dir = this.#directory(id)
+      await writeJsonAtomic(join(dir, 'storyboard.proposal.json'), proposal)
+      return proposal
+    })
+  }
+
+  async readProposal(id) {
+    return readJsonOrNull(join(this.#directory(id), 'storyboard.proposal.json'))
+  }
+
+  /**
+   * Approve one chapter. The approved storyboard is only written once every
+   * chapter is approved: a half-approved film would fail validation and look
+   * like corruption to the rest of the pipeline.
+   */
+  async approveProposalChapter(id, chapterIndex, expectedRevision) {
+    let outcome = null
+    const episode = await this.#mutate(id, expectedRevision, async (dir, record) => {
+      const proposal = await readJsonOrNull(join(dir, 'storyboard.proposal.json'))
+      if (!proposal) throw new ReviewFilmStoreError('还没有分镜提案，请先生成提案。', 'PROPOSAL_MISSING')
+      const chapter = Number(chapterIndex)
+      if (!Number.isInteger(chapter) || !proposal.chapters.some((item) => item.index === chapter)) {
+        throw new ReviewFilmStoreError('没有这一章。', 'PROPOSAL_CHAPTER')
+      }
+      proposal.approvedChapters = [...new Set([...(proposal.approvedChapters ?? []), chapter])].sort((left, right) => left - right)
+      if (proposal.approvedChapters.length === proposal.chapters.length) {
+        await writeJsonAtomic(join(dir, 'storyboard.json'), { shots: proposal.shots })
+        proposal.status = 'approved'
+      }
+      await writeJsonAtomic(join(dir, 'storyboard.proposal.json'), proposal)
+      outcome = proposal
+      return record
+    })
+    return { episode, proposal: outcome }
+  }
+
+  async approveAllProposal(id, expectedRevision) {
+    let outcome = null
+    const episode = await this.#mutate(id, expectedRevision, async (dir, record) => {
+      const proposal = await readJsonOrNull(join(dir, 'storyboard.proposal.json'))
+      if (!proposal) throw new ReviewFilmStoreError('还没有分镜提案，请先生成提案。', 'PROPOSAL_MISSING')
+      proposal.approvedChapters = proposal.chapters.map((item) => item.index)
+      proposal.status = 'approved'
+      await writeJsonAtomic(join(dir, 'storyboard.json'), { shots: proposal.shots })
+      await writeJsonAtomic(join(dir, 'storyboard.proposal.json'), proposal)
+      outcome = proposal
+      return record
+    })
+    return { episode, proposal: outcome }
+  }
+
+  async discardProposal(id) {
+    return this.writes.run('review-film:store', async () => {
+      await rm(join(this.#directory(id), 'storyboard.proposal.json'), { force: true })
+      return null
+    })
+  }
+
   async updateDelivery(id, delivery) {
     return this.writes.run('review-film:store', async () => {
       const entry = this.index.find((item) => item.id === id)
