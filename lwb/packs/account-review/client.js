@@ -461,7 +461,9 @@ window.__ModuleLoader__.load({
               ? existing.map((report) => h('li', { key: report.kind },
                 h('span', null, h('b', null, report.label), h('span', { className: 'ar-muted' }, ` · ${report.name} · ${bytesText(report.bytes)}`)),
                 h('button', { type: 'button', className: 'ar-button', onClick: () => openPackMenu('reports') }, '打开')))
-              : h('li', null, h('span', { className: 'ar-muted' }, '还没有报告。报告生成在 P1 接入。')))),
+              : h('li', null,
+                h('span', { className: 'ar-muted' }, '还没有报告。到「报告」里可以生成一份首次账号体检。'),
+                h('button', { type: 'button', className: 'ar-button', onClick: () => openPackMenu('reports') }, '去报告')))),
         warnings.length
           ? h('div', { className: 'ar-card' },
             h('h3', null, '数据健康'),
