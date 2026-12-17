@@ -9,6 +9,7 @@
 | 查信号模块各平台/来源的取数地址与字段 | [信号平台与来源获取手册](spoken-video-signal-sources.md) |
 | 使用 AI 竞技台（五子棋 / 中国象棋 / 狼人杀） | [AI 竞技台](ai-arena.md) |
 | 使用鱼池（养成陪伴、派活、记忆） | [鱼池](yuchi/README.md) |
+| 使用账号复盘（采集、报告、选题） | [账号复盘](account-review.md) |
 | 查模型博主测评的界面契约与当前口径 | [测评界面契约](model-review-ui-contract.md) |
 | 看一个已归档的能力包方案（存档） | [Vibe 音乐视频（已归档）](plans/2026-10-19-vibe-music-video-pack.md) |
 | 看正在实施的能力包方案 | [账号复盘](plans/2026-12-17-account-review-pack.md)、[多平台自动发布](plans/2026-12-17-auto-publish-pack.md) |

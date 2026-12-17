@@ -272,7 +272,7 @@ npm run snapshot:check                        # 比对 .build 与本地 main：�
 当前阶段发布便携版测试包，不需要安装器或管理员权限。缺少正式发行证书时，可构建未签名便携包：
 
 ```bash
-# 官方完整发行版：四个能力包都在本仓库，不需要私有 checkout
+# 官方完整发行版：五个能力包都在本仓库，不需要私有 checkout
 npm run package:desktop:official -- --unsigned --portable
 ```
 
@@ -337,7 +337,7 @@ npm run package:desktop:official
 
 归属由三处一起决定：源码所在仓库（决定许可证）、`editions.json`（决定随带范围）、`lwb-pack.json` 的 `access`（决定是否要求会员）。操作步骤、导入路径和失败后果见[能力包发行与归属](13-pack-release.md)。
 
-宿主不写死任何商业包 id，切换不需要改宿主代码；`community` 与 `commercial` 目前都随带四个公开包，`commercial` 是留给下一个商业包的插槽。当前没有要求会员的能力包。
+宿主不写死任何商业包 id，切换不需要改宿主代码；`community` 与 `commercial` 目前都随带五个公开包，`commercial` 是留给下一个商业包的插槽。当前没有要求会员的能力包。
 
 包数据按 id 存放在 `pack-state/workspaces/<id>/`，归属调整不影响已有数据。开发机上若 `lwb/local/current/packs.json` 还登记着旧的源码路径，用 `npm run pack:remove -- <id>` 清掉，让市场重新发现。
 
