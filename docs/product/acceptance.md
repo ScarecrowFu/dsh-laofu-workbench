@@ -152,3 +152,12 @@
 对隔离 scratch 的 6 个主要页面做了 390×844 巡检：账号复盘「复盘 / 数据 / 报告 / 选题」、多平台自动发布「发布 / 账号」。逐页读取 `documentElement.scrollWidth` 与 `innerWidth`，均相等（390），无 pageerror；1380 宽导航后才切窄屏逐页量。账号复盘的「设置」与全局 DSH 设置侧栏同名，本次巡检没有用同名 aria-label 强行点它，未声称覆盖。
 
 巡检同时修正了账号复盘首页的一处过期文案（`726c7c2`）：没有报告时原来写「报告生成在 P1 接入」，现在改为「还没有报告。到「报告」里可以生成一份首次账号体检。」并加「去报告」按钮；真实 scratch UI 点击后进入报告页并看到「生成首次体检」，390×844 无溢出、无 pageerror。未生成或改写任何报告，只打开入口。
+
+
+## 真实会话成功准备发布草稿（合成成片）· 2026-12-17 01:15
+
+在隔离 `.tooling/model-session-draft` 根里，用 `SpokenVideoProjectStore` 创建了一条**合成**已质检成片「发布草稿会话样片（合成）」（completedStages 到 `qc`/`packaging`，1 KB 占位 mp4；不是真实视频），再启动 mock LLM 与隔离 Host。加载 auto-publish、spoken-video 后，`lwbPacks/studio` 出现 `type=video`、状态「成片已质检」的一条成片；此时 auto-publish overview 为 tasks=3、runs=0。
+
+- 真实 `session/create`→`selectModel`→`prompt` 的普通会话被脚本化模型端点引导调用 `auto_publish_prepare_draft`，参数为 `{"instruction":"把《发布草稿会话样片（合成）》发到B站，立即发布"}`。
+- 工具返回 `status=draft_ready`，video 来源为 spoken-video 的该合成样片，创建了 B站、立即提交的发布草稿（`batch=null`，blockers 提示「B站 缺 4:3 封面」）；overview 变为 tasks=4、runs=0。**没有新建 run、没有上传、没有提交**，草稿仍需人在页面补封面/确认。
+- 这验证了“工作室成片 → 普通会话工具 → 发布草稿”的跨包路径，也补齐了上一节 `prepare_draft` 在空工作室 `no_video` 之外的成功分支。**模型仍是脚本化 mock，不是真实模型判断**；样片是合成占位文件，不能用于真实发布；没有验证自然语言提示下模型是否自觉选对工具。
