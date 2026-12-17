@@ -407,6 +407,7 @@ window.__ModuleLoader__.load({
       const [folder, setFolder] = React.useState('');
       const [showFolder, setShowFolder] = React.useState(false);
       const [viewRun, setViewRun] = React.useState(null);
+      const [recheckingPending, setRecheckingPending] = React.useState(false);
       const coverInput = React.useRef(null);
       const videoInput = React.useRef(null);
       const [editingCover, setEditingCover] = React.useState(null);
@@ -454,6 +455,12 @@ window.__ModuleLoader__.load({
       const live = query.value?.activeBatch || runs.find((run) => ACTIVE.has(run.status));
       const failed = runs.filter((run) => run.status === 'failed');
       const batch = query.value?.batch || null;
+      const recheckable = runs.filter((run) => {
+        const view = run.receiptView;
+        return view?.canVerify === true &&
+          ['bilibili', 'douyin', 'kuaishou', 'xiaohongshu'].includes(run.platform) &&
+          ['unverified', 'submitted', 'reviewing', 'scheduled'].includes(view.state);
+      });
       const batchNotice = batch && batch.state !== 'running' && batch.state !== 'completed'
         ? ({ interrupted: '上一批发布在本地服务退出时中断。已完成的回执和待核实的记录都保留了；没有开始的平台不会自动执行，请重新核对后再开始。',
             stopped: '上一批已经停止后续平台。已经提交或待核实的作品不会因此被撤销，请以回执为准。',
@@ -464,6 +471,16 @@ window.__ModuleLoader__.load({
         setDraft({ ...draft, ...next, ...(next.copy || next.video ? { adapt: { at: null, notes: {} } } : {}) });
       };
       const patchPlatform = (platform, next) => patch({ platforms: { ...draft.platforms, [platform]: { ...(draft.platforms?.[platform] || {}), ...next } } });
+
+      const recheckPending = async () => {
+        setRecheckingPending(true); setError(''); setNote('');
+        try {
+          const result = await api('recheckPending', { taskId: draft.id });
+          setNote(`已只读复查 ${result.tried} 条待核实回执${result.failed ? `，${result.failed} 条没有确认` : ''}${result.remaining ? `，还有 ${result.remaining} 条未轮询` : ''}。复查不会上传、填表或提交。`);
+          await query.reload(); onChanged?.();
+        } catch (cause) { setError(errorText(cause)); }
+        setRecheckingPending(false);
+      };
 
       const save = async () => {
         setSaving('save'); setError('');
@@ -716,7 +733,13 @@ window.__ModuleLoader__.load({
           })) : null;
 
       const stepRuns = (live || runs.length > 0)
-        ? h(Step, { key: 'runs', index: null, title: '这次发布', hint: live ? '正在发，别关工作台' : '每个平台请以实际回执为准' },
+        ? h(Step, {
+          key: 'runs', index: null, title: '这次发布', hint: live ? '正在发，别关工作台' : '每个平台请以实际回执为准',
+          action: recheckable.length
+            ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: recheckingPending, onClick: () => void recheckPending() },
+              recheckingPending ? '正在复查…' : `复查待核实（${recheckable.length}）`)
+            : null,
+        },
           h('div', { style: { display: 'grid', gap: 8 } }, runs.map((run) => h('div', { key: run.id, className: 'ap-card', 'data-tone': runTone(run) },
             h(PlatformMark, { platform: run.platform }),
             h('div', { className: 'ap-main' },

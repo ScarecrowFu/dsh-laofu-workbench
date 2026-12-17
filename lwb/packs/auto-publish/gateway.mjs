@@ -612,11 +612,46 @@ export class AutoPublishGateway extends LwbPackGateway {
       return { run: withReceiptView(result.run, nowMs()), verify: result.verify || null }
     })
   }
+
+  /** Recheck the eligible receipts of one task, one run at a time. */
+  async recheckPending(request) {
+    return this.ctx.autoPublishScope.request(async () => {
+      const taskId = text(request?.taskId || request?.id, '任务标识')
+      const now = nowMs()
+      const runs = (await this.ctx.autoPublishRuns.list({ taskId, limit: 200 })).map(run => withReceiptView(run, now))
+      const candidates = runs.filter(run => {
+        if (['queued', 'running', 'checkpoint'].includes(run.status)) return false
+        const view = run.receiptView
+        if (!view || view.canVerify !== true) return false
+        if (!['unverified', 'submitted', 'reviewing', 'scheduled'].includes(view.state)) return false
+        return this.ctx.autoPublishRecheck.supports(run.platform)
+      })
+      const eligible = candidates.slice(0, 8)
+      const checked = []
+      for (const run of eligible) {
+        try {
+          const result = await this.ctx.autoPublishRecheck.recheck(run.id)
+          const verify = result.verify || {}
+          checked.push({
+            runId: run.id, platform: run.platform, ok: verify.ok !== false,
+            state: verify.state || null, label: verify.label || null, message: verify.message || '',
+          })
+        } catch (error) {
+          checked.push({ runId: run.id, platform: run.platform, ok: false, error: error?.message || String(error) })
+        }
+      }
+      return {
+        taskId, tried: eligible.length, checked,
+        failed: checked.filter(item => !item.ok).length,
+        remaining: Math.max(0, candidates.length - eligible.length),
+      }
+    })
+  }
 }
 
 const remotes = declareRemotes(AutoPublishGateway.prototype, [
   'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'deleteTask', 'fillFromFolder', 'adaptTask',
-  'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'recheckReceipt', 'checkIdentity',
+  'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'recheckReceipt', 'recheckPending', 'checkIdentity',
   'accounts', 'saveAccounts', 'browserStatus',
 ])
 

@@ -215,3 +215,57 @@ test('the recheckReceipt RPC calls the rechecker and wraps the saved run in a re
   assert.equal(value.verify.ok, true)
   await assert.rejects(gateway.recheckReceipt({}), /记录标识不能为空/u)
 })
+
+test('a second recheck of the same run is refused while the first one is reading', async t => {
+  const env = await setup(t)
+  const original = env.rechecker.spawn
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  env.rechecker.spawn = async (args) => { await gate; return original(args) }
+  const first = env.rechecker.recheck(env.run.id)
+  await assert.rejects(env.rechecker.recheck(env.run.id), /正在复查/u)
+  release()
+  assert.equal((await first).verify.ok, true)
+  await env.rechecker.recheck(env.run.id)
+  assert.equal(env.calls.length, 2)
+})
+
+test('recheckPending checks only eligible task runs, one at a time, and continues after a failure', async () => {
+  const now = new Date().toISOString()
+  const base = (id, platform, extra = {}) => ({
+    id, taskId: 'task-1', platform, status: 'unverified', mode: 'now', possibleSubmission: true,
+    createdAt: now, updatedAt: now, result: { title: '旧标题' }, extras: [], authorization: {},
+    receipt: { state: 'unverified', evidence: 'none', source: 'driver', observedAt: now, extras: [] },
+    ...extra,
+  })
+  const runs = [
+    base('r1', 'bilibili'),
+    base('r2', 'douyin', { status: 'running', receipt: null }),
+    base('r3', 'kuaishou', { status: 'succeeded', receipt: { state: 'published', evidence: 'platform', source: 'driver', observedAt: now, extras: [] } }),
+    base('r4', 'xiaohongshu'),
+    base('r5', 'wechat'),
+    base('r6', 'douyin'),
+  ]
+  const calls = []
+  const gateway = Object.assign(Object.create(AutoPublishGateway.prototype), {
+    ctx: {
+      autoPublishScope: { request: (operation) => operation() },
+      autoPublishRuns: { list: async () => runs },
+      autoPublishRecheck: {
+        supports: platform => ['bilibili', 'douyin', 'kuaishou', 'xiaohongshu'].includes(platform),
+        recheck: async (id) => {
+          calls.push(id)
+          if (id === 'r4') throw new Error('复查失败')
+          return { verify: { ok: true, state: 'submitted', label: '已提交，未公开', message: 'ok' } }
+        },
+      },
+    },
+  })
+  const result = await gateway.recheckPending({ taskId: 'task-1' })
+  assert.deepEqual(calls, ['r1', 'r4', 'r6'])
+  assert.equal(result.tried, 3)
+  assert.equal(result.failed, 1)
+  assert.equal(result.remaining, 0)
+  assert.equal(result.checked.find(item => item.runId === 'r4').ok, false)
+  assert.equal(result.checked.find(item => item.runId === 'r1').state, 'submitted')
+})

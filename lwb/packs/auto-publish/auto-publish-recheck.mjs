@@ -74,6 +74,7 @@ export class ReceiptRechecker {
     this.spawn = spawn
     this.now = now
     this.timeoutMs = timeoutMs
+    this.inFlight = new Map()
   }
 
   supports(platform) {
@@ -86,6 +87,13 @@ export class ReceiptRechecker {
    * not run or produced no usable evidence.
    */
   async recheck(runId) {
+    if (this.inFlight.has(runId)) throw new Error('这条回执正在复查，请稍等。')
+    const pending = this.#doRecheck(runId)
+    this.inFlight.set(runId, pending)
+    try { return await pending } finally { this.inFlight.delete(runId) }
+  }
+
+  async #doRecheck(runId) {
     const run = await this.runs.get(runId, { refresh: true })
     if (['queued', 'running', 'checkpoint'].includes(run.status)) {
       throw new Error('这条发布还在进行中，等它结束或停止后再复查。')
