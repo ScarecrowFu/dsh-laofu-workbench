@@ -1,16 +1,17 @@
 /** Keyless session acceptance: a real DSH session reaches auto-publish tools through a scripted model endpoint. */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startMockLlmServer } from '../../vendor/deepseek-harness/packages/test-support/llm-mock-server/lib/index.js'
+import { SpokenVideoProjectStore } from '../../lwb/packs/spoken-video/spoken-video-store.mjs'
 
 const home = await realpath(await mkdtemp(join(tmpdir(), 'lwb-session-acceptance-')))
-const mock = await startMockLlmServer({
+let mock = await startMockLlmServer({
   port: 0,
   apiKey: 'session-smoke-key',
   sequence: ['tool_call_success', 'success'],
@@ -27,6 +28,56 @@ async function stop() {
   child.kill('SIGTERM')
   const timer = setTimeout(() => child.kill('SIGKILL'), 10_000)
   try { await done } finally { clearTimeout(timer) }
+}
+
+/** Seed one synthetic QC-passed spoken-video project; it is a tiny placeholder, never a real video. */
+async function seedCompletedVideo(cwd) {
+  await mkdir(cwd, { recursive: true })
+  const store = new SpokenVideoProjectStore()
+  const agent = { session: { header: { cwd } } }
+  let project = await store.create(agent, { title: '发布草稿会话样片（合成）' })
+  const request = (item, stage, payload) => ({
+    projectId: item.id, expectedRevision: item.revision, stage, payload,
+    idempotencyKey: `session-smoke-${stage}-0001`,
+  })
+  for (const [stage, payload] of [
+    ['signals', { source: 'manual', text: '本地发布草稿链路验证用样片。' }],
+    ['topic', { title: '发布草稿会话样片（合成）', angle: '本机合成样片，不是真实内容。' }],
+    ['script', { body: '这是一段仅用于本地发布草稿链路验证的合成稿件。' }],
+    ['voiceover', { notes: '合成样片，无真实配音。' }],
+    ['subtitles', { srt: '1\n00:00:00,000 --> 00:00:01,000\n合成样片。' }],
+  ]) {
+    project = (await store.commit(agent, request(project, stage, payload))).project
+    if (stage === 'script') project = await store.approveScript(agent, { projectId: project.id })
+  }
+  project = (await store.commitProduced(agent, {
+    projectId: project.id, expectedRevision: project.revision, stage: 'video',
+    idempotencyKey: 'session-smoke-video-0001', source: 'spoken-video/local-ffmpeg',
+    payload: {
+      mode: 'local-ffmpeg', renderer: 'local-ffmpeg', visualBrief: '合成链路验证样片。',
+      sourceAudioFile: 'media/voiceovers/voice.wav', sourceSubtitleFile: 'media/subtitles/current.srt',
+      video: { file: 'media/videos/video.mp4', mediaType: 'video/mp4', bytes: 1024, durationSeconds: 1, width: 1080, height: 1920, fps: 30, hasAudio: true },
+    },
+  })).project
+  project = (await store.commitProduced(agent, {
+    projectId: project.id, expectedRevision: project.revision, stage: 'qc',
+    idempotencyKey: 'session-smoke-qc-0001', source: 'spoken-video/ffprobe',
+    payload: { mode: 'automatic', reportFile: 'media/qc/video.json', passed: true, technical: { passed: true, issues: [], warnings: [], video: {}, audio: {}, subtitles: { cueCount: 1 } } },
+  })).project
+  project = (await store.commitProduced(agent, {
+    projectId: project.id, expectedRevision: project.revision, stage: 'packaging',
+    idempotencyKey: 'session-smoke-packaging-0001', source: 'spoken-video/publish-agent',
+    payload: {
+      mode: 'agent', taskId: '11111111-1111-4111-8111-111111111111',
+      content: { title: '发布草稿会话样片（合成）', copy: '本地发布草稿链路验证用样片。', description: '仅用于本机链路验证的合成样片。', tags: ['合成测试'] },
+      prompts: { landscape: '合成测试', portrait: '合成测试', negative: '无' }, covers: {}, imageProvider: null,
+      coverErrors: {}, generatedAt: '2026-12-17T00:00:00.000Z',
+    },
+  })).project
+  const dir = join(cwd, 'data', 'projects', project.id)
+  await mkdir(join(dir, 'media', 'videos'), { recursive: true })
+  await writeFile(join(dir, 'media', 'videos', 'video.mp4'), Buffer.alloc(1024, 0))
+  return { id: project.id, title: project.title, version: project.revision }
 }
 
 try {
@@ -75,6 +126,39 @@ try {
     const { result } = await response.json()
     assert.equal(result.ok, true, `${method}: ${result.error?.message}`)
     return result.value
+  }
+
+  const runSession = async ({ requestId, prompt, successText }) => {
+    const created = await rpc('session/create', { request: { cwd: process.cwd() } })
+    assert.ok(created.sessionId, 'session/create should return a session id')
+    const selected = await rpc('session/selectModel', {
+      request: { sessionId: created.sessionId, provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' },
+    })
+    assert.equal(selected.selected.model, 'deepseek-flash')
+    const accepted = await rpc('session/prompt', {
+      request: {
+        requestId, sessionId: created.sessionId, mode: 'queue',
+        content: [{ type: 'text', text: prompt }], clientTimeZone: 'Asia/Shanghai',
+      },
+    })
+    assert.equal(accepted.accepted, true)
+    let events = []
+    for (let attempt = 0; attempt < 150; attempt++) {
+      await delay(250)
+      const page = await rpc('session/page', { request: { address: { kind: 'session', sessionId: created.sessionId }, maxMessages: 60 } })
+      events = (page.records || []).map(row => row.event).filter(Boolean)
+      if (events.some(event => event.type === 'tool/result') && events.some(event => event.type === 'turn/end')) break
+    }
+    const call = events.find(event => event.type === 'tool/call')
+    const result = events.find(event => event.type === 'tool/result')
+    assert.ok(call, 'the session should record a tool call')
+    assert.ok(result, 'the session should record a tool result')
+    const body = JSON.parse(result.data.message.content.map(part => part.text || '').join(''))
+    const final = events.filter(event => event.type === 'assistant/message')
+      .map(event => event.data.message.content.filter(part => part.type === 'text').map(part => part.text).join(''))
+      .filter(Boolean).pop()
+    if (successText !== undefined) assert.equal(final, successText)
+    return { call, body, events }
   }
 
   const loaded = await rpc('lwbPacks/load', { request: { id: 'auto-publish' } })
@@ -126,7 +210,60 @@ try {
     assert.ok(visible.includes(name), `${name} should be offered to the session model`)
   }
   assert.equal(firstRequest.body.model, 'deepseek-flash')
-  console.log(`Session acceptance passed: ${visible.length} tools offered; auto_publish_list executed in a real DSH session with a scripted model endpoint.`)
+
+  // A second session reaches the same tool transport with a real cross-pack
+  // handoff: one synthetic QC-passed video becomes an unsubmitted draft.
+  const spoken = await rpc('lwbPacks/load', { request: { id: 'spoken-video' } })
+  assert.equal(spoken.status, 'loaded')
+  const sample = await seedCompletedVideo(join(home, 'pack-state', 'workspaces', 'spoken-video'))
+  const studio = await rpc('lwbPacks/studio')
+  assert.ok(
+    (studio.sources || []).some(source => (source.rows || []).some(row => row.type === 'video' && row.id === sample.id)),
+    'the seeded synthetic video should be a studio video candidate',
+  )
+  const mockPort = mock.port
+  await mock.close()
+  let rebound = false
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      mock = await startMockLlmServer({
+        port: mockPort,
+        apiKey: 'session-smoke-key',
+        sequence: ['tool_call_success', 'success'],
+        repeatLast: true,
+        toolName: 'auto_publish_prepare_draft',
+        toolArguments: JSON.stringify({ instruction: `把《${sample.title}》发到B站，立即发布` }),
+        successText: '发布草稿已准备好（脚本化模型响应）。',
+      })
+      rebound = true
+      break
+    } catch (error) {
+      if (attempt === 19) throw error
+      await delay(200)
+    }
+  }
+  assert.equal(rebound, true)
+  const beforeDraft = await rpc('autoPublish/overview')
+  const draftSession = await runSession({
+    requestId: 'session-smoke-2',
+    prompt: `请调用 auto_publish_prepare_draft，把《${sample.title}》发到B站，立即发布。`,
+    successText: '发布草稿已准备好（脚本化模型响应）。',
+  })
+  assert.equal(draftSession.call.data.name, 'auto_publish_prepare_draft')
+  assert.equal(draftSession.body.status, 'draft_ready')
+  assert.equal(draftSession.body.video?.from, 'spoken-video')
+  assert.ok(draftSession.body.taskId, 'draft_ready should name the created draft task')
+  const bilibili = (draftSession.body.platforms || []).find(row => row.platform === 'bilibili')
+  assert.equal(bilibili?.schedule?.mode, 'immediate')
+  assert.equal(draftSession.body.batch, null)
+  assert.ok((draftSession.body.blockers || []).some(line => line.includes('4:3')), 'the placeholder draft should still block on its missing cover')
+  const afterDraft = await rpc('autoPublish/overview')
+  assert.equal(afterDraft.tasks.length, beforeDraft.tasks.length + 1, 'exactly one draft task should be created')
+  assert.equal(afterDraft.runs.length, beforeDraft.runs.length, 'draft preparation must not create any run')
+  assert.equal(afterDraft.runs.length, 0)
+  const secondVisible = (mock.requests[0]?.body?.tools || []).map(tool => tool.name)
+  assert.ok(secondVisible.includes('auto_publish_prepare_draft'))
+  console.log(`Session acceptance passed: ${visible.length} tools offered; list and draft-ready prepare_draft executed in real DSH sessions with a scripted model endpoint (${beforeDraft.tasks.length}→${afterDraft.tasks.length} drafts, 0 runs).`)
 } catch (error) {
   console.error(output.replace(/token=[^\s&]+/gu, 'token=[redacted]'))
   throw error
