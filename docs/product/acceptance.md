@@ -22,7 +22,7 @@
 
 在隔离临时数据根、合成素材与模拟驱动/身份记录上复跑（`e310a41`）：
 
-- `npm test`（Node 24.22.3，本机 Chrome）：宿主与 SDK、桌面 433 项，七包 1,389 项，合计 1,822 项通过，零失败、零跳过。`npm run test:integration` 通过（原生鉴权、七包加载/卸载/重载、数据保留与启动恢复）。其中 `auto-publish` 234 项，包含指令解析 34 项、身份 37 项、回执 32 项、跨任务防重 8 项、提交边界 5 项、批次 6 项、网关安全链路 6 项、普通对话只读/准备工具 5 项、提交前驱动守卫 4 项、延迟回执只读复查 12 项。
+- `npm test`（Node 24.22.3，本机 Chrome）：宿主与 SDK、桌面 433 项，七包 1,393 项，合计 1,826 项通过，零失败、零跳过。`npm run test:integration` 通过（原生鉴权、七包加载/卸载/重载、数据保留与启动恢复）。其中 `auto-publish` 238 项，包含指令解析 34 项、身份 37 项、回执 32 项、跨任务防重 8 项、提交边界 5 项、批次 6 项、网关安全链路 6 项、普通对话只读/准备工具 5 项、提交前驱动守卫 4 项、延迟回执只读复查 12 项、回执台账索引 4 项。
 - Chrome 端到端烟测使用独立产品根和合成素材，未联网。在 1380×880 与 390×844 下：账号页可填写并显示预期平台账号、实际账号与核实时间；发布列表显示各平台实际账号和最近核实；确认页显示实际账号、检测时间、证据来源，并在发现旧投递时要求原因和再次确认；回执页显示平台回读来源、已发布状态、附加项和“更新回执”表单。页面无运行时错误，窄屏 `scrollWidth` 与视口一致。
 - `auto-publish` 离线链路覆盖：提交前账号由甲切为乙时驱动不启动并记录 `IDENTITY_MISMATCH`；同一成片复制到新任务、不同路径/标题时按内容 SHA-256 与核实身份识别旧投递，未核实记录必须先在平台核实并更新回执，已验证记录需填写原因和确认才可再发；不同账号、不同内容、预演和安全失败不误拦。点击提交前以同步写入保存 `possibleSubmission` 和提交时间，重启后进入待核实，不进自动重试；提交前的安全中断恢复为带原窗口的失败记录。批次在失败平台停下，后续平台保持未开始；服务重启不会自动启动未开始平台。
 - 回执与附加项分离：目标时间或脚本退出码不再单独证明已排期/已公开；平台确认排期必须有平台回读的具体时间；审核中、已公开、已提交未公开、已过目标时间待核实和平台未找到分别显示。商品、课程、合集、原创声明缺失只报告为附加项并给补挂入口，不把主作品降为未提交，也不建议重投整条作品。人工回执必须带来源和时间；`not_found` 必须再次确认并填写说明，才解除防重阻断。
@@ -61,3 +61,12 @@
 - **小红书只读复查**：笔记卡片的 `data-impression.noteTarget.value.noteId` 提供稳定 NOTE ID；`verifyManaged` 优先按原运行保存的 noteId 匹配，旧运行没有 ID 时按原运行标题+提交窗口匹配；随后只读切换「已发布 / 审核中 / 未通过」筛选标签，确认该 noteId 所在状态页，把对应 `statusTag` 交给既有小红书分类器。初始 `verifyManage` / `result` 现在也会保存 `noteId` 为 `workId`。真实默认档案只读校准：用标题+窗口命中 `title-window`、`tabStatus=已发布`、分类为 `published`；用已保存 noteId 命中 `workId`、`tabStatus=已发布`、分类为 `published`；未提交的合成标题未命中、`unverified=true`。隔离 scratch 种子运行经 `recheckReceipt` 实测：`unverified → published`、`lastVerify.ok=true`、`matchedBy=workId`、workId 保留、运行数 2→2，约 10.6 秒。只验证了读已有卡片与只读筛选，未验证刚提交后的全链路、定时/审核中等状态的真实切换，也没有验证视频号/YouTube。
 - **任务页批量复查（bc33689）**：任务页「这次发布」标题旁出现「复查待核实（N）」，调用网关 `recheckPending`：只选当前可以复查的待核实/已提交/审核中/已排期运行，按最新顺序每次最多复查 8 条，串行调用只读复查；单条失败不阻断其余，返回每条结果、失败数和剩余数，不新建 run。同一 run 的并发复查由 `ReceiptRechecker` 的 in-flight 锁拒绝，避免两边同时写回执。隔离 scratch 的 UI 实测（种子 B站运行）：1380×880 点「复查待核实（1）」后出现「已只读复查 1 条待核实回执」，回执 `unverified → published`，`lastVerify.ok=true`，运行数 2→2，按钮消失；390×844 无横向溢出、无 pageerror。批量仍只读，不上传、不提交。
 - **安全边界**：复查前检查账号记录（过期记录可由本次实时守卫重新核对；不匹配、登录失效、档案不符会在打开页面前被拦）；驱动里仍执行实时账号守卫；只允许 B站/抖音/快手/小红书、且只对 `unverified/submitted/reviewing/scheduled` 状态显示按钮；人工已确认的 `not_found`/`rejected` 不被列表复查覆盖；列表没有卡片、窗口不匹配、noteId 找不到或多张同名卡落在窗口内都保留待核实，不自动重投、不把失败写成成功。没有真实提交路径的复查验证，也没有验证其他平台或定时后台自动轮询。
+
+## 回执台账索引 · M7 起步 · 2026-12-17 22:35
+
+`45388b7` 新增 `auto-publish-review-index.mjs` 与网关 `receiptWorkIndex`，为后续“回执接账号复盘”提供可下载、可检查的对账线索，但**还没有写入或合并到账号复盘**：
+
+- 输出 `schema: lwb.receipt-work-index/1`；只纳入 `published/scheduled/reviewing/submitted` 回执，不纳入预演、待核实或失败记录。每行含 `runId/taskId/platform/title/state/label/evidence/source/observedAt/workId/url/scheduledFor/contentSha256/account/lastVerify/readyForReview`；`count/readyForReview/missingIds/withWorkId/withUrl/countsByPlatform/skippedRehearsal` 汇总。没有作品 ID 或链接的行标记为未就绪；不导出原视频路径、完整指令或密码。
+- 任务页「这次发布」旁新增「导出回执台账」；点击调用 `receiptWorkIndex`（只读、不写任务或旧库），下载 `lwb-receipt-work-index-<task>.json`。隔离 scratch 的 UI 实测（已公开 B站种子运行）：导出 1 条、`readyForReview=1`、`missingIds=0`，提示“这只是对账线索，不会改写账号复盘”，无 pageerror。
+- `auto_publish_list`/`auto_publish_inspect` 的紧凑运行摘要也补上 `workId` 与 `lastVerify`，普通对话可引用平台作品 ID 和最近一次只读复查结果。
+- **未完成**：没有与账号复盘的 `统一作品表`/`内容映射.csv` 自动匹配，也没有跨平台/切片低置信确认、统计回写或用户确认界面；没有改动旧库或任何账号复盘文件。M7 的“回执→复盘”仍需单独接入。
