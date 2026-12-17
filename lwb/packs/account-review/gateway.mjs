@@ -1,6 +1,9 @@
 import { LwbPackGateway, declareRemotes } from '@scitiger-ai/lwb-pack-sdk/gateway'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
-import { buildReport } from './account-review-engine.mjs'
+import { buildReport, exportDerived } from './account-review-engine.mjs'
+import { projectRoot } from './account-review-paths.mjs'
 import { archiveReports, listReportHistory, readReport } from './account-review-reports.mjs'
 
 /**
@@ -12,7 +15,7 @@ import { archiveReports, listReportHistory, readReport } from './account-review-
  * the page turns that text into a Blob and shows it in a sandboxed frame.
  */
 export class AccountReviewGateway extends LwbPackGateway {
-  static inject = ['accountReviewScope', 'accountReviewWorkspace', 'accountReviewRuns', 'accountReviewWeekly']
+  static inject = ['accountReviewScope', 'accountReviewWorkspace', 'accountReviewRuns', 'accountReviewWeekly', 'accountReviewSchedule']
 
   constructor(ctx) {
     super(ctx, 'accountReview', remotes)
@@ -40,12 +43,32 @@ export class AccountReviewGateway extends LwbPackGateway {
     const kinds = Array.isArray(request?.kinds) ? request.kinds : []
     return this.ctx.accountReviewScope.request(async () => {
       await archiveReports(this.ctx.accountReviewWorkspace.workspacePath)
-      return buildReport(
+      const result = await buildReport(
         this.ctx.accountReviewWorkspace.workspacePath,
         kinds,
         { signal: this.ctx.accountReviewScope.signal },
       )
+      if (result.ok) await exportDerived(this.ctx.accountReviewWorkspace.workspacePath, { signal: this.ctx.accountReviewScope.signal })
+      return result
     })
+  }
+
+  async facts() {
+    return this.ctx.accountReviewScope.request(() => this._readDerived('facts.json'))
+  }
+
+  async topics() {
+    return this.ctx.accountReviewScope.request(() => this._readDerived('topics.json'))
+  }
+
+  async _readDerived(name) {
+    const file = join(projectRoot(this.ctx.accountReviewWorkspace.workspacePath), '数据', '契约', name)
+    try {
+      return JSON.parse(await readFile(file, 'utf8'))
+    } catch (error) {
+      if (error?.code === 'ENOENT') throw new Error('还没有导出这份数据；先在报告页生成一次报告。')
+      throw error
+    }
   }
 
   reportHistory() {
@@ -97,6 +120,14 @@ export class AccountReviewGateway extends LwbPackGateway {
     return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWeekly.cancel())
   }
 
+  schedule() {
+    return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewSchedule.view())
+  }
+
+  saveSchedule(patch) {
+    return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewSchedule.save(patch || {}))
+  }
+
   importProject(request) {
     return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWorkspace.importProject({
       sourcePath: request?.sourcePath,
@@ -111,8 +142,10 @@ export class AccountReviewGateway extends LwbPackGateway {
 
 const remotes = declareRemotes(AccountReviewGateway.prototype, [
   'status', 'reports', 'reportContent', 'buildReport',
+  'facts', 'topics',
   'startCollect', 'runStatus', 'runs', 'cancelRun',
   'startWeekly', 'weeklyStatus', 'weeklyRuns', 'cancelWeekly', 'reportHistory',
+  'schedule', 'saveSchedule',
   'importProject', 'dependencies',
 ])
 

@@ -171,6 +171,7 @@ window.__ModuleLoader__.load({
     function Home({ openPackMenu }) {
       const api = useApi();
       const data = useAsync(() => api('status'), []);
+      const factsData = useAsync(() => api('facts').catch(() => null), []);
       if (data.loading && !data.value) return h(Frame, { kicker: '账号复盘', title: '复盘' }, h(Loading, { label: '正在读取复盘状态…' }));
       if (data.error) return h(Frame, { kicker: '账号复盘', title: '复盘' }, h(ErrorBox, { message: data.error, onRetry: data.reload }));
       const status = data.value;
@@ -192,6 +193,8 @@ window.__ModuleLoader__.load({
       const contract = status.contract?.platforms?.douyin || null;
       const existing = status.reports.filter((report) => report.exists);
       const warnings = status.chains.flatMap((chain) => (chain.state?.警告 || []).map((text) => ({ chain, text })));
+      const facts = factsData.value;
+      const dyFacts = facts?.platforms?.douyin || null;
 
       return h(Frame, {
         kicker: '账号复盘',
@@ -202,10 +205,22 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'ar-button primary', onClick: () => openPackMenu('reports') }, '看报告')),
       },
         h('div', { className: 'ar-grid' },
-          h(Stat, { value: numberText(douyin?.count ?? account.works), label: '抖音作品' }),
-          h(Stat, { value: numberText(contract?.播放合计), label: '抖音播放合计' }),
-          h(Stat, { value: numberText(account.follower), label: '抖音粉丝' }),
+          h(Stat, { value: numberText(dyFacts?.works ?? douyin?.count ?? account.works), label: '抖音作品' }),
+          h(Stat, { value: numberText(dyFacts?.playSum ?? contract?.播放合计), label: '抖音播放合计' }),
+          h(Stat, { value: numberText(dyFacts?.fans ?? account.follower), label: '抖音粉丝' }),
           h(Stat, { value: numberText(peers), label: '对标作品' })),
+        facts
+          ? h('div', { className: 'ar-card' },
+            h('h3', null, '本期事实'),
+            h('p', { className: 'ar-muted' }, `由契约层现算 · ${stampText(facts.generatedAt)} · 阶段起点 ${facts.phaseStart || '—'}`),
+            h('ul', { className: 'ar-list', style: { marginTop: 10 } },
+              facts.facts.slice(0, 8).map((item) => h('li', { key: item.id },
+                h('span', null,
+                  h('b', null, item.label),
+                  h('span', { className: 'ar-muted' }, ` · ${typeof item.value === 'number' ? numberText(item.value) : String(item.value ?? '—')}`),
+                  item.sample ? h('span', { className: 'ar-muted' }, ` · 样本 ${item.sample}`) : null),
+                item.caveats?.length ? h('span', { className: 'ar-muted', style: { maxWidth: '46%' } }, item.caveats.join('；')) : null))))
+          : null,
         h('div', { className: 'ar-card' },
           h('h3', null, '现在能做什么'),
           h('ul', { className: 'ar-list' },
@@ -557,16 +572,84 @@ window.__ModuleLoader__.load({
     }
 
     function Topics({ openPackMenu }) {
+      const api = useApi();
+      const data = useAsync(() => api('topics').catch((error) => {
+        if (/还没有导出/u.test(error?.message || '')) return null;
+        throw error;
+      }), []);
+      const [platform, setPlatform] = React.useState('douyin');
+      if (data.loading && data.value === null) return h(Frame, { kicker: '选题', title: '选题' }, h(Loading, { label: '正在读取对标缺口…' }));
+      if (data.error) return h(Frame, { kicker: '选题', title: '选题' }, h(ErrorBox, { message: data.error, onRetry: data.reload }));
+      const dataValue = data.value;
+      if (!dataValue) {
+        return h(Frame, { kicker: '选题', title: '选题' },
+          h(Empty, {
+            title: '还没有对标缺口',
+            copy: '先在「报告」生成一次报告，缺口与证据会一起导出。',
+            action: h('button', { type: 'button', className: 'ar-button primary', onClick: () => openPackMenu('reports') }, '去报告页'),
+          }));
+      }
+      const platforms = Object.keys(dataValue.platforms);
+      const currentKey = platforms.includes(platform) ? platform : platforms[0];
+      const current = dataValue.platforms[currentKey];
+      const gaps = current.gaps || [];
+      const handoff = () => {
+        const payload = {
+          schema: 'lwb.topic-handoff/1',
+          source: { pack: 'account-review', report: dataValue.sourceReport, generatedAt: dataValue.generatedAt },
+          topics: gaps.map((gap, index) => ({
+            id: `${currentKey}-${index + 1}`,
+            platform: currentKey,
+            theme: gap.题材,
+            gapType: gap.类型,
+            gap: { coveragePoints: gap['差距百分点'], performanceRatio: gap['表现差倍数'], peerWorks: gap['对标条数'], myWorks: gap['我的条数'], opportunity: gap['机会分'] },
+            evidence: (gap['证据'] || []).map((item) => ({ author: item.作者, title: item.标题, metric: item.指标, value: item.值, link: item.链接 })),
+          })),
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+        const href = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = href;
+        anchor.download = `account-review-${currentKey}-topics.json`;
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(href), 5_000);
+      };
+      const scoreWord = current.scoreKey === '互动量' ? '互动量' : '穿透倍数';
       return h(Frame, {
         kicker: '选题',
         title: '选题',
-        subtitle: '把对标缺口收敛成「为什么是它、证据是谁、拍了讲什么」。',
+        subtitle: `${dataValue.note} 完整选题与内容设计见「对标选题报告」。`,
+        actions: h(React.Fragment, null,
+          h('button', { type: 'button', className: 'ar-button primary', onClick: handoff }, '下载 handoff JSON'),
+          h('button', { type: 'button', className: 'ar-button', onClick: () => openPackMenu('reports') }, '看完整选题报告')),
       },
-        h('div', { className: 'ar-card' },
-          h('h3', null, '本期选题还没有接入'),
-          h('p', null, '选题页会在 P3 接上对标报告的结构化输出：每条带 ≥3 条作品、≥3 位博主的证据，并导出为口播包的 handoff JSON。'),
-          h('div', { className: 'ar-actions', style: { marginTop: 12 } },
-            h('button', { type: 'button', className: 'ar-button', onClick: () => openPackMenu('reports') }, '先看对标选题报告'))));
+        h('div', { className: 'ar-tabs' }, platforms.map((key) => h('button', {
+          key, type: 'button', className: 'ar-tab', 'aria-selected': key === currentKey ? 'true' : 'false',
+          onClick: () => setPlatform(key),
+        }, `${dataValue.platforms[key].label}（${dataValue.platforms[key].gaps.length}）`))),
+        h('p', { className: 'ar-note' }, `分平台各自算分：${current.label} 的分数指标是「${scoreWord}」。${current.sameMetric ? '' : '两侧量纲不同时只算覆盖缺口，不算表现缺口。'} 跨平台不比绝对值。`),
+        gaps.length === 0
+          ? h('div', { className: 'ar-card' }, h('p', { className: 'ar-muted' }, '这个平台没有达标的缺口。'))
+          : gaps.map((gap, index) => h('div', { className: 'ar-card', key: `${currentKey}-${gap.题材}` },
+            h('div', { className: 'ar-head' },
+              h('div', null,
+                h('h3', null, `${String(index + 1).padStart(2, '0')} ${gap.题材}`),
+                h('p', { className: 'ar-muted' },
+                  `${gap.类型} · 对标占比 ${gap['对标占比%']}% / 我 ${gap['我的占比%']}% · 差距 ${gap['差距百分点']} 个百分点`)),
+              h(StatusTag, { ok: gap.类型 === '覆盖缺口', warn: gap.类型 !== '覆盖缺口' }, gap.类型)),
+            h('p', { className: 'ar-muted', style: { marginTop: 8 } },
+              `对标 ${numberText(gap['对标条数'])} 条 / ${numberText(gap['对标博主数'])} 位博主 · 我的 ${numberText(gap['我的条数'])} 条` +
+              ` · 中位 ${numberText(gap['对标分数中位'])} vs ${numberText(gap['我的分数中位'])}` +
+              (gap['表现差倍数'] != null ? ` · 相对差 ${gap['表现差倍数']}×` : '')),
+            (gap['证据'] || []).length
+              ? h('details', { style: { marginTop: 8 } },
+                h('summary', { className: 'ar-muted' }, `证据（${gap['证据'].length} 条）`),
+                h('ul', { className: 'ar-list', style: { marginTop: 8 } }, gap['证据'].map((item, i) => h('li', { key: i },
+                  h('span', null,
+                    h('b', null, item.作者 || '—'),
+                    h('span', { className: 'ar-muted' }, ` · ${item.标题}`)),
+                  h('span', { className: 'ar-muted', style: { whiteSpace: 'nowrap' } }, `${item.指标} ${numberText(item.值)}`)))))
+              : null)));
     }
 
     function Settings() {
@@ -574,11 +657,22 @@ window.__ModuleLoader__.load({
       const data = useAsync(() => api('status'), []);
       const [checking, setChecking] = React.useState(false);
       const [dependencies, setDependencies] = React.useState(null);
+      const scheduleData = useAsync(() => api('schedule'), []);
+      const [schedDraft, setSchedDraft] = React.useState(null);
+      const [savingSchedule, setSavingSchedule] = React.useState(false);
+      const [scheduleError, setScheduleError] = React.useState('');
+      const [scheduleNote, setScheduleNote] = React.useState('');
+
+      React.useEffect(() => {
+        if (scheduleData.value && !schedDraft) setSchedDraft({ ...scheduleData.value });
+      }, [scheduleData.value, schedDraft]);
 
       if (data.loading && !data.value) return h(Frame, { kicker: '设置', title: '设置' }, h(Loading));
       if (data.error) return h(Frame, { kicker: '设置', title: '设置' }, h(ErrorBox, { message: data.error, onRetry: data.reload }));
       const status = data.value;
       const deps = dependencies || status.dependencies;
+      const draft = schedDraft || { enabled: false, weekday: 1, hour: 8, minute: 0, label: '未启用', nextAt: null };
+      const timeValue = `${String(draft.hour ?? 8).padStart(2, '0')}:${String(draft.minute ?? 0).padStart(2, '0')}`;
 
       const check = async () => {
         setChecking(true);
@@ -589,11 +683,54 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const saveSchedule = async () => {
+        setSavingSchedule(true); setScheduleError(''); setScheduleNote('');
+        try {
+          const saved = await api('saveSchedule', {
+            enabled: draft.enabled === true,
+            weekday: Number(draft.weekday),
+            hour: Number(draft.hour),
+            minute: Number(draft.minute),
+          });
+          setSchedDraft(saved);
+          setScheduleNote(saved.enabled ? `已保存：${saved.label}，下次 ${stampText(saved.nextAt)}` : '已关闭周更计划。');
+        } catch (error) {
+          setScheduleError(error?.message || '保存失败。');
+        } finally {
+          setSavingSchedule(false);
+        }
+      };
+
       return h(Frame, {
         kicker: '设置',
         title: '设置',
-        subtitle: '账号档案、分析口径、分桶规则与数据保留会在 P2 接入；这里先做依赖检查与工作区状态。',
+        subtitle: '依赖检查、周更计划与工作区状态。账号档案与分析口径编辑会在后续接入。',
       },
+        h('div', { className: 'ar-card' },
+          h('h3', null, '周更计划'),
+          h('p', { className: 'ar-muted' }, `当前：${draft.label || '未启用'}${draft.enabled && draft.nextAt ? ` · 下次 ${stampText(draft.nextAt)}` : ''}`),
+          h('div', { className: 'ar-form', style: { marginTop: 12 } },
+            h('label', { className: 'ar-check' },
+              h('input', {
+                type: 'checkbox', checked: draft.enabled === true,
+                onChange: (event) => setSchedDraft({ ...draft, enabled: event.target.checked }),
+              }), '启用'),
+            h('select', {
+              className: 'ar-input', style: { flex: '0 0 110px' }, value: String(draft.weekday ?? 1),
+              onChange: (event) => setSchedDraft({ ...draft, weekday: Number(event.target.value) }),
+            }, ['一', '二', '三', '四', '五', '六', '日'].map((name, index) => h('option', { key: name, value: index + 1 }, `周${name}`))),
+            h('input', {
+              className: 'ar-input', style: { flex: '0 0 120px' }, type: 'time', value: timeValue,
+              onChange: (event) => {
+                const [hour, minute] = String(event.target.value || '08:00').split(':').map(Number);
+                setSchedDraft({ ...draft, hour: hour || 0, minute: minute || 0 });
+              },
+            }),
+            h('button', { type: 'button', className: 'ar-button primary', disabled: savingSchedule, onClick: () => void saveSchedule() },
+              savingSchedule ? '保存中…' : '保存计划')),
+          scheduleNote ? h('p', { className: 'ar-note', style: { marginTop: 10 } }, scheduleNote) : null,
+          scheduleError ? h('p', { className: 'ar-error', style: { marginTop: 10 }, role: 'alert' }, scheduleError) : null,
+          h('p', { className: 'ar-muted', style: { marginTop: 10 } }, '到点需要工作台在运行；错过的时刻不补跑。')),
         h('div', { className: 'ar-card' },
           h('h3', null, '依赖检查'),
           h('ul', { className: 'ar-list' },
@@ -610,7 +747,7 @@ window.__ModuleLoader__.load({
           h('p', { className: 'ar-muted' }, status.imported
             ? `已导入项目，最近更新 ${stampText(status.updatedAt)}。数据保存在能力包专属工作区，卸载包不会删除。`
             : '还没有导入项目。数据保存在能力包专属工作区，卸载包不会删除。')),
-        h('p', { className: 'ar-note' }, '采集、报告生成、周更计划与 AI 解读会在后续阶段接入；本版先验证「包加载 → 导入 → 读报告」这条链路。'));
+        h('p', { className: 'ar-note' }, 'AI 解读会在后续阶段接入；它只读 facts.json，不重算统计。'));
     }
 
     function ConfirmDialog({ dialog }) {

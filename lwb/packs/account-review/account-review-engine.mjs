@@ -1,6 +1,10 @@
 import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 
 import { projectRoot } from './account-review-paths.mjs'
+
+const ENGINE_DIR = fileURLToPath(new URL('./engine/', import.meta.url))
 
 /**
  * Report kinds the page knows, mapped to the engine's own keys.
@@ -25,21 +29,16 @@ export function reportArgs(kinds) {
   return ['scripts/报告/build_report.py', '--only', keys.join(',')]
 }
 
-/**
- * Run the Python report engine inside the imported project.
- *
- * The engine is the only thing that computes the numbers; Node starts it with
- * an argument list (never a shell), pins UTF-8 so Chinese file names survive
- * the pipe on Windows, and returns the combined log for the page to show.
- * Cancellation kills the process so an unload does not leave a writer behind.
- */
-export function buildReport(workspacePath, kinds, options = {}) {
+/** The pack's own export scripts, run from the imported project root. */
+export const EXPORTERS = Object.freeze({
+  facts: 'export_facts.py',
+  topics: 'export_topics.py',
+})
+
+function runPython(cwd, args, options = {}) {
   const python = options.python || process.env.LWB_PYTHON || 'python3'
   const timeoutMs = options.timeoutMs ?? 120_000
   const signal = options.signal
-  const cwd = projectRoot(workspacePath)
-  const args = reportArgs(kinds)
-
   return new Promise((resolve) => {
     const startedAt = Date.now()
     let output = ''
@@ -56,8 +55,6 @@ export function buildReport(workspacePath, kinds, options = {}) {
     })
     const append = (chunk) => {
       output += chunk
-      // A failing engine can print a traceback; keep the tail the page shows
-      // bounded rather than growing without limit.
       if (output.length > 200_000) output = output.slice(-200_000)
     }
     child.stdout.on('data', append)
@@ -78,4 +75,36 @@ export function buildReport(workspacePath, kinds, options = {}) {
       finish({ ok: code === 0, code, output: output.trim() })
     })
   })
+}
+
+/**
+ * Run the Python report engine inside the imported project.
+ *
+ * The engine is the only thing that computes the numbers; Node starts it with
+ * an argument list (never a shell), pins UTF-8 so Chinese file names survive
+ * the pipe on Windows, and returns the combined log for the page to show.
+ * Cancellation kills the process so an unload does not leave a writer behind.
+ */
+export function buildReport(workspacePath, kinds, options = {}) {
+  return runPython(projectRoot(workspacePath), reportArgs(kinds), options)
+}
+
+/** Run one of the pack's export scripts (facts / topics) from the project root. */
+export function runExporter(workspacePath, name, options = {}) {
+  const script = EXPORTERS[name]
+  if (!script) throw new Error('未知的导出器。')
+  return runPython(projectRoot(workspacePath), [join(ENGINE_DIR, script)], options)
+}
+
+/** facts.json + topics.json, in one call; the page and the weekly both use it. */
+export async function exportDerived(workspacePath, options = {}) {
+  const facts = await runExporter(workspacePath, 'facts', options)
+  if (!facts.ok) return facts
+  const topics = await runExporter(workspacePath, 'topics', options)
+  return {
+    ok: topics.ok,
+    code: topics.code ?? null,
+    output: `${facts.output}\n${topics.output}`.trim(),
+    seconds: Number(((facts.seconds || 0) + (topics.seconds || 0)).toFixed(2)),
+  }
 }

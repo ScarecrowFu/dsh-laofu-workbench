@@ -26,12 +26,13 @@ export const WEEKLY_PHASES = Object.freeze([
 const ALL_REPORT_KINDS = ['overview', 'douyin', 'bili', 'topics', 'weeklyReview', 'weeklyPeers']
 
 export class AccountReviewWeekly {
-  constructor({ workspacePath, scope, runs, buildReport, archiveReports, now = () => new Date() }) {
+  constructor({ workspacePath, scope, runs, buildReport, archiveReports, exportDerived, now = () => new Date() }) {
     this.workspacePath = workspacePath
     this.scope = scope
     this.runs = runs
     this.buildReport = buildReport
     this.archiveReports = archiveReports
+    this.exportDerived = exportDerived
     this.now = now
     this.dir = join(stateRoot(workspacePath), 'weekly')
     this.records = new Map()
@@ -157,14 +158,15 @@ export class AccountReviewWeekly {
     try {
       const archived = await this.archiveReports(this.workspacePath)
       const result = await this.buildReport(this.workspacePath, ALL_REPORT_KINDS)
+      const derived = result.ok && this.exportDerived ? await this.exportDerived(this.workspacePath) : null
       record.report = {
-        ok: result.ok === true,
+        ok: result.ok === true && (derived ? derived.ok === true : true),
         code: result.code ?? null,
         seconds: result.seconds ?? null,
         archived: archived ?? null,
-        output: String(result.output || '').slice(-8_000),
+        output: `${result.output || ''}${derived ? `\n${derived.output || ''}` : ''}`.trim().slice(-8_000),
       }
-      phase.status = result.ok ? 'succeeded' : 'failed'
+      phase.status = record.report.ok ? 'succeeded' : 'failed'
     } catch (error) {
       record.report = { ok: false, error: String(error?.message || error).slice(0, 1_000) }
       phase.status = 'failed'
