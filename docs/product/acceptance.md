@@ -187,3 +187,10 @@
 ## 两个阻塞平台的只读复查 · 2026-12-17 23:45
 
 用默认 ego 档案对视频号、YouTube 重跑了只读 `checkIdentity` 探测（脚本 `.tooling/identity-real/probe.mjs`，只读）：**视频号**仍为 `login_required`（URL 在登录页，0 个候选）；**YouTube**仍为 `unavailable`（`ERR_CONNECTION_RESET`）。与 `ed0a128` 时状态一致；没有新的真实账号/真实网络证据，也没有做任何提交或上传。下一步需要用户重新登录视频号、恢复 YouTube 网络并配置频道地址；详见 [NEXT_REAL_CHECKS.md](NEXT_REAL_CHECKS.md)。
+
+
+## 本地预览桌面包重建 · 2026-12-17 23:41
+
+用本地缓存的 Electron 44.7.0（本机 `127.0.0.1:4290` 静态镜像）执行 `npm run package:desktop:dir -- --unsigned`，成功把包含后续改动的 community macOS arm64 预览应用重建到 `.tooling/artifacts/community/mac-arm64/mac-arm64/LaoFuWorkbench.app`（主可执行文件时间 23:41:28）。打包流程报告 `Packaged pack acceptance passed: disabled/enabled upgrade links, 7 load/unload/restore lifecycle(s), 7 host imports, browser graph and persistent account.`，随后完成 ad-hoc 签名（未公证），没有发布产物。构建日志在 `.tooling/desktop4.log`；没有因此修改任何跟踪文件。
+
+- 边界：这次是目录构建 + 打包验收；没有重新打开 Electron 窗口做 UI 冒烟，也没有把该构建当成正式发行；正式签名/公证和 Windows/Intel 仍不在本轮范围。
