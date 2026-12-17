@@ -172,3 +172,26 @@ test('an exported decisions file imports into state only after validating agains
   assert.equal(cross.results[0].humanConfirmed, true)
   await assert.rejects(gateway.importReceiptDecisions({ document: { schema: 'wrong', decisions: [] } }), /不是有效的人工判断文件/u)
 })
+
+test('slice rows are surfaced and equally close candidates are flagged ambiguous', () => {
+  const mapping = parseMappingCsv([
+    '内容ID,平台,平台作品ID,标题,发布时刻,匹配方式,相似度,配对对象,切片',
+    'C-SLICE1,douyin,dy-a,同一标题的切片,2026-12-16 19:40:00,单平台,,,是',
+    'C-SLICE2,douyin,dy-b,同一标题的切片,2026-12-16 19:41:00,单平台,,,是',
+    'C-BILI-SLICE,bili,BVslice,B站切片标题,2026-12-17 19:45:00,锚点,,,是',
+  ].join('\n'))
+  const result = buildReceiptCrossCheck({ mapping, now: Date.parse('2026-12-17T15:00:00.000Z'), receipts: [
+    { runId: 'r-bili', platform: 'bilibili', title: 'B站切片标题', state: 'published', workId: 'BVslice' },
+    { runId: 'r-dy', platform: 'douyin', title: '同一标题的切片', state: 'submitted', observedAt: '2026-12-16T11:40:00.000Z' },
+  ] })
+  const bili = result.results.find(row => row.runId === 'r-bili')
+  assert.equal(bili.status, 'exact')
+  assert.equal(bili.slice, '是')
+  assert.match(bili.note, /切片/u)
+  const dy = result.results.find(row => row.runId === 'r-dy')
+  assert.equal(dy.status, 'candidate')
+  assert.equal(dy.slice, '是')
+  assert.equal(dy.candidateAmbiguous, true)
+  assert.equal(dy.candidates.length, 2)
+  assert.match(dy.note, /多个候选/u)
+})

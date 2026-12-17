@@ -338,7 +338,8 @@ window.__ModuleLoader__.load({
             : null;
           const reviewCell = row.contentId
             ? h('span', null, h('b', null, row.humanConfirmed ? (row.confirmedContentId || row.contentId) : row.contentId),
-              h('div', { className: 'ar-muted' }, row.humanConfirmed ? (confirmedCandidate?.title || row.matchedTitle) : row.matchedTitle))
+              h('div', { className: 'ar-muted' }, row.humanConfirmed ? (confirmedCandidate?.title || row.matchedTitle) : row.matchedTitle,
+                row.slice === '是' ? ' · 切片' : ''))
             : h('span', { className: 'ar-muted' }, '—');
           let decisionCell = h('span', { className: 'ar-muted' }, '—');
           if (row.humanConfirmed) {
@@ -352,11 +353,12 @@ window.__ModuleLoader__.load({
               h('button', {
                 key: candidate.contentId, type: 'button', className: 'ar-button', disabled: busy,
                 title: candidate.title, onClick: () => void decide(row, candidate.contentId),
-              }, `确认 ${candidate.contentId}`)),
+              }, `确认 ${candidate.contentId}${candidate.slice === '是' ? '（切片）' : ''}`)),
               h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void rejectCandidate(row) }, '都不对，排除'));
           }
           const displayLabel = row.humanConfirmed ? '人工已确认（标题/时间）'
-            : row.humanRejected ? '人工已排除（候选都不对）' : (labels[row.status] || row.status);
+            : row.humanRejected ? '人工已排除（候选都不对）'
+              : row.candidateAmbiguous ? '多个候选（请人工选择）' : (labels[row.status] || row.status);
           return h('tr', { key: row.runId || `${row.platform}-${row.title}` },
             h('td', null, row.platformName || row.platform),
             h('td', null, h('b', null, row.title || '（无标题）'),
@@ -382,7 +384,7 @@ window.__ModuleLoader__.load({
       }
       return h('div', { className: 'ar-card' },
         h('h3', null, '发布回执对账'),
-        h('p', { className: 'ar-muted' }, '把「多平台自动发布」已确认的回执和这里的「内容映射」只读对照：有平台作品 ID 的按 ID 精确匹配；没有 ID 的只给标题/时间候选。确认候选只记录在账号复盘自己的状态里，不改内容映射、旧库或报告；候选也不会自动变成 exact。'),
+        h('p', { className: 'ar-muted' }, '把「多平台自动发布」已确认的回执和这里的「内容映射」只读对照：有平台作品 ID 的按 ID 精确匹配；没有 ID 的只给标题/时间候选，若多条相似会标「多个候选」并列出切片，需人工选择。确认候选只记录在账号复盘自己的状态里，不改内容映射、旧库或报告；候选也不会自动变成 exact。'),
         h('div', { className: 'ar-actions', style: { marginTop: 12 } },
           h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void run() }, busy ? '正在对账…' : '开始只读对账'),
           (result?.counts?.confirmed || 0) + (result?.counts?.rejected || 0) > 0

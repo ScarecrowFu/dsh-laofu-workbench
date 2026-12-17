@@ -160,7 +160,7 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions 
     if (!reviewPlatform) {
       counts.unsupported += 1
       results.push({ ...base, status: 'unsupported', contentId: null, matchedWorkId: null, matchedTitle: null,
-        matchMethod: null, similarity: null, timeDeltaDays: null, candidates: [], humanConfirmed: false, humanRejected: false, confirmedAt: null,
+        matchMethod: null, similarity: null, timeDeltaDays: null, candidates: [], slice: null, humanConfirmed: false, humanRejected: false, confirmedAt: null,
         note: '账号复盘目前只有抖音与 B站的映射，这个平台的回执未参与对账。' })
       continue
     }
@@ -175,8 +175,8 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions 
       if (humanConfirmed) counts.confirmed += 1
       results.push({ ...base, status: 'exact', contentId: exact.contentId, matchedWorkId: exact.workId,
         matchedTitle: exact.title, matchMethod: 'workId', similarity: 1, timeDeltaDays: null,
-        candidates: [], humanConfirmed, humanRejected: false, confirmedAt: humanConfirmed ? decision.confirmedAt || null : null,
-        note: '平台作品 ID 与复盘映射完全一致；仍只读对照，不改写映射或统计。' })
+        candidates: [], slice: exact.slice || null, humanConfirmed, humanRejected: false, confirmedAt: humanConfirmed ? decision.confirmedAt || null : null,
+        note: '平台作品 ID 与复盘映射完全一致；仍只读对照，不改写映射或统计。' + (exact.slice === '是' ? ' 复盘将这条作品标为切片。' : '') })
       continue
     }
     const candidates = candidateFor(receipt, platformRows)
@@ -190,16 +190,18 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions 
         candidates.some(item => item.contentId === decision.contentId))
       if (humanConfirmed) counts.confirmed += 1
       if (humanRejected) counts.rejected += 1
+      const candidateAmbiguous = candidates.length > 1 && (candidates[0].similarity - candidates[1].similarity) < 0.05
       results.push({ ...base, status: 'candidate', contentId: top.contentId, matchedWorkId: top.workId,
         matchedTitle: top.title, matchMethod: 'title-time-candidate', similarity: top.similarity,
-        timeDeltaDays: top.timeDeltaDays, candidates, humanConfirmed, humanRejected,
+        timeDeltaDays: top.timeDeltaDays, candidates, slice: top.slice || null,
+        candidateAmbiguous, confidence: strong ? 'high' : 'low', humanConfirmed, humanRejected,
         confirmedAt: humanConfirmed ? decision.confirmedAt || null : null,
         confirmedContentId: humanConfirmed ? decision.contentId : null,
-        note: `${strong ? '较高相似' : '低置信'}候选，必须人工确认；${base.workId ? '回执作品 ID 未出现在复盘映射中，可能尚未重新采集。' : '该平台回执没有作品 ID。'}` })
+        note: `${candidateAmbiguous ? '多个候选相似度接近，请人工逐一确认，不要自动采用第一条。' : `${strong ? '较高相似' : '低置信'}候选，必须人工确认。`}${top.slice === '是' ? ' 首个候选在复盘里标为切片。' : ''}${base.workId ? '回执作品 ID 未出现在复盘映射中，可能尚未重新采集。' : '该平台回执没有作品 ID。'}` })
     } else {
       counts.unmatched += 1
       results.push({ ...base, status: 'unmatched', contentId: null, matchedWorkId: null, matchedTitle: null,
-        matchMethod: null, similarity: null, timeDeltaDays: null, candidates: [],
+        matchMethod: null, similarity: null, timeDeltaDays: null, candidates: [], slice: null,
         humanConfirmed: false, humanRejected: false, confirmedAt: null,
         note: base.workId ? '回执作品 ID 不在复盘映射中，也没有可用的标题/时间候选；可能尚未重新采集。' : '没有找到标题/时间候选。' })
     }
