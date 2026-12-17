@@ -282,6 +282,7 @@
 - auto-publish（先查 `sourceHandoff`，早于冻结素材）、spoken-video、review-film 三个接收端都能按 handoffId 找回原记录并返回原结果；若历史创建只完成一半（review-film 缺 facts）会补齐而不覆盖已有内容。没有幂等标记的接收端在 pending 存在时拒绝自动重试，提示先核对。
 - 新增 `studio.pendingHandoffs()`、`studio.overview().pendingHandoffs`、`studio.change({op:'handoff-dismiss', ...})`；`studio.writeState` 为可测写入 seam。旧 studio/index/task/project/episode 缺字段兼容。
 - 测试：`dsh-bundle/test/studio.test.mjs` 11 项、三个 pack 的 `studio-handoff.test.mjs` 共 9 项通过；全量测试 1,900 项通过（439 宿主/桌面 + 1,461 包），check-syntax 479 files，`test:integration` 通过（Host + 35 工具会话验收）。未做真正浏览器 UI 的 pending 显示/清除按钮（API 已有）。
+- **真实应用点击**：在 01:48 重建后的工作台，从 AI 策划保存的 3 条计划中点击「创建制片项目」，成功在 review-film 创建 1 个 episode；`studio/index.json` 有 1 条 link、pending 为 0，episode 中记录了 `sourceHandoff {handoffId,key}`。新 episode 的分镜页加载出「AI 语义选镜」入口（因无稿件/素材按钮禁用）。这验证了 M3 交接路径与 M6 UI 接线在真实重启后的应用里可用。
 
 **M6 AI 语义选镜建议**
 - 新增 `suggestStoryboard`：把逐句稿件、章节、素材 alias/title/时长/打点摘要和确定性草案摘要（白名单字段，上限 300 句/60 素材/80k 字符）交给场景模型；返回建议经严格 JSON 与 `validateStoryboard`/`planProject` 校验，另存 `storyboard.suggestion.json`，**不改**已确认分镜或 revision；无脚本/无素材/解析失败/旧 revision 等明确报错。
