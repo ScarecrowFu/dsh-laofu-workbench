@@ -50,6 +50,7 @@ window.__ModuleLoader__.load({
       .ar-button:disabled { opacity:.5; cursor:not-allowed; }
       .ar-list { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
       .ar-list li { display:flex; gap:12px; align-items:center; justify-content:space-between; padding:10px 12px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-sm,8px); }
+      .ar-log { max-height:220px; overflow:auto; margin:0; padding:10px 12px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-sm,8px); background:var(--lwb-sunken); color:var(--lwb-muted); font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; white-space:pre-wrap; }
       .ar-dialog-backdrop { position:fixed; inset:0; z-index:80; background:rgba(15,20,25,.45); }
       .ar-dialog { position:fixed; z-index:81; top:50%; left:50%; width:min(440px,calc(100vw - 32px)); transform:translate(-50%,-50%); padding:20px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-lg,12px); background:var(--lwb-surface); box-shadow:var(--lwb-shadow-float); display:grid; gap:12px; }
       .ar-dialog h2 { margin:0; font-size:var(--lwb-text-section,18px); }
@@ -292,6 +293,28 @@ window.__ModuleLoader__.load({
       const [kind, setKind] = React.useState('');
       const report = useAsync(() => kind ? api('reportContent', { kind }) : Promise.resolve(null), [api, kind]);
       const [url, setUrl] = React.useState('');
+      const [building, setBuilding] = React.useState(false);
+      const [buildNote, setBuildNote] = React.useState('');
+      const [buildOutput, setBuildOutput] = React.useState('');
+      const [buildError, setBuildError] = React.useState('');
+
+      const build = async (targetKind) => {
+        if (!targetKind) return;
+        setBuilding(true); setBuildNote(''); setBuildOutput(''); setBuildError('');
+        try {
+          const result = await api('buildReport', { kinds: [targetKind] });
+          setBuildOutput(result?.output || '');
+          if (!result?.ok) throw new Error(`生成失败（退出码 ${result?.code ?? '—'}）。`);
+          setBuildNote(`生成完成，用时 ${result.seconds ?? '—'} 秒。`);
+          data.reload();
+          if (kind === targetKind) report.reload();
+          else setKind(targetKind);
+        } catch (error) {
+          setBuildError(error?.message || '生成失败。');
+        } finally {
+          setBuilding(false);
+        }
+      };
 
       React.useEffect(() => {
         if (!report.value?.html) { setUrl(''); return undefined; }
@@ -311,10 +334,17 @@ window.__ModuleLoader__.load({
       const reports = data.value.reports;
       const existing = reports.filter((item) => item.exists);
       if (!existing.length) {
-        return h(Frame, { kicker: '报告', title: '报告' }, h(Empty, {
-          title: '还没有报告',
-          copy: '先在「数据」导入项目；报告生成与周更编排会在 P1/P2 接入。',
-        }));
+        return h(Frame, { kicker: '报告', title: '报告' },
+          h(Empty, {
+            title: '还没有报告',
+            copy: data.value.imported ? '项目已导入，可以先生成一份抖音诊断。' : '先在「数据」导入项目，再生成报告。',
+            action: data.value.imported
+              ? h('button', { type: 'button', className: 'ar-button primary', disabled: building, onClick: () => void build('douyin') }, building ? '生成中…' : '生成抖音诊断')
+              : null,
+          }),
+          buildNote ? h('p', { className: 'ar-note' }, buildNote) : null,
+          buildError ? h('p', { className: 'ar-error', role: 'alert' }, buildError) : null,
+          buildOutput ? h('details', null, h('summary', { className: 'ar-muted' }, '查看生成日志'), h('pre', { className: 'ar-log' }, buildOutput)) : null);
       }
 
       const current = reports.find((item) => item.kind === kind) || existing[0];
@@ -337,8 +367,12 @@ window.__ModuleLoader__.load({
               h('h3', null, current.label),
               h('p', { className: 'ar-muted' }, `${current.name} · ${bytesText(current.bytes)} · ${stampText(current.updatedAt)}`)),
             h('div', { className: 'ar-actions' },
+              h('button', { type: 'button', className: 'ar-button', disabled: building, onClick: () => void build(current.kind) }, building ? '生成中…' : '生成这份报告'),
               url ? h('a', { className: 'ar-button', href: url, download: current.name }, '下载') : null,
               h('button', { type: 'button', className: 'ar-button', onClick: report.reload }, '重新读取'))),
+          buildNote ? h('p', { className: 'ar-note' }, buildNote) : null,
+          buildError ? h('p', { className: 'ar-error', role: 'alert' }, buildError) : null,
+          buildOutput ? h('details', null, h('summary', { className: 'ar-muted' }, '查看生成日志'), h('pre', { className: 'ar-log' }, buildOutput)) : null,
           report.loading ? h(Loading, { label: '正在打开报告…' }) : null,
           report.error ? h('p', { className: 'ar-error', role: 'alert' }, report.error) : null,
           url ? h('iframe', { className: 'ar-report-frame', src: url, sandbox: 'allow-scripts', title: current.label }) : null),

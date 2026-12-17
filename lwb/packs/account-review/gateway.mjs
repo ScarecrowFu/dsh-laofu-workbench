@@ -1,5 +1,6 @@
 import { LwbPackGateway, declareRemotes } from '@scitiger-ai/lwb-pack-sdk/gateway'
 
+import { buildReport } from './account-review-engine.mjs'
 import { readReport } from './account-review-reports.mjs'
 
 /**
@@ -30,6 +31,15 @@ export class AccountReviewGateway extends LwbPackGateway {
     return this.ctx.accountReviewScope.request(() => readReport(this.ctx.accountReviewWorkspace.workspacePath, kind))
   }
 
+  buildReport(request) {
+    const kinds = Array.isArray(request?.kinds) ? request.kinds : []
+    return this.ctx.accountReviewScope.request(() => buildReport(
+      this.ctx.accountReviewWorkspace.workspacePath,
+      kinds,
+      { signal: this.ctx.accountReviewScope.signal },
+    ))
+  }
+
   importProject(request) {
     return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWorkspace.importProject({
       sourcePath: request?.sourcePath,
@@ -43,7 +53,7 @@ export class AccountReviewGateway extends LwbPackGateway {
 }
 
 const remotes = declareRemotes(AccountReviewGateway.prototype, [
-  'status', 'reports', 'reportContent', 'importProject', 'dependencies',
+  'status', 'reports', 'reportContent', 'buildReport', 'importProject', 'dependencies',
 ])
 
 export default AccountReviewGateway
