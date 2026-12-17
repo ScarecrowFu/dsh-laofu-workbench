@@ -88,7 +88,20 @@ function runPython(cwd, args, options = {}) {
  */
 export function buildReport(workspacePath, kinds, options = {}) {
   const list = Array.isArray(kinds) ? kinds : [kinds]
-  if (list.length === 1 && list[0] === 'first') return runExporter(workspacePath, 'first', options)
+  if (list.length === 1 && list[0] === 'first') {
+    // The first report reads the contract layer, not platform CSVs; the user
+    // has only run L0, so build the contract before rendering it.
+    return runPython(projectRoot(workspacePath), ['scripts/契约/build_contract.py', '--platforms', 'douyin'], options)
+      .then(async (contract) => {
+        if (!contract.ok) return contract
+        const first = await runExporter(workspacePath, 'first', options)
+        return {
+          ...first,
+          output: `${contract.output}\n${first.output}`.trim(),
+          seconds: Number(((contract.seconds || 0) + (first.seconds || 0)).toFixed(2)),
+        }
+      })
+  }
   return runPython(projectRoot(workspacePath), reportArgs(kinds), options)
 }
 
