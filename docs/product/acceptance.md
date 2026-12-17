@@ -203,7 +203,7 @@
 - 视频号账号名在侧边栏底部 `.account-info`（不在顶部 420px 候选区），校准 probes 后读取 1 个候选；
 - YouTube 账号名在左侧 `#entity-label-container`（“我的频道”之后一行），频道稳定 ID 从 URL `/channel/UC…` 取得，校准后读取 8 个候选与 `accountKey`。
 
-在隔离 `.tooling/identity-real/home` 设置预期账号与 YouTube 频道地址后，`autoPublish/checkIdentity` 对视频号、YouTube 都返回 `verified`；此前抖音、B站、小红书、快手已验证，至此六平台只读账号探测全部通过（只在隔离 profile 与本机日志中；文档不记录昵称、账号 ID、频道 ID）。账号探测仍只读；视频号 / YouTube 的驱动内提交前守卫与只读回执复查尚未接入（仍是下一步）。
+在隔离 `.tooling/identity-real/home` 设置预期账号与 YouTube 频道地址后，`autoPublish/checkIdentity` 对视频号、YouTube 都返回 `verified`；此前抖音、B站、小红书、快手已验证，至此六平台只读账号探测全部通过（只在隔离 profile 与本机日志中；文档不记录昵称、账号 ID、频道 ID）。账号探测仍只读。`6041471` 把驱动内提交前账号守卫扩到六平台：视频号在侧栏 `.account-info` 读账号，YouTube 在 `#entity-label-container` 读频道名并用 `/channel/UC…` 作为稳定 ID（无频道地址时不武装）。真实只读守卫干跑：两个平台正确账号均 `GUARD_OK`，换成错误预期均 `GUARD_FAIL`（被阻断）；未执行提交。视频号 / YouTube 的只读回执复查（`verifyOnly`）仍未接入。
 
 ## 三平台真实预演（不提交）· 2026-12-17 23:52
 
