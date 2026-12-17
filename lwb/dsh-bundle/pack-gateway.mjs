@@ -15,7 +15,7 @@ function decorateRemote(prototype, method, exportName) {
 
 /** Browser-safe projection of the packs mounted in the current DSH Profile. */
 export class LwbPackGateway extends TypertRemoteService {
-  static inject = ['lwbPackRegistry', 'lwbPackRuntime', 'lwbPackWorkspaces', 'lwbPackServices', 'clientModules']
+  static inject = ['lwbPackRegistry', 'lwbPackRuntime', 'lwbPackWorkspaces', 'lwbPackServices', 'clientModules', 'tools']
 
   constructor(ctx) {
     super(ctx, 'lwbPacks')
@@ -50,6 +50,15 @@ export class LwbPackGateway extends TypertRemoteService {
     return this.ctx.clientModules.graph()
   }
 
+  /** Read-only inventory of the tools visible to a normal agent in this Host. */
+  async toolCatalog() {
+    await this.ctx.lwbPackRuntime.ready()
+    const tools = this.ctx.tools.definitions()
+      .map(definition => ({ name: definition.name, description: String(definition.description || '').slice(0, 240) }))
+      .sort((left, right) => left.name.localeCompare(right.name))
+    return { schemaVersion: 1, tools }
+  }
+
   async market() {
     await this.ctx.lwbPackRuntime.settle()
     return this.ctx.lwbPackRuntime.market()
@@ -78,7 +87,7 @@ decorateRemote(LwbPackGateway.prototype, 'list', 'list')
 decorateRemote(LwbPackGateway.prototype, 'market', 'market')
 decorateRemote(LwbPackGateway.prototype, 'load', 'load')
 decorateRemote(LwbPackGateway.prototype, 'unload', 'unload')
-for (const method of ['studio', 'studioSuggest', 'studioChange', 'clientGraph', 'visibility', 'clearData', 'unregisterWorkspace', 'executionStatus']) {
+for (const method of ['studio', 'studioSuggest', 'studioChange', 'clientGraph', 'toolCatalog', 'visibility', 'clearData', 'unregisterWorkspace', 'executionStatus']) {
   decorateRemote(LwbPackGateway.prototype, method, method)
 }
 

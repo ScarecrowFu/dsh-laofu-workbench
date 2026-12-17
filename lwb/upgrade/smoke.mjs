@@ -93,6 +93,15 @@ try {
     assert.ok((await rpc('lwbPacks/clientGraph')).entries.some(row => row.id === result.packageName))
     loaded.push(result)
   }
+  const hasAutoPublish = loaded.some(pack => pack.id === 'auto-publish')
+  const autoPublishTools = ['auto_publish_list', 'auto_publish_inspect', 'auto_publish_prepare_draft']
+  if (hasAutoPublish) {
+    const catalog = await rpc('lwbPacks/toolCatalog')
+    assert.ok(Array.isArray(catalog.tools) && catalog.tools.length > 0, 'the Host tool catalog should be readable')
+    for (const name of autoPublishTools) {
+      assert.ok(catalog.tools.some(tool => tool.name === name), `${name} should be registered in the real Host tool catalog`)
+    }
+  }
   // The account fixture is spoken-video's own durable record: it proves that
   // unload/reload keeps pack data, not just the registry. Keep it optional so a
   // commercial build that does not ship that pack still gets the lifecycle run.
@@ -127,7 +136,19 @@ try {
   assert.equal((await rpc('lwbPacks/list')).packs.length, 0)
   assert.equal((await rpc('lwbPacks/studio')).sources.length, 0)
   for (const result of loaded) assert.ok(!(await rpc('lwbPacks/clientGraph')).entries.some(row => row.id === result.packageName))
+  if (hasAutoPublish) {
+    const catalog = await rpc('lwbPacks/toolCatalog')
+    for (const name of autoPublishTools) {
+      assert.ok(!catalog.tools.some(tool => tool.name === name), `${name} should leave the Host tool catalog on unload`)
+    }
+  }
   for (const result of loaded) await rpc('lwbPacks/load', { request: { id: result.id } })
+  if (hasAutoPublish) {
+    const catalog = await rpc('lwbPacks/toolCatalog')
+    for (const name of autoPublishTools) {
+      assert.ok(catalog.tools.some(tool => tool.name === name), `${name} should return to the Host tool catalog after reload`)
+    }
+  }
   if (hasSpokenVideo) assert.equal((await rpc('spokenVideo/listAccounts')).accounts[0].name, 'Acceptance account')
   await stop()
   rpc = await start()
