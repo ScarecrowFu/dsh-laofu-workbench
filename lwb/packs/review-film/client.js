@@ -274,37 +274,196 @@ window.__ModuleLoader__.load({
                   row.hasNumber ? h('p', { className: 'rf-row-sub' }, '含数字，需核对来源') : null))))))));
     }
 
-    function FactsTab({ detail, plan, busy, onSave }) {
+    function safeJson(text, fallback) {
+      try { return JSON.parse(text); } catch { return fallback; }
+    }
+
+    function toBase64(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      const chunk = 0x8000;
+      for (let offset = 0; offset < bytes.length; offset += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + chunk));
+      }
+      return btoa(binary);
+    }
+
+    function EvidenceTab({ detail, plan, busy, media, mediaError, analyzing, uploading, onSave, onAnalyze, onUpload }) {
       const [text, setText] = React.useState(detail.facts);
       const dirty = text !== detail.facts;
       let parseError = '';
       try { JSON.parse(text); } catch (error) { parseError = error.message; }
       const entries = Object.entries(plan.facts || {});
-      return h('div', { className: 'rf-split' },
+      const assets = safeJson(detail.assets, {});
+      const rows = Object.entries(assets);
+      return h('div', { style: { display: 'grid', gap: 14 } },
         h('div', { className: 'rf-card' },
           h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
-            h('h3', null, '事实表'),
+            h('h3', null, `本期素材 · ${rows.length}`),
             h('div', { className: 'rf-actions' },
-              h('span', { className: 'rf-muted' }, dirty ? '有未保存改动' : '已保存'),
-              h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || !dirty || Boolean(parseError), onClick: () => onSave('Facts', text) }, busy ? '保存中…' : '保存并核对'))),
-          h('p', { className: 'rf-muted' }, '每条 run 必须有 source 和 scope；Token 总数必须等于 read + input + output；expect 与实际不一致会直接报错。'),
-          parseError ? h('p', { className: 'rf-error' }, `JSON 格式错误：${parseError}`) : null,
-          h('textarea', {
-            className: 'rf-textarea',
-            'data-code': 'true',
-            value: text,
-            spellCheck: false,
-            onChange: (event) => setText(event.target.value),
-          })),
+              uploading ? h('span', { className: 'rf-muted' }, `上传中 ${Math.round(uploading * 100)}%`) : null,
+              analyzing ? h('span', { className: 'rf-muted' }, '分析中…') : null,
+              h('label', { className: 'rf-button', style: { cursor: 'pointer' } },
+                '上传素材',
+                h('input', {
+                  type: 'file',
+                  accept: 'video/*,image/*',
+                  style: { display: 'none' },
+                  disabled: Boolean(uploading) || analyzing,
+                  onChange: (event) => { const file = event.target.files && event.target.files[0]; event.target.value = ''; if (file) onUpload(file); },
+                })),
+              h('button', { className: 'rf-button', type: 'button', disabled: busy || analyzing, onClick: onAnalyze }, '重新分析'))),
+          mediaError ? h('p', { className: 'rf-error' }, mediaError) : null,
+          rows.length === 0
+            ? h('p', { className: 'rf-muted' }, '还没有素材。上传本期录屏或图片后，这里会生成联系表和打点；分镜只能引用已登记的素材。')
+            : h('div', { className: 'rf-lib' }, rows.map(([alias, item]) => {
+              const info = (media && media[alias]) || {};
+              return h('article', { className: 'rf-lib-item', key: alias },
+                info.thumb ? h('img', { src: info.thumb, alt: `${alias} 联系表`, style: { width: '100%', borderRadius: 6, background: '#111' } }) : h('div', { className: 'rf-empty', style: { padding: 18 } }, info.error ? '无法读取' : '等待分析'),
+                h('strong', null, `${alias} · ${item.title || item.file}`),
+                h('span', { className: 'rf-episode-meta' },
+                  info.kind ? h('span', null, info.kind === 'video' ? `${Number(info.duration || 0).toFixed(1)}s` : '图片') : null,
+                  info.width ? h('span', null, `${info.width}×${info.height}`) : null,
+                  info.fps ? h('span', null, `${info.fps}fps`) : null),
+                info.error ? h('span', { className: 'rf-error' }, info.error) : null,
+                Object.keys(item.marks || {}).length
+                  ? h('span', { className: 'rf-muted' }, `标记：${Object.entries(item.marks).map(([name, at]) => `${name} ${at}s`).join(' · ')}`)
+                  : h('span', { className: 'rf-muted' }, '还没有打点，分镜只能按秒找。'));
+            }))),
+        h('div', { className: 'rf-split' },
+          h('div', { className: 'rf-card' },
+            h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+              h('h3', null, '事实表'),
+              h('div', { className: 'rf-actions' },
+                h('span', { className: 'rf-muted' }, dirty ? '有未保存改动' : '已保存'),
+                h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || !dirty || Boolean(parseError), onClick: () => onSave('Facts', text) }, busy ? '保存中…' : '保存并核对'))),
+            h('p', { className: 'rf-muted' }, '每条 run 必须有 source 和 scope；Token 总数必须等于 read + input + output；expect 与实际不一致会直接报错。'),
+            parseError ? h('p', { className: 'rf-error' }, `JSON 格式错误：${parseError}`) : null,
+            h('textarea', {
+              className: 'rf-textarea',
+              'data-code': 'true',
+              value: text,
+              spellCheck: false,
+              onChange: (event) => setText(event.target.value),
+            })),
+          h('div', { className: 'rf-card' },
+            h('h3', null, '计算结果'),
+            entries.length === 0
+              ? h('p', { className: 'rf-muted' }, '保存后会在这里看到 tokens、cost、diff、pct 等派生值。')
+              : h('table', { className: 'rf-table' },
+                h('thead', null, h('tr', null, h('th', null, '事实'), h('th', null, '值'))),
+                h('tbody', null, entries.map(([key, value]) => h('tr', { key },
+                  h('td', null, h('code', null, key)),
+                  h('td', null, String(value)))))))));
+    }
+
+    function VoiceRow({ row, busy, uploading, onUpload, onDelete }) {
+      return h('div', { className: 'rf-row', style: { gridTemplateColumns: '88px minmax(0,1fr) 150px' } },
+        h('code', null, row.stableId),
+        h('div', null,
+          h('p', null, row.sub),
+          h('p', { className: 'rf-row-sub' }, row.voice ? `${row.voice.duration.toFixed(2)}s · ${Math.round(row.voice.bytes / 1024)} KB` : '还没有配音')),
+        h('div', { className: 'rf-actions', style: { justifyContent: 'flex-end' } },
+          h('label', { className: 'rf-button', style: { cursor: 'pointer' } },
+            uploading ? '上传中…' : (row.voice ? '替换' : '上传 WAV'),
+            h('input', {
+              type: 'file',
+              accept: 'audio/wav,audio/x-wav,.wav',
+              style: { display: 'none' },
+              disabled: busy || uploading,
+              onChange: (event) => { const file = event.target.files && event.target.files[0]; event.target.value = ''; if (file) onUpload(row.stableId, file); },
+            })),
+          row.voice ? h('button', { className: 'rf-button', type: 'button', disabled: busy || uploading, onClick: () => onDelete(row.stableId) }, '删除') : null));
+    }
+
+    function VoiceTab({ plan, voice, busy, uploadingId, onUpload, onDelete, onRefresh }) {
+      const rows = (voice && voice.rows) || [];
+      const complete = voice && voice.complete;
+      return h('div', { className: 'rf-card' },
+        h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+          h('h3', null, complete ? '声音 · 已就绪' : `声音 · ${voice ? voice.voiced : 0}/${plan.rows.length} 句`),
+          h('div', { className: 'rf-actions' },
+            h('span', { className: 'rf-chip', 'data-tone': complete ? 'green' : 'orange' }, complete ? '全部有配音' : '还差配音'),
+            h('button', { className: 'rf-button', type: 'button', onClick: onRefresh }, '刷新'))),
+        h('p', { className: 'rf-muted' }, '逐句上传 24 kHz、16 bit、单声道的 WAV，文件名由系统按句子 ID 管理。配音齐了才能出片；词时间缺失时会按字估算。'),
+        rows.length === 0
+          ? h('p', { className: 'rf-muted' }, '还没有句子，先保存口播稿。')
+          : plan.chapters.map((chapter) => h('div', { key: chapter.index, style: { marginBottom: 10 } },
+            h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+              h('b', null, `${String(chapter.index + 1).padStart(2, '0')} ${chapter.name}`),
+              h('span', { className: 'rf-muted' }, `${chapter.lines} 句`)),
+            rows.filter((row) => row.chapterIndex === chapter.index).map((row) => h(VoiceRow, {
+              key: row.stableId,
+              row,
+              busy,
+              uploading: uploadingId === row.stableId,
+              onUpload,
+              onDelete,
+            })))));
+    }
+
+    function CutTab({ detail, plan, voice, run, previewImage, video, chapter, setChapter, busy, onProduce, onCancel, onPreview, onLoadVideo, covers, archive, archiveCheck, onCovers, onArchive, onCheckArchive }) {
+      const errors = plan.diagnostics.filter((item) => item.level === 'error');
+      const checks = [
+        ['剧本', plan.rows.length > 0, plan.rows.length > 0 ? `${plan.rows.length} 句` : '还没有句子'],
+        ['分镜', plan.shots.length > 0, plan.shots.length > 0 ? `${plan.shots.length} 个镜头` : '还没有镜头'],
+        ['事实', !errors.some((item) => item.code === 'FACTS'), errors.some((item) => item.code === 'FACTS') ? '事实表有错误' : '通过'],
+        ['配音', Boolean(voice && voice.complete), voice && voice.complete ? `${voice.voiced} 句` : '配音未完成'],
+      ];
+      const canProduce = checks.every(([, ok]) => ok) && !busy;
+      const running = run && ['queued', 'running', 'cancelling'].includes(run.status);
+      const result = run && run.kind === 'produce' && run.status === 'succeeded' ? run.result : null;
+      return h('div', { style: { display: 'grid', gap: 14 } },
         h('div', { className: 'rf-card' },
-          h('h3', null, '计算结果'),
-          entries.length === 0
-            ? h('p', { className: 'rf-muted' }, '保存后会在这里看到 tokens、cost、diff、pct 等派生值。')
-            : h('table', { className: 'rf-table' },
-              h('thead', null, h('tr', null, h('th', null, '事实'), h('th', null, '值'))),
-              h('tbody', null, entries.map(([key, value]) => h('tr', { key },
-                h('td', null, h('code', null, key)),
-                h('td', null, String(value))))))));
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, '出片'),
+            h('div', { className: 'rf-actions' },
+              running ? h('button', { className: 'rf-button', type: 'button', onClick: onCancel }, '取消')
+                : h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: !canProduce, onClick: onProduce }, '开始出片'))),
+          h('ul', { className: 'rf-check-list', style: { marginTop: 8 } }, checks.map(([label, ok, detail]) => h('li', { key: label, className: 'rf-check', 'data-status': ok ? 'ok' : 'warn' },
+            h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+            h('div', null, h('b', null, `${label}：${ok ? '就绪' : '未就绪'}`), h('span', null, detail))))),
+          h('p', { className: 'rf-muted' }, '逐章渲染并复用未变章节；完成后自动混音、验收。验收不通过不会标记为可交付。'),
+          run ? h('div', { style: { marginTop: 10 } },
+            h('p', { className: 'rf-muted' }, `任务 ${run.status} · ${run.phase}`),
+            h('ul', { className: 'rf-check-list' }, (run.progress || []).slice(-6).map((item, index) => h('li', { key: index, className: 'rf-check', 'data-status': 'warn' },
+              h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+              h('div', null, h('b', null, item.label || item.phase || item.chapter || '进行中'), h('span', null, item.chapter ? `${item.chapter}${item.reused ? ' · 复用' : ' · 渲染'}` : '')))))) : null,
+          run && run.error ? h('p', { className: 'rf-error' }, run.error) : null,
+          result ? h('div', { className: 'rf-card', style: { marginTop: 10 } },
+            h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+              h('h3', null, result.pass ? '验收通过' : '验收未通过'),
+              h('span', { className: 'rf-chip', 'data-tone': result.pass ? 'green' : 'red' }, result.pass ? '可交付' : '需处理')),
+            h('table', { className: 'rf-table' }, h('tbody', null,
+              h('tr', null, h('td', null, '时长'), h('td', null, `${Number(result.duration || 0).toFixed(2)} 秒`)),
+              h('tr', null, h('td', null, '响度'), h('td', null, `${result.lufs} LUFS / 峰值 ${result.peak} dBFS`)),
+              h('tr', null, h('td', null, '黑帧'), h('td', null, result.black && result.black.length ? result.black.join(', ') : '无')),
+              h('tr', null, h('td', null, '静止段'), h('td', null, result.still && result.still.length ? result.still.map((row) => `${row[0]}–${row[1]}s`).join('；') : '无')))),
+            video ? h('video', { controls: true, src: video, style: { width: '100%', marginTop: 8, borderRadius: 8 } }) : h('button', { className: 'rf-button', type: 'button', style: { marginTop: 8 }, onClick: onLoadVideo }, '载入审片版')) : null),
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, '交付'),
+            h('div', { className: 'rf-actions' },
+              h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onCovers }, '生成封面'),
+              h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onArchive }, '生成归档'),
+              h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onCheckArchive }, '校验归档'))),
+          h('p', { className: 'rf-muted' }, '封面按 16:9、4:3、3:4 各生成一张；归档记录配置、定稿配音、素材与成片摘要，校验会重读源文件。'),
+          archiveCheck ? h('p', { className: archiveCheck.ok ? 'rf-notice' : 'rf-error' }, archiveCheck.ok ? `归档校验通过：${archiveCheck.checked} 项。` : `归档校验失败：${archiveCheck.problems.map((item) => `${item.file}（${item.reason}）`).join('；')}`) : null,
+          archive ? h('p', { className: 'rf-muted' }, `归档已生成：${archive.files} 个文件、${archive.assets} 条素材。`) : null,
+          Object.keys(covers).length
+            ? h('div', { className: 'rf-lib', style: { marginTop: 8 } }, Object.entries(covers).map(([name, data]) => h('article', { className: 'rf-lib-item', key: name },
+              h('img', { src: data, alt: name, style: { width: '100%', borderRadius: 6 } }),
+              h('strong', null, name))))
+            : null),
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, '预览本章'),
+            h('div', { className: 'rf-actions' },
+              h('select', { className: 'rf-select', style: { width: 200 }, value: chapter, onChange: (event) => setChapter(event.target.value) },
+                plan.chapters.map((item) => h('option', { key: item.index, value: `h${item.index + 1}` }, `${String(item.index + 1).padStart(2, '0')} ${item.name}`))),
+              h('button', { className: 'rf-button', type: 'button', disabled: !voice || !voice.complete || running, onClick: () => onPreview(chapter) }, '生成联系表'))),
+          h('p', { className: 'rf-muted' }, '预览会编译本章并截取关键帧；未配音时不能预览。'),
+          previewImage ? h('img', { src: previewImage, alt: '本章预览', style: { width: '100%', borderRadius: 8, marginTop: 8 } }) : null));
     }
 
     function StoryboardTab({ detail, plan, busy, onSave }) {
@@ -416,6 +575,19 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [showMeta, setShowMeta] = React.useState(false);
       const [showEnv, setShowEnv] = React.useState(false);
+      const [media, setMedia] = React.useState(null);
+      const [mediaError, setMediaError] = React.useState('');
+      const [analyzing, setAnalyzing] = React.useState(false);
+      const [uploading, setUploading] = React.useState(0);
+      const [voice, setVoice] = React.useState(null);
+      const [uploadingVoice, setUploadingVoice] = React.useState(null);
+      const [run, setRun] = React.useState(null);
+      const [video, setVideo] = React.useState(null);
+      const [previewImage, setPreviewImage] = React.useState(null);
+      const [chapter, setChapter] = React.useState('h1');
+      const [covers, setCovers] = React.useState({});
+      const [archive, setArchive] = React.useState(null);
+      const [archiveCheck, setArchiveCheck] = React.useState(null);
 
       React.useEffect(() => {
         api('listEpisodes')
@@ -440,11 +612,91 @@ window.__ModuleLoader__.load({
         if (!episodeId) return;
         let alive = true;
         setBusy(true);
+        setMedia(null);
+        setVoice(null);
+        setRun(null);
+        setVideo(null);
+        setPreviewImage(null);
+        setChapter('h1');
+        setCovers({});
+        setArchive(null);
+        setArchiveCheck(null);
         load(episodeId)
           .catch((cause) => { if (alive) setError(cause.message); })
           .finally(() => { if (alive) setBusy(false); });
         return () => { alive = false; };
       }, [episodeId, load]);
+
+      const loadMedia = React.useCallback(async () => {
+        if (!episodeId) return;
+        setAnalyzing(true);
+        setMediaError('');
+        try {
+          const result = await api('episodeMedia', { id: episodeId });
+          setMedia(result.media);
+        } catch (cause) {
+          setMediaError(cause.message);
+        } finally {
+          setAnalyzing(false);
+        }
+      }, [api, episodeId]);
+
+      const loadVoice = React.useCallback(async () => {
+        if (!episodeId) return;
+        try {
+          setVoice(await api('voiceStatus', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      }, [api, episodeId]);
+
+      const loadVideo = React.useCallback(async () => {
+        if (!episodeId) return;
+        try {
+          const data = await api('readMedia', { id: episodeId, kind: 'video' });
+          setVideo(`data:${data.mediaType};base64,${data.data}`);
+        } catch (cause) {
+          setError(cause.message);
+        }
+      }, [api, episodeId]);
+
+      React.useEffect(() => {
+        if (stage === 'evidence' && detail && media === null && !analyzing) void loadMedia();
+      }, [stage, detail, media, analyzing, loadMedia]);
+
+      React.useEffect(() => {
+        if (stage === 'voice' && detail && voice === null) void loadVoice();
+      }, [stage, detail, voice, loadVoice]);
+
+      React.useEffect(() => {
+        if (!run || !['queued', 'running', 'cancelling'].includes(run.status)) return undefined;
+        const timer = setInterval(() => {
+          api('runStatus', { runId: run.id })
+            .then((next) => {
+              setRun(next);
+              if (next.kind === 'preview' && next.status === 'succeeded' && next.result && next.result.image) setPreviewImage(next.result.image);
+              if (next.kind === 'produce' && next.status === 'succeeded') {
+                void load(episodeId);
+                void loadVideo();
+              }
+              if (next.kind === 'covers' && next.status === 'succeeded') {
+                (async () => {
+                  const loaded = {};
+                  for (const name of ['16比9', '4比3', '3比4']) {
+                    try {
+                      const cover = await api('readCover', { id: episodeId, name });
+                      loaded[name] = `data:${cover.mediaType};base64,${cover.data}`;
+                    } catch { /* one missing ratio should not hide the others */ }
+                  }
+                  setCovers(loaded);
+                })();
+              }
+              if (next.kind === 'archive' && next.status === 'succeeded') setArchive(next.result);
+            })
+            .catch((cause) => setError(cause.message));
+        }, 1500);
+        return () => clearInterval(timer);
+      }, [run, api, episodeId, load, loadVideo]);
 
       const save = async (kind, value, payloadKey) => {
         setBusy(true);
@@ -466,7 +718,121 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const saveMeta = (form) => save('Episode', form, 'patch');
+      const uploadMedia = async (file) => {
+        setUploading(0.01);
+        setMediaError('');
+        try {
+          const begin = await api('beginUpload', { id: episodeId, name: file.name, size: file.size });
+          const limit = begin.chunkLimit || 4 * 1024 * 1024;
+          for (let offset = 0; offset < file.size; offset += limit) {
+            const bytes = await file.slice(offset, Math.min(file.size, offset + limit)).arrayBuffer();
+            await api('putUpload', { id: episodeId, uploadId: begin.uploadId, data: toBase64(bytes) });
+            setUploading(Math.min(1, (offset + limit) / file.size));
+          }
+          const result = await api('finishUpload', { id: episodeId, uploadId: begin.uploadId });
+          setMedia(result.media);
+          setUploading(0);
+          await load(episodeId);
+        } catch (cause) {
+          setUploading(0);
+          setMediaError(cause.message);
+        }
+      };
+
+      const analyze = async () => {
+        setAnalyzing(true);
+        setMediaError('');
+        try {
+          const result = await api('analyzeEpisode', { id: episodeId });
+          setMedia(result.media);
+          await load(episodeId);
+        } catch (cause) {
+          setMediaError(cause.message);
+        } finally {
+          setAnalyzing(false);
+        }
+      };
+
+      const uploadVoice = async (stableId, file) => {
+        setUploadingVoice(stableId);
+        setError('');
+        try {
+          const data = toBase64(await file.arrayBuffer());
+          setVoice(await api('uploadVoice', { id: episodeId, stableId, data }));
+        } catch (cause) {
+          setError(cause.message);
+        } finally {
+          setUploadingVoice(null);
+        }
+      };
+
+      const deleteVoice = async (stableId) => {
+        setError('');
+        try {
+          setVoice(await api('deleteVoice', { id: episodeId, stableId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const makeCovers = async () => {
+        setError('');
+        try {
+          setRun(await api('buildCovers', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const makeArchive = async () => {
+        setError('');
+        setArchiveCheck(null);
+        try {
+          setRun(await api('archiveEpisode', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const verifyArchive = async () => {
+        setError('');
+        try {
+          setArchiveCheck(await api('checkArchive', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const produce = async () => {
+        setError('');
+        setNotice('');
+        setVideo(null);
+        setPreviewImage(null);
+        try {
+          setRun(await api('produce', { id: episodeId }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const previewChapter = async (target) => {
+        setError('');
+        setPreviewImage(null);
+        try {
+          setRun(await api('previewChapter', { id: episodeId, chapter: target }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const cancelRun = async () => {
+        if (!run) return;
+        try {
+          setRun(await api('cancelRun', { runId: run.id }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
 
       if (!episodeId) {
         return h('section', { className: 'rf-page' },
@@ -482,33 +848,77 @@ window.__ModuleLoader__.load({
           error ? h('p', { className: 'rf-error' }, error) : null);
       }
 
-      const next = plan.stages.find((item) => item.state !== 'ready') || plan.stages[plan.stages.length - 1];
+      const stages = plan.stages.map((item) => {
+        if (item.id === 'voice') {
+          return {
+            ...item,
+            state: voice ? (voice.complete ? 'ready' : 'issues') : item.state,
+            detail: voice ? `${voice.voiced}/${voice.total} 句已配音` : item.detail,
+          };
+        }
+        if (item.id === 'cut') {
+          const produceRun = run && run.kind === 'produce' ? run : null;
+          const passed = produceRun && produceRun.status === 'succeeded' && produceRun.result && produceRun.result.pass;
+          return {
+            ...item,
+            state: passed ? 'ready' : produceRun && produceRun.status === 'failed' ? 'issues' : item.state,
+            detail: passed ? `${Number(produceRun.result.duration || 0).toFixed(1)}s · 验收通过` : produceRun ? '制作中' : '还未出片',
+          };
+        }
+        return item;
+      });
+      const next = stages.find((item) => item.state !== 'ready') || stages[stages.length - 1];
       const errors = plan.diagnostics.filter((item) => item.level === 'error');
+      const running = run && ['queued', 'running', 'cancelling'].includes(run.status);
       const tab = (id) => {
         if (id === 'script') return h(ScriptTab, { key: `s-${detail.episode.revision}`, detail, plan, busy, onSave: (kind, value) => save(kind, value, 'text') });
-        if (id === 'evidence') return h(FactsTab, { key: `f-${detail.episode.revision}`, detail, plan, busy, onSave: (kind, value) => save(kind, value, 'source') });
-        if (id === 'storyboard') return h(StoryboardTab, { key: `b-${detail.episode.revision}`, detail, plan, busy, onSave: (kind, value) => save(kind, value, 'source') });
-        if (id === 'voice') {
-          return h(PlannedStage, {
-            title: '声音',
-            summary: `这一期有 ${plan.rows.length} 句。下一阶段会在这里逐句生成或上传配音，并用词时间校准镜头卡点。`,
-            items: [
-              '逐句 WAV 或 LWB / 百炼配音，失败可单句重试',
-              '词时间状态：已验证 / 按字估算',
-              '复听队列直接读取引擎的复核结果',
-              '锁定配音后，改字幕不会重配音',
-            ],
+        if (id === 'evidence') {
+          return h(EvidenceTab, {
+            key: `e-${detail.episode.revision}`,
+            detail,
+            plan,
+            busy,
+            media,
+            mediaError,
+            analyzing,
+            uploading,
+            onSave: (kind, value) => save(kind, value, 'source'),
+            onAnalyze: analyze,
+            onUpload: uploadMedia,
           });
         }
-        return h(PlannedStage, {
-          title: '成片',
-          summary: '渲染链路接入后，这里会先列出复用与重渲染章节，再逐章渲染、混音、验收。',
-          items: [
-            '逐章 HyperFrames 渲染与缓存复用',
-            '响度、黑帧、静止段与帧数验收',
-            '720p 审片版与母版下载',
-            '三比例封面与发布草稿',
-          ],
+        if (id === 'storyboard') return h(StoryboardTab, { key: `b-${detail.episode.revision}`, detail, plan, busy, onSave: (kind, value) => save(kind, value, 'source') });
+        if (id === 'voice') {
+          return h(VoiceTab, {
+            plan,
+            voice,
+            busy,
+            uploadingId: uploadingVoice,
+            onUpload: uploadVoice,
+            onDelete: deleteVoice,
+            onRefresh: loadVoice,
+          });
+        }
+        return h(CutTab, {
+          detail,
+          plan,
+          voice,
+          run,
+          previewImage,
+          video,
+          chapter,
+          setChapter,
+          busy: running,
+          onProduce: produce,
+          onCancel: cancelRun,
+          onPreview: previewChapter,
+          onLoadVideo: loadVideo,
+          covers,
+          archive,
+          archiveCheck,
+          onCovers: makeCovers,
+          onArchive: makeArchive,
+          onCheckArchive: verifyArchive,
         });
       };
 
@@ -520,7 +930,8 @@ window.__ModuleLoader__.load({
             h('h1', { style: { marginTop: 8 } }, `${detail.episode.number} · ${detail.episode.title}`),
             h('p', null, `${plan.summary.chapters} 章 · ${plan.summary.lines} 句 · ${plan.summary.shots} 镜 · 最近保存 ${ago(detail.episode.updatedAt)}`)),
           h('div', { className: 'rf-actions' },
-            h(Chip, { tone: errors.length ? 'red' : plan.summary.ready ? 'green' : 'blue' }, errors.length ? `${errors.length} 个问题` : plan.summary.ready ? '可出片' : `下一步：${next.label}`),
+            running ? h(Chip, { tone: 'orange' }, `任务：${run.phase}`) : null,
+            h(Chip, { tone: errors.length ? 'red' : 'blue' }, errors.length ? `${errors.length} 个问题` : `下一步：${next.label}`),
             h('select', {
               className: 'rf-select',
               style: { width: 210 },
@@ -532,8 +943,8 @@ window.__ModuleLoader__.load({
         error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
         notice ? h('p', { className: 'rf-notice' }, notice) : null,
         showEnv ? h(EnvPanel, { api, onClose: () => setShowEnv(false) }) : null,
-        showMeta ? h(MetaPanel, { detail, busy, onSave: saveMeta, onClose: () => setShowMeta(false) }) : null,
-        h(StageRail, { stages: plan.stages, active: stage, onSelect: setStage }),
+        showMeta ? h(MetaPanel, { detail, busy, onSave: (form) => save('Episode', form, 'patch'), onClose: () => setShowMeta(false) }) : null,
+        h(StageRail, { stages, active: stage, onSelect: setStage }),
         h('div', { className: 'rf-layout' },
           h('div', null, tab(stage)),
           h('aside', { className: 'rf-rail' },
@@ -550,50 +961,124 @@ window.__ModuleLoader__.load({
               : null,
             h('div', { className: 'rf-card' },
               h('h3', null, '下一步'),
-              h('p', { className: 'rf-muted' }, next.state === 'ready' ? '所有已接入的阶段都就绪了。' : `${next.label}：${next.detail}`),
+              h('p', { className: 'rf-muted' }, next.state === 'ready' ? '所有阶段都就绪了。' : `${next.label}：${next.detail}`),
               h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', onClick: () => setStage(next.id) }, `打开${next.label}`)))));
     }
+
 
     /* ---------------------------------------------------------------- 素材库 */
 
     function LibraryPage() {
       const api = useApi();
       const [state, setState] = React.useState({ loading: true, data: null, error: '' });
+      const [source, setSource] = React.useState('');
+      const [run, setRun] = React.useState(null);
+      const [report, setReport] = React.useState(null);
+      const [error, setError] = React.useState('');
+
+      const load = React.useCallback(() => {
+        setState((current) => ({ ...current, loading: true }));
+        api('library')
+          .then((data) => setState({ loading: false, data, error: '' }))
+          .catch((cause) => setState({ loading: false, data: null, error: cause.message }));
+      }, [api]);
+
+      React.useEffect(() => { load(); }, [load]);
 
       React.useEffect(() => {
-        let alive = true;
-        api('library')
-          .then((data) => { if (alive) setState({ loading: false, data, error: '' }); })
-          .catch((cause) => { if (alive) setState({ loading: false, data: null, error: cause.message }); });
-        return () => { alive = false; };
-      }, [api]);
+        if (!run || !['queued', 'running', 'cancelling'].includes(run.status)) return undefined;
+        const timer = setInterval(() => {
+          api('runStatus', { runId: run.id })
+            .then((next) => {
+              setRun(next);
+              if (next.status === 'succeeded' || next.status === 'failed') {
+                setReport(next.result || (next.error ? { error: next.error } : null));
+                if (next.status === 'succeeded') load();
+              }
+            })
+            .catch((cause) => setError(cause.message));
+        }, 1500);
+        return () => clearInterval(timer);
+      }, [run, api, load]);
+
+      const startImport = async () => {
+        if (!source.trim()) return;
+        setError('');
+        setReport(null);
+        try {
+          setRun(await api('importLibrary', { sourcePath: source.trim() }));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const audit = async () => {
+        setError('');
+        try {
+          setReport(await api('auditLibrary'));
+        } catch (cause) {
+          setError(cause.message);
+        }
+      };
+
+      const importing = run && ['queued', 'running', 'cancelling'].includes(run.status);
 
       return h('section', { className: 'rf-page' },
         h('header', { className: 'rf-top' },
           h('div', null,
             h('h1', null, '素材库'),
             h('p', null, '按内容寻址保存录屏与图片；下一期能不能想起用它，取决于这里的标记和引用。')),
-          h('span', { className: 'rf-chip' }, state.data ? `${state.data.count} 条` : '读取中')),
-        state.error ? h('p', { className: 'rf-error' }, state.error) : null,
+          h('div', { className: 'rf-actions' },
+            h('span', { className: 'rf-chip' }, state.data ? `${state.data.count} 条` : '读取中'),
+            h('button', { className: 'rf-button', type: 'button', onClick: audit }, '审计'))),
+        error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
+        h('div', { className: 'rf-card' },
+          h('h3', null, '导入现有素材库'),
+          h('p', { className: 'rf-muted' }, '填现有素材库目录的绝对路径（含 catalog.json、原件、关键帧）。导入会逐条校验 sha256，重复内容只保留一份。'),
+          h('div', { className: 'rf-actions' },
+            h('input', {
+              className: 'rf-input',
+              style: { flex: 1 },
+              value: source,
+              placeholder: '/Users/…/00-公共素材库',
+              onChange: (event) => setSource(event.target.value),
+            }),
+            h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: importing || !source.trim(), onClick: startImport }, importing ? '导入中…' : '开始导入')),
+          importing ? h('p', { className: 'rf-muted' }, `${run.phase} · ${JSON.stringify((run.progress || []).slice(-1)[0] || {})}`) : null,
+          run && run.status === 'failed' ? h('p', { className: 'rf-error' }, run.error) : null,
+          report && report.imported !== undefined
+            ? h('p', { className: 'rf-notice' }, `导入完成：新增 ${report.imported}，复用 ${report.reused}，损坏 ${report.corrupt}，当前 ${report.total} 条。`)
+            : null,
+          report && report.total !== undefined && report.imported === undefined
+            ? h('div', null,
+              h('p', { className: report.problems.length ? 'rf-error' : 'rf-notice' }, `审计：${report.ok}/${report.total} 通过，${report.problems.length} 个问题。`),
+              report.problems && report.problems.length
+                ? h('ul', { className: 'rf-check-list' }, report.problems.slice(0, 10).map((item, index) => h('li', { key: index, className: 'rf-check', 'data-status': 'warn' },
+                  h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+                  h('div', null, h('b', null, item.id), h('span', null, item.reason)))))
+                : null)
+            : null,
+          state.data ? h('p', { className: 'rf-muted' }, `库目录：${state.data.libraryPath}`) : null),
         state.loading ? h('p', { className: 'rf-muted' }, '正在读取素材库…') : null,
         state.data && state.data.empty
           ? h('div', { className: 'rf-empty' },
             h('strong', null, '素材库还是空的'),
-            h('p', { className: 'rf-muted' }, '下一阶段会提供两件事：把现有素材库按 sha256 迁进来，以及把本期录屏收进来。'),
-            h('p', { className: 'rf-muted' }, `库目录：${state.data.libraryPath}`))
+            h('p', { className: 'rf-muted' }, '把现有素材库导入进来，或者在「制片台 → 证据」里上传本期录屏。'))
           : state.data
             ? h('div', { className: 'rf-lib' }, state.data.items.map((item) => h('article', { className: 'rf-lib-item', key: item.id },
               h('strong', null, item.title || item.id),
               h('span', { className: 'rf-episode-meta' },
                 h('span', null, item.kind === 'video' ? `${Number(item.duration || 0).toFixed(1)}s` : '图片'),
                 item.width ? h('span', null, `${item.width}×${item.height}`) : null,
-                item.origin ? h(Chip, { tone: 'orange' }, `旧期 · ${item.origin}`) : null),
+                item.origin ? h(Chip, { tone: 'orange' }, `旧期 · ${item.origin}`) : null,
+                item.usedBy && item.usedBy.length ? h('span', null, `已用于 ${item.usedBy.join('、')}`) : null),
               Object.keys(item.marks || {}).length
                 ? h('span', { className: 'rf-muted' }, `标记：${Object.entries(item.marks).map(([name, at]) => `${name} ${at}s`).join(' · ')}`)
                 : h('span', { className: 'rf-muted' }, '还没有打点，分镜时只能按秒找。'))))
             : null,
       );
     }
+
 
     function apply(ctx) {
       ctx.effect(() => {

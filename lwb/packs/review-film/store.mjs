@@ -212,6 +212,10 @@ export default class ReviewFilmStore {
     return this.#saveJson(id, 'facts.json', source, expectedRevision, '事实表')
   }
 
+  saveAssets(id, source, expectedRevision) {
+    return this.#saveJson(id, 'assets.json', source, expectedRevision, '素材表')
+  }
+
   saveStoryboard(id, source, expectedRevision) {
     return this.#saveJson(id, 'storyboard.json', source, expectedRevision, '分镜')
   }
@@ -275,6 +279,18 @@ export default class ReviewFilmStore {
       entry.updatedAt = now()
       await this.#writeIndex()
       return entry.summary
+    })
+  }
+
+  /** Record the last successful cut so the episode list can say "已出片". */
+  async updateDelivery(id, delivery) {
+    return this.writes.run('review-film:store', async () => {
+      const entry = this.index.find((item) => item.id === id)
+      if (!entry) return null
+      entry.delivery = delivery
+      entry.updatedAt = now()
+      await this.#writeIndex()
+      return entry.delivery
     })
   }
 
@@ -342,6 +358,11 @@ export default class ReviewFilmStore {
       throw new ReviewFilmStoreError('剧集标识无效。', 'INVALID_ID')
     }
     return join(this.episodesRoot, id)
+  }
+
+  /** Absolute directory of one episode; only the host half ever sees this. */
+  episodeDir(id) {
+    return this.#directory(id)
   }
 
   async #writeIndex() {
