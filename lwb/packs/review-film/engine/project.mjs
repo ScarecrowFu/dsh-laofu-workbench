@@ -9,6 +9,7 @@
 import { FactsError, computeFacts, factWarnings, fill } from './facts.mjs'
 import { ScriptError, parseScript, validateCuts } from './script.mjs'
 import { validateStoryboard } from './storyboard.mjs'
+import { numberChecks, numberSummary } from './numbers.mjs'
 
 const ACCENT = /^#[a-fA-F0-9]{6}$/u
 
@@ -97,12 +98,22 @@ export function planProject(input = {}) {
     }
   }
 
-  if (parsed.numbers.length > 0) {
-    diagnostics.push(diagnostic(
-      'warning',
-      'SCRIPT_NUMBERS',
-      `${parsed.numbers.length} 句含数字，出片前逐项核对来源与口径。`,
-    ))
+  const checks = numberChecks(parsed.rows, isObject(episode.numbers) ? episode.numbers : {})
+  const numbers = numberSummary(checks)
+  if (numbers.total > 0) {
+    if (numbers.unresolved > 0) {
+      diagnostics.push(diagnostic(
+        'warning',
+        'SCRIPT_NUMBERS',
+        `${numbers.total} 句含数字：${numbers.statistical} 条统计、${numbers.descriptive} 条描述；${numbers.unresolved} 条统计还没有来源，出片前必须补齐。`,
+      ))
+    } else {
+      diagnostics.push(diagnostic(
+        'info',
+        'SCRIPT_NUMBERS',
+        `${numbers.total} 句含数字：${numbers.statistical} 条统计均有来源，${numbers.descriptive} 条为描述性数字。`,
+      ))
+    }
   }
 
   const errors = diagnostics.filter((item) => item.level === 'error')
@@ -130,9 +141,11 @@ export function planProject(input = {}) {
     lines: parsed.rows.length,
     shots: shots.length,
     issues: errors.length,
+    numbers,
     // "Ready to cut" means every stage is ready. Editing stages alone are not
     // enough: until voice and render land, an episode is never deliverable.
-    ready: errors.length === 0 && parsed.rows.length > 0 && shots.length > 0 && stages.every((item) => item.state === 'ready'),
+    ready: errors.length === 0 && parsed.rows.length > 0 && shots.length > 0
+      && numbers.unresolved === 0 && stages.every((item) => item.state === 'ready'),
   }
 
   return {
@@ -165,6 +178,7 @@ export function planProject(input = {}) {
       hasNumber: row.hasNumber,
     })),
     numbers: parsed.numbers,
+    numberChecks: checks,
     facts,
     shots: shots.map((shot, index) => ({
       index: index + 1,

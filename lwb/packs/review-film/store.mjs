@@ -212,6 +212,27 @@ export default class ReviewFilmStore {
     return this.#saveJson(id, 'facts.json', source, expectedRevision, '事实表')
   }
 
+  /** Merge per-sentence number provenance; `null` removes an override. */
+  async updateNumbers(id, entries, expectedRevision) {
+    return this.#mutate(id, expectedRevision, async (dir, record) => {
+      const input = object(entries, '数字来源')
+      if (Object.keys(input).length > 500) throw new ReviewFilmStoreError('一次最多更新 500 条数字来源。', 'INVALID_INPUT')
+      const numbers = { ...(record.numbers ?? {}) }
+      for (const [stableId, value] of Object.entries(input)) {
+        if (!/^[\w-]{1,64}$/u.test(stableId)) throw new ReviewFilmStoreError('句子编号无效。', 'INVALID_INPUT')
+        if (value === null) {
+          delete numbers[stableId]
+          continue
+        }
+        const item = object(value, '数字条目')
+        const kind = item.kind === 'descriptive' ? 'descriptive' : 'stat'
+        const source = typeof item.source === 'string' ? item.source.trim().slice(0, 500) : ''
+        numbers[stableId] = { kind, ...(source ? { source } : {}) }
+      }
+      return { ...record, numbers }
+    })
+  }
+
   saveAssets(id, source, expectedRevision) {
     return this.#saveJson(id, 'assets.json', source, expectedRevision, '素材表')
   }

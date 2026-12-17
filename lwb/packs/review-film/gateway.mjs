@@ -10,6 +10,7 @@ import { auditLibrary, importLibrary, readCatalog } from './engine/library.mjs'
 import { analyzeEpisodeAssets } from './engine/analyze.mjs'
 import { buildEpisodeScenes, hyperframes } from './engine/scene-compiler.mjs'
 import { buildStoryboardDraft } from './engine/draft.mjs'
+import { assertNumbersSourced } from './engine/numbers.mjs'
 import { synthesizeVoiceover } from './engine/tts.mjs'
 import { validateStoryboard } from './engine/storyboard.mjs'
 import { renderEpisode } from './engine/render.mjs'
@@ -108,6 +109,14 @@ export class ReviewFilmGateway extends LwbPackGateway {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const episode = await this.store.saveAssets(request?.id, request?.source, request?.expectedRevision)
+      return { episode, plan: await this.planFor(request.id) }
+    })
+  }
+
+  async saveNumbers(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const episode = await this.store.updateNumbers(request?.id, request?.entries, request?.expectedRevision)
       return { episode, plan: await this.planFor(request.id) }
     })
   }
@@ -427,6 +436,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
         const project = await this.store.readProject(id)
         const plan = planProject(project)
         if (!plan.shots.length) throw new AssetError('分镜还没有确认。', 'PRODUCTION_NO_STORYBOARD')
+        assertNumbersSourced(plan)
         let missing = 0
         for (const row of plan.rows) {
           const present = await stat(join(project.dir, 'voice', `${row.stableId}.wav`)).then(() => true, () => false)
@@ -464,6 +474,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
     const project = await this.store.readProject(id)
     const plan = planProject(project)
     if (!plan.shots.length) throw new AssetError('分镜还没有确认。', 'PRODUCTION_NO_STORYBOARD')
+    assertNumbersSourced(plan)
     const service = await this.ttsService()
     progress({ phase: 'voice', label: '生成配音', done: 0, total: plan.rows.length })
     const result = await synthesizeVoiceover({
@@ -490,6 +501,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
 
   async produceProject(id, { signal, progress }) {
     const project = await this.store.readProject(id)
+    assertNumbersSourced(planProject(project))
     progress({ phase: 'analyze', label: '分析素材' })
     const { assetInfo } = await analyzeEpisodeAssets({ episodeDir: project.dir, assets: project.assets, signal })
     progress({ phase: 'build', label: '编译分镜' })
@@ -702,6 +714,7 @@ const remotes = declareRemotes(ReviewFilmGateway.prototype, [
   'saveFacts',
   'saveStoryboard',
   'saveAssets',
+  'saveNumbers',
   'analyzeEpisode',
   'episodeMedia',
   'beginUpload',

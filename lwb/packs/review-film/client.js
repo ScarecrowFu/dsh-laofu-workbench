@@ -288,8 +288,12 @@ window.__ModuleLoader__.load({
       return btoa(binary);
     }
 
-    function EvidenceTab({ detail, plan, busy, media, mediaError, analyzing, uploading, onSave, onAnalyze, onUpload }) {
+    function EvidenceTab({ detail, plan, busy, media, mediaError, analyzing, uploading, onSave, onAnalyze, onUpload, onSaveNumbers }) {
       const [text, setText] = React.useState(detail.facts);
+      const [numberSource, setNumberSource] = React.useState('');
+      const checks = plan.numberChecks || [];
+      const numbers = plan.summary.numbers || { total: 0, statistical: 0, descriptive: 0, unresolved: 0 };
+      const unresolved = checks.filter((check) => !check.resolved);
       const dirty = text !== detail.facts;
       let parseError = '';
       try { JSON.parse(text); } catch (error) { parseError = error.message; }
@@ -330,6 +334,42 @@ window.__ModuleLoader__.load({
                   ? h('span', { className: 'rf-muted' }, `标记：${Object.entries(item.marks).map(([name, at]) => `${name} ${at}s`).join(' · ')}`)
                   : h('span', { className: 'rf-muted' }, '还没有打点，分镜只能按秒找。'));
             }))),
+        h('div', { className: 'rf-card' },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('h3', null, `数字来源 · ${numbers.unresolved} 条待补`),
+            h(Chip, { tone: numbers.unresolved ? 'orange' : 'green' }, numbers.unresolved ? '出片前必须补齐' : '已齐')),
+          h('p', { className: 'rf-muted' }, numbers.total
+            ? `稿件里 ${numbers.total} 句含数字：${numbers.statistical} 条统计、${numbers.descriptive} 条描述。统计数字必须写来源；描述性数字（如“三只鹈鹕”）不需要。`
+            : '稿件里没有数字。'),
+          unresolved.length
+            ? h('div', { className: 'rf-actions' },
+              h('input', {
+                className: 'rf-input',
+                style: { flex: 1 },
+                placeholder: '统一来源，例如：本期测试记录 / 2026-12-17',
+                value: numberSource,
+                onChange: (event) => setNumberSource(event.target.value),
+              }),
+              h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || !numberSource.trim(), onClick: () => {
+                const entries = {};
+                for (const check of unresolved) entries[check.stableId] = { kind: 'stat', source: numberSource.trim() };
+                onSaveNumbers(entries);
+              } }, `应用到 ${unresolved.length} 条`),
+              h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: () => {
+                const entries = {};
+                for (const check of unresolved) entries[check.stableId] = { kind: 'descriptive' };
+                onSaveNumbers(entries);
+              } }, '待核的都是描述性'))
+            : null,
+          unresolved.length
+            ? h('ul', { className: 'rf-check-list' }, unresolved.slice(0, 12).map((check) => h('li', { key: check.stableId, className: 'rf-check', 'data-status': 'warn' },
+              h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+              h('div', { style: { display: 'grid', gap: 4 } },
+                h('b', null, check.text),
+                h('span', null, `${check.chapter} · 统计数字`),
+                h('button', { className: 'rf-button', type: 'button', style: { justifySelf: 'start' }, disabled: busy, onClick: () => onSaveNumbers({ [check.stableId]: { kind: 'descriptive' } }) }, '其实是描述性')))))
+            : null,
+          unresolved.length > 12 ? h('p', { className: 'rf-muted' }, `还有 ${unresolved.length - 12} 条，补齐后会继续减少。`) : null),
         h('div', { className: 'rf-split' },
           h('div', { className: 'rf-card' },
             h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
@@ -413,10 +453,12 @@ window.__ModuleLoader__.load({
 
     function CutTab({ detail, plan, voice, run, previewImage, video, chapter, setChapter, busy, onProduce, onCancel, onPreview, onLoadVideo, covers, archive, archiveCheck, onCovers, onArchive, onCheckArchive }) {
       const errors = plan.diagnostics.filter((item) => item.level === 'error');
+      const numbers = (plan.summary && plan.summary.numbers) || { unresolved: 0 };
       const checks = [
         ['剧本', plan.rows.length > 0, plan.rows.length > 0 ? `${plan.rows.length} 句` : '还没有句子'],
         ['分镜', plan.shots.length > 0, plan.shots.length > 0 ? `${plan.shots.length} 个镜头` : '还没有镜头'],
         ['事实', !errors.some((item) => item.code === 'FACTS'), errors.some((item) => item.code === 'FACTS') ? '事实表有错误' : '通过'],
+        ['数字来源', numbers.unresolved === 0, numbers.unresolved === 0 ? '通过' : `${numbers.unresolved} 条待补`],
         ['配音', Boolean(voice && voice.complete), voice && voice.complete ? `${voice.voiced} 句` : '配音未完成'],
       ];
       const canProduce = checks.every(([, ok]) => ok) && !busy;
@@ -641,7 +683,7 @@ window.__ModuleLoader__.load({
       const [episodes, setEpisodes] = React.useState(lastEpisodes.length ? lastEpisodes : null);
       const [detail, setDetail] = React.useState(null);
       const [plan, setPlan] = React.useState(null);
-      const [stage, setStage] = React.useState('script');
+      const [stage, setStage] = React.useState('storyboard');
       const [error, setError] = React.useState('');
       const [notice, setNotice] = React.useState('');
       const [busy, setBusy] = React.useState(false);
@@ -663,6 +705,7 @@ window.__ModuleLoader__.load({
       const [archiveCheck, setArchiveCheck] = React.useState(null);
       const [proposal, setProposal] = React.useState(null);
       const [voiceAccount, setVoiceAccount] = React.useState(null);
+      const [advanced, setAdvanced] = React.useState(false);
 
       React.useEffect(() => {
         api('voiceAccount').then(setVoiceAccount).catch(() => {});
@@ -703,6 +746,8 @@ window.__ModuleLoader__.load({
         setArchiveCheck(null);
         setLastProduce(null);
         setProposal(null);
+        setAdvanced(false);
+        setStage('storyboard');
         load(episodeId)
           .catch((cause) => { if (alive) setError(cause.message); })
           .finally(() => { if (alive) setBusy(false); });
@@ -886,6 +931,25 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const saveNumbers = async (entries) => {
+        setBusy(true);
+        setError('');
+        try {
+          const result = await api('saveNumbers', {
+            id: episodeId,
+            entries,
+            expectedRevision: detail.episode.revision,
+          });
+          setDetail((current) => ({ ...current, episode: result.episode, plan: result.plan }));
+          setPlan(result.plan);
+          setNotice('数字来源已更新。');
+        } catch (cause) {
+          setError(cause.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
       const startMaking = async () => {
         setError('');
         setNotice('');
@@ -1047,10 +1111,12 @@ window.__ModuleLoader__.load({
       const running = run && ['queued', 'running', 'cancelling'].includes(run.status);
       const storyboardPending = proposal && proposal.status !== 'approved';
       const hasStoryboard = plan.shots.length > 0;
+      const unresolvedNumbers = (plan.summary.numbers && plan.summary.numbers.unresolved) || 0;
       let primary = null;
-      if (!plan.rows.length) primary = { label: '写口播稿', action: () => setStage('script') };
+      if (!plan.rows.length) primary = { label: '写口播稿', action: () => { setAdvanced(true); setStage('script'); } };
       else if (storyboardPending) primary = { label: '确认分镜提案', action: () => setStage('storyboard') };
       else if (!hasStoryboard) primary = { label: '开始制作', action: startMaking };
+      else if (unresolvedNumbers > 0) primary = { label: `补 ${unresolvedNumbers} 个数字来源`, action: () => { setAdvanced(true); setStage('evidence'); } };
       else if (!voice || !voice.complete) primary = voiceAccount && !voiceAccount.authenticated
         ? { label: '登录 LWB 后配音', action: () => setStage('voice') }
         : { label: '生成配音并出片', action: continueProduction };
@@ -1070,6 +1136,7 @@ window.__ModuleLoader__.load({
             onSave: (kind, value) => save(kind, value, 'source'),
             onAnalyze: analyze,
             onUpload: uploadMedia,
+            onSaveNumbers: saveNumbers,
           });
         }
         if (id === 'storyboard') {
@@ -1141,6 +1208,11 @@ window.__ModuleLoader__.load({
               value: episodeId,
               onChange: (event) => { setEpisodeId(event.target.value); activeEpisodeId = event.target.value; },
             }, (episodes || []).map((episode) => h('option', { key: episode.id, value: episode.id }, `${episode.number} · ${episode.title}`))),
+            h('button', { className: 'rf-button', type: 'button', onClick: () => {
+              const next = !advanced;
+              setAdvanced(next);
+              if (!next && ['script', 'evidence'].includes(stage)) setStage('storyboard');
+            } }, advanced ? '退出高级' : '高级模式'),
             h('button', { className: 'rf-button', type: 'button', onClick: () => setShowEnv((value) => !value) }, '环境'),
             h('button', { className: 'rf-button', type: 'button', onClick: () => setShowMeta((value) => !value) }, '设置'))),
         error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
@@ -1157,7 +1229,7 @@ window.__ModuleLoader__.load({
                   : '先保存口播稿，再上传素材；其余交给 Agent。')),
               primary ? h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: running || busy, onClick: primary.action }, primary.label) : null))
           : null,
-        h(StageRail, { stages, active: stage, onSelect: setStage }),
+        h(StageRail, { stages: advanced ? stages : stages.filter((item) => ['storyboard', 'voice', 'cut'].includes(item.id)), active: stage, onSelect: setStage }),
         h('div', { className: 'rf-layout' },
           h('div', null, tab(stage)),
           h('aside', { className: 'rf-rail' },
