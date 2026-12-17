@@ -672,6 +672,7 @@ v1 提供「复制为口播选题」和「下载 JSON」；v2 在口播包加「
 - L0 采到 **215/215 条**（快照 `20261217_1024`，粉丝 22,676），经 Node 启动 `ego-browser nodejs`、把 `ROOT` 注入临时工作区完成。
 - 同一份数据生成 `平台_抖音.html` **257,864 字节**，四项自检通过。
 - 包在隔离实例里加载，导入项目后在「报告」页以 `blob:` + `sandbox="allow-scripts"` 的 iframe 打开；页面内点「生成这份报告」可重建，用时 0.2 秒。
+- 在「数据」页点「运行」走通抖音 L0：**215/215 条，108 秒**，快照 `20261217_1103`，运行记录 `succeeded` / exit 0。
 
 ---
 
@@ -764,9 +765,9 @@ lwb/packs/account-review/
   test/engine.test.mjs
 ```
 
-**当前已落地（2026-12-17）**：`lwb-pack.json`、`package.json`、`index.mjs`、`gateway.mjs`、`client.js`、`account-review-paths.mjs`、`account-review-reports.mjs`、`account-review-workspace.mjs`、`account-review-engine.mjs`、`test/{manifest,paths,reports,workspace,engine}.test.mjs`。
+**当前已落地（2026-12-17）**：`lwb-pack.json`、`package.json`、`index.mjs`、`gateway.mjs`、`client.js`、`account-review-paths.mjs`、`account-review-reports.mjs`、`account-review-workspace.mjs`、`account-review-engine.mjs`、`account-review-collect.mjs`、`account-review-runs.mjs`、`test/{manifest,paths,reports,workspace,engine,collect,runs}.test.mjs`。
 
-**待落地**：`account-review-runs.mjs`（采集任务状态机）、`account-review-collect.mjs`（ego 适配）、`account-review-schedule.mjs`（周更）、`account-review-topics.mjs`（选题与 handoff）。
+**待落地**：其余 8 条链路（`account-review-collect.mjs` 的 `CHAINS` 目前只有抖音 L0）、守卫判定、周更编排与 `account-review-schedule.mjs`、`account-review-topics.mjs`（选题与 handoff）、`facts.json`。
 
 其中：
 
