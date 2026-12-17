@@ -94,8 +94,13 @@ function compactRun(run, now) {
     runId: run.id, status: run.status, label: view.label, tone: view.tone, detail: view.detail,
     evidence: view.evidence, source: view.source, sourceLabel: view.sourceLabel,
     observedAt: view.observedAt, url: view.url || view.manageUrl || null,
+    workId: view.workId || null,
     scheduledFor: view.scheduledFor || null, targetScheduledFor: view.targetScheduledFor || null,
     needsVerification: view.needsVerification, targetPassedUnverified: view.targetPassedUnverified,
+    lastVerify: run.lastVerify ? {
+      at: run.lastVerify.at || null, ok: run.lastVerify.ok === true,
+      matchedBy: run.lastVerify.matchedBy || null, message: run.lastVerify.message || '',
+    } : null,
     extras: (view.extras || []).filter(extra => extra.requested).map(extra => ({
       key: extra.key, label: extra.label, state: extra.state, detail: extra.detail, canSupplement: extra.canSupplement,
     })),

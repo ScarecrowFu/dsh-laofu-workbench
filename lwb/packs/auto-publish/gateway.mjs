@@ -19,6 +19,7 @@ import { contentByTaskId } from './auto-publish-content.mjs'
 import { priorForItem, duplicateDecision } from './auto-publish-ledger.mjs'
 import { identityGate, identityKey } from './auto-publish-identity.mjs'
 import { applyManualReceipt, describeReceipt } from './auto-publish-receipts.mjs'
+import { buildReceiptWorkIndex } from './auto-publish-review-index.mjs'
 
 function text(value, label, max = 4000) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${label}不能为空。`)
@@ -647,11 +648,23 @@ export class AutoPublishGateway extends LwbPackGateway {
       }
     })
   }
+
+  /** Portable receipt work index for the future account-review handoff. */
+  async receiptWorkIndex(request) {
+    return this.ctx.autoPublishScope.request(async () => {
+      const taskId = request?.taskId ? text(request.taskId, '任务标识') : null
+      const tasks = taskId
+        ? [await this.ctx.autoPublishStore.getTask(taskId, { refresh: true })]
+        : await this.ctx.autoPublishStore.listTasks()
+      const runs = await this.ctx.autoPublishRuns.list(taskId ? { taskId, limit: 500 } : { limit: 500 })
+      return buildReceiptWorkIndex({ tasks, runs, taskId, now: nowMs() })
+    })
+  }
 }
 
 const remotes = declareRemotes(AutoPublishGateway.prototype, [
   'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'deleteTask', 'fillFromFolder', 'adaptTask',
-  'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'recheckReceipt', 'recheckPending', 'checkIdentity',
+  'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'recheckReceipt', 'recheckPending', 'receiptWorkIndex', 'checkIdentity',
   'accounts', 'saveAccounts', 'browserStatus',
 ])
 

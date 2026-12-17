@@ -461,6 +461,7 @@ window.__ModuleLoader__.load({
           ['bilibili', 'douyin', 'kuaishou', 'xiaohongshu'].includes(run.platform) &&
           ['unverified', 'submitted', 'reviewing', 'scheduled'].includes(view.state);
       });
+      const hasReceiptIndex = runs.some((run) => ['published', 'scheduled', 'reviewing', 'submitted'].includes(run.receiptView?.state));
       const batchNotice = batch && batch.state !== 'running' && batch.state !== 'completed'
         ? ({ interrupted: '上一批发布在本地服务退出时中断。已完成的回执和待核实的记录都保留了；没有开始的平台不会自动执行，请重新核对后再开始。',
             stopped: '上一批已经停止后续平台。已经提交或待核实的作品不会因此被撤销，请以回执为准。',
@@ -480,6 +481,21 @@ window.__ModuleLoader__.load({
           await query.reload(); onChanged?.();
         } catch (cause) { setError(errorText(cause)); }
         setRecheckingPending(false);
+      };
+      const downloadReceiptIndex = async () => {
+        setError(''); setNote('');
+        try {
+          const index = await api('receiptWorkIndex', { taskId: draft.id });
+          if (!index.count) { setNote('还没有可导出的平台回执。'); return; }
+          const blob = new Blob([JSON.stringify(index, null, 2)], { type: 'application/json;charset=utf-8' });
+          const href = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          anchor.href = href;
+          anchor.download = `lwb-receipt-work-index-${String(draft.id).slice(0, 8)}.json`;
+          anchor.click();
+          setTimeout(() => URL.revokeObjectURL(href), 5_000);
+          setNote(`已导出 ${index.count} 条回执线索（${index.readyForReview} 条带作品 ID 或链接）。这只是对账线索，不会改写账号复盘。`);
+        } catch (cause) { setError(errorText(cause)); }
       };
 
       const save = async () => {
@@ -735,10 +751,10 @@ window.__ModuleLoader__.load({
       const stepRuns = (live || runs.length > 0)
         ? h(Step, {
           key: 'runs', index: null, title: '这次发布', hint: live ? '正在发，别关工作台' : '每个平台请以实际回执为准',
-          action: recheckable.length
-            ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: recheckingPending, onClick: () => void recheckPending() },
-              recheckingPending ? '正在复查…' : `复查待核实（${recheckable.length}）`)
-            : null,
+          action: (recheckable.length || hasReceiptIndex) ? h('div', { className: 'ap-row' },
+            hasReceiptIndex ? h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => void downloadReceiptIndex() }, '导出回执台账') : null,
+            recheckable.length ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: recheckingPending, onClick: () => void recheckPending() },
+              recheckingPending ? '正在复查…' : `复查待核实（${recheckable.length}）`) : null) : null,
         },
           h('div', { style: { display: 'grid', gap: 8 } }, runs.map((run) => h('div', { key: run.id, className: 'ap-card', 'data-tone': runTone(run) },
             h(PlatformMark, { platform: run.platform }),
