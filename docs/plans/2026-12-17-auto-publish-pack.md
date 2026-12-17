@@ -807,3 +807,50 @@ cd ../.worktrees/auto-publish && npm run prepare:packs
 | `failed`（不可续跑） | 平台没创建作品：话题超过 4 个 | 改完再来 |
 | 本地计划 | 计划 19:00 上传（还没传） | 现在开始、改期 |
 | 错过 | 错过了 19:00，机器当时关着 | 补发、改期、放弃 |
+
+---
+
+## 13. 实现落地记录（v0.1.0）
+
+状态：P0 已实现并测试；P1 的执行内核已落地，六个驱动沿用原脚本。P2–P7 待做。
+
+### 13.1 已落地
+
+| 文件 | 内容 |
+|---|---|
+| `lwb-pack.json` / `package.json` | 清单、五个菜单（发布 / 作品 / 日历 / 账号 / 记录）、公开许可 |
+| `index.mjs` | scope、store、run store、engine、网关、注册 |
+| `gateway.mjs` | 18 个 RPC：works / accounts / runs / browserStatus |
+| `auto-publish-constraints.mjs` | 六个平台的约束、B站分区、体检 `checkWork`、定时校验 |
+| `auto-publish-importer.mjs` | EP 目录扫描、PNG/JPEG 尺寸、封面分类、`发布资料.md` 分平台解析、publish.json 往返 |
+| `auto-publish-store.mjs` | 作品与账号存储：版本冲突、SerialQueue、默认值 |
+| `auto-publish-drivers.mjs` | 驱动表、`buildDriverInput`、`withInput`、阶段文案 |
+| `auto-publish-browser.mjs` | 一轮 = 一个 `ego-browser nodejs` 进程；stdin 传脚本；合并 stdout+stderr；超时/取消 |
+| `auto-publish-runs.mjs` | run 记录、协议解析、`PublishEngine` 轮次循环与状态机 |
+| `drivers/*.js` | 六个原脚本逐字复制，保留一个 `const INPUT = __INPUT__;` 注入点 |
+| `client.js` | 五个页面 + 确认页 + run 详情 |
+| `test/*.test.mjs` | 50 个测试（manifest 5 / constraints 14 / importer 8 / store 9 / runs 14） |
+
+### 13.2 与设计稿的差异
+
+- **work.json 采用 publish.json 的扁平结构**，不是 §4.2 草稿里的 `copy.base / copy.platforms` 嵌套。
+  原因：驱动与旧 CLI 都读扁平结构；round-trip 零转换。平台级覆盖放 `platforms.<平台>.title/.description`。
+- **驱动不重写**：`drivers/*.js` 是原脚本的逐字拷贝，没有改成「每步一个函数」的状态机。
+  续跑靠脚本自己的页面状态检测 + 同一 `spaceId`；`CHECKPOINT` 协议留在解析器里但没有驱动会发。
+- **没有 CHECKPOINT 主动让路**：一轮由宿主按 `roundMs`（8 分钟）终止，结束为 `checkpoint`，下一轮换新进程回来。
+- **默认私享只写进 YouTube 的默认可见性**（`accounts.defaults.youtube.visibility = private`）；
+  其他平台的 `visibility` 字段是平台的，不是本包能设的。
+- **`data/works/<id>.json`**（一文件一作品），不是 §4.2 的 `works/<id>/work.json` 目录。
+- 没有实现 `scope.schedule` 的本地定时：日历页只写平台侧定时（写入 work 的 `schedule` 字段）；
+  本地提前量与「错过补偿」属 P5。
+- 没有 `checkpoint` 的自动继续计时器：目前一轮到点后在同一 `drive()` 循环里立即续下一轮。
+
+### 13.3 已知缺口 / 下一步（按验收顺序）
+
+1. **真实平台跑一遍**：本轮只做了离线测试；六个驱动的 INPUT 组装、spaceId 解析（`{"spaceId":…}` / `SPACE` /
+   `TaskSpace` 三种格式）需真机验证一次。
+2. **重试策略**：`FAILED_AT` 现在一律记 failed + resumable；「等待超时」这类应自动续轮，尚未分类。
+3. **本地定时与提前量**：`calendar` 页面只写平台侧排期；`scope.schedule` 未接。
+4. **登录探测**：账号页只显示 ego 安装与身份，未实现只读 `loginProbe`；登录状态靠驱动自己报 `NEED_LOGIN`。
+5. **Driver fixture 测试**：未提交 HTML fixture；选择器正确性目前只依赖原脚本已验证。
+6. **诊断 / 文案 executor**：未实现（§4.10）。
