@@ -194,3 +194,30 @@
 用本地缓存的 Electron 44.7.0（本机 `127.0.0.1:4290` 静态镜像）执行 `npm run package:desktop:dir -- --unsigned`，成功把包含后续改动的 community macOS arm64 预览应用重建到 `.tooling/artifacts/community/mac-arm64/mac-arm64/LaoFuWorkbench.app`（主可执行文件时间 23:41:28）。打包流程报告 `Packaged pack acceptance passed: disabled/enabled upgrade links, 7 load/unload/restore lifecycle(s), 7 host imports, browser graph and persistent account.`，随后完成 ad-hoc 签名（未公证），没有发布产物。构建日志在 `.tooling/desktop4.log`；没有因此修改任何跟踪文件。
 
 - 边界：这次是目录构建 + 打包验收；没有重新打开 Electron 窗口做 UI 冒烟，也没有把该构建当成正式发行；正式签名/公证和 Windows/Intel 仍不在本轮范围。
+
+
+## 六平台真实只读账号探测补齐 · 2026-12-17 23:50
+
+用户恢复视频号登录与 YouTube 网络后，重新运行默认 ego 档案的只读 `checkIdentity`。首次探测显示视频号在登录后的内容管理页、YouTube 在频道页，但账号候选提取还读不到昵称；只读校准发现：
+
+- 视频号账号名在侧边栏底部 `.account-info`（不在顶部 420px 候选区），校准 probes 后读取 1 个候选；
+- YouTube 账号名在左侧 `#entity-label-container`（“我的频道”之后一行），频道稳定 ID 从 URL `/channel/UC…` 取得，校准后读取 8 个候选与 `accountKey`。
+
+在隔离 `.tooling/identity-real/home` 设置预期账号与 YouTube 频道地址后，`autoPublish/checkIdentity` 对视频号、YouTube 都返回 `verified`；此前抖音、B站、小红书、快手已验证，至此六平台只读账号探测全部通过（只在隔离 profile 与本机日志中；文档不记录昵称、账号 ID、频道 ID）。账号探测仍只读；视频号 / YouTube 的驱动内提交前守卫与只读回执复查尚未接入（仍是下一步）。
+
+## 三平台真实预演（不提交）· 2026-12-17 23:52
+
+用户明确授权抖音、小红书、快手“只预演、不发布”。在隔离 `.tooling/identity-real/home` 用同一份合成视频 `.tooling/ui/sample.mp4` 与合成封面，逐平台创建任务、adapt、预览 `mode=rehearsal` 并启动；三个 `previewTask` 都 ready、identity 为 verified。
+
+- **抖音**：原先没有 `--no-submit` 开关（`rehearsalSupported` false）。本轮在 `douyin.js` 提交前守卫之后加入 `NO_SUBMIT` 分支并开启 `DRIVERS.douyin.rehearsal`（`42233c3`）。真实预演最终 `run.status=rehearsed`、`stage=immediate_publish`、`possibleSubmission=false`、`receipt.state=rehearsed`、`result.published=false`、`dryRun=true`、`noSubmit=true`；日志 `IDENTITY_GUARD ok:true`，未执行 `clickPublish`。
+- **小红书**：`status=rehearsed`、`stage=提交`（驱动在该阶段先读校验快照后因 `noSubmit` 返回，不点发布）、`possibleSubmission=false`、`receipt.state=rehearsed`、`result.published=false`、`dryRun=true`；`IDENTITY_GUARD ok:true`。
+- **快手**：`status=rehearsed`、`stage=preflight`、`possibleSubmission=false`、`receipt.state=rehearsed`、`result.noSubmit=true`；`IDENTITY_GUARD ok:true`。
+- 三个批次均完成、无失败；三条运行都没有进入提交边界（`possibleSubmission=false`，没有新作品）。没有真实公开发布。样本是合成视频；真实账号只读探测与预览数据均在隔离根。
+
+## 真实 DeepSeek 模型调用 · 2026-12-17 23:55
+
+用户明确允许真实模型调用后，用本机 DSH 凭据的隔离副本启动 Host（不把凭据写入仓库或文档）：
+
+- **普通对话工具**：真实 `deepseek-official/deepseek-flash` 会话收到自然提示“请查一下现在有哪些发布任务和回执……只读查看，不要修改任何东西，不要上传或提交”。模型自行发出两个工具调用：`auto_publish_list({})` → `auto_publish_inspect({taskId})`；最终用中文总结任务/回执、`needsVerification` 和“只读/未提交”的边界。没有调用任何写工具，没有上传或提交。
+- **工作室 AI 策划**：真实 `studioSuggest` 调用返回结构化 `summary` 与 3 条 `ideas`（日期、标题、note），`choice=null`；只输出建议，没有保存或执行。
+- 这是首次真实模型推理验证（一条普通会话 + 一条策划提示）；不代表多轮/全部场景/措辞质量已覆盖。未统计或披露实际调用费用；凭据仅在隔离 scratch root。
