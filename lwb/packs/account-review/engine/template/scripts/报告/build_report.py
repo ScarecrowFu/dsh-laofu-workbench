@@ -88,7 +88,11 @@ def main():
         print("未知报告：", bad, "可选：", list(REGISTRY))
         return 1
 
-    platforms = [k for k in keys if k in ("douyin", "bili")] or ["douyin", "bili"]
+    # A partial report (e.g. --only bili) must still build the contract from
+    # every self-account platform that has a snapshot; otherwise it silently
+    # drops the other platform rows from 内容映射.csv.
+    available = [p for p in ("douyin", "bili") if os.path.exists(os.path.join(ROOT, "数据", p, "采集状态.json"))]
+    platforms = available or [k for k in keys if k in ("douyin", "bili")] or ["douyin", "bili"]
 
     if not args.skip_contract:
         if not run_contract(platforms):
