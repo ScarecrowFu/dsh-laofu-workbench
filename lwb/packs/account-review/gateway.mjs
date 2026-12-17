@@ -124,8 +124,8 @@ export class AccountReviewGateway extends LwbPackGateway {
     return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewSchedule.view())
   }
 
-  saveSchedule(patch) {
-    return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewSchedule.save(patch || {}))
+  saveSchedule(request) {
+    return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewSchedule.save(request || {}))
   }
 
   importProject(request) {
