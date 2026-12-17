@@ -1055,6 +1055,12 @@ window.__ModuleLoader__.load({
         if (accountsQuery.value?.checks) setChecks(accountsQuery.value.checks);
       }, [accountsQuery.value]);
 
+      React.useEffect(() => {
+        if (!schedulerQuery.value?.enabled) return undefined;
+        const timer = setInterval(() => { if (!document.hidden) void schedulerQuery.reload(); }, 20_000);
+        return () => clearInterval(timer);
+      }, [schedulerQuery.value?.enabled, schedulerQuery.reload]);
+
       if (accountsQuery.error) return h('div', { className: 'ap-root' }, h('p', { className: 'ap-error' }, accountsQuery.error));
       if (!draft) return h('div', { className: 'ap-root' }, h('p', { className: 'ap-muted' }, '读取中…'));
 
