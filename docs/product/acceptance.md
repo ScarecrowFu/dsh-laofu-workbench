@@ -170,3 +170,12 @@
 - 测试：305 条回执 → `counts.receipts=300`、`results.length=300`、`truncated=true`、`receiptLimit=300`；30 条回执 → `results.length=30`（不是 24）、`truncated=false`。
 - 本轮没有用 30 条以上的真实回执做 UI 截图（builder 测试与 UI 代码同一字段），没有改 CSV/判断/映射写入路径。
 - 全量测试曾因 spoken-video 的媒体主机并行时序出现 1 个与本改动无关的偶发失败（两次：`媒体主机在任务完成前已重启`）；`spoken-video-media.test.mjs` 单独 55 项通过、`node --test --test-concurrency=2 lwb/packs/*/test/*.test.mjs` 1,409 项通过，第三次 `npm test` 完整通过。
+
+
+## 清空人工判断 · 2026-12-17 01:50
+
+`ceb9b7f` 增加 `clearReceiptLinks` 与页面「清空人工判断」：只在确认对话框后清空账号复盘 `state/receipt-links.json` 中的全部确认/排除记录，返回 cleared 数量；不改映射、报告、旧库或统计。仍可重新对账、重新确认或导入判断 JSON。
+
+- 测试与 UI：gateway 测试先确认再排除，再清空 → `cleared=1, total=0`，随后对账的 `confirmed/rejected` 均为 0；隔离 scratch UI 实测先有 1 条确认（已确认 1）→ 点「清空人工判断」→ 对话框点「清空」→「已清空人工判断：1 条」「已确认 0」；状态文件 links 为空、`内容映射.csv` 逐字未变；390×844 无溢出、无 pageerror。
+- 新增用户指南 [receipt-reconciliation.md](receipt-reconciliation.md)，把台账 → 对账状态 → 确认/排除/清空 → 导出/导入/CSV → 限制写在一处；指南明确仍未自动应用。
+- **仍未完成**：清空与人工判断都局限在账号复盘 state；没有自动应用/统计回写，也没有真实复盘项目验证。
