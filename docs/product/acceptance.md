@@ -22,7 +22,7 @@
 
 在隔离临时数据根、合成素材与模拟驱动/身份记录上复跑（`e310a41`）：
 
-- `npm test`（Node 24.22.3，本机 Chrome）：宿主与 SDK、桌面 433 项，七包 1,393 项，合计 1,826 项通过，零失败、零跳过。`npm run test:integration` 通过（原生鉴权、七包加载/卸载/重载、数据保留与启动恢复）。其中 `auto-publish` 238 项，包含指令解析 34 项、身份 37 项、回执 32 项、跨任务防重 8 项、提交边界 5 项、批次 6 项、网关安全链路 6 项、普通对话只读/准备工具 5 项、提交前驱动守卫 4 项、延迟回执只读复查 12 项、回执台账索引 4 项。
+- `npm test`（Node 24.22.3，本机 Chrome）：宿主与 SDK、桌面 433 项，七包 1,397 项，合计 1,830 项通过，零失败、零跳过。`npm run test:integration` 通过（原生鉴权、七包加载/卸载/重载、数据保留与启动恢复）。其中 `auto-publish` 238 项，包含指令解析 34 项、身份 37 项、回执 32 项、跨任务防重 8 项、提交边界 5 项、批次 6 项、网关安全链路 6 项、普通对话只读/准备工具 5 项、提交前驱动守卫 4 项、延迟回执只读复查 12 项、回执台账索引 4 项；`account-review` 44 项（其中回执对账 4 项）。
 - Chrome 端到端烟测使用独立产品根和合成素材，未联网。在 1380×880 与 390×844 下：账号页可填写并显示预期平台账号、实际账号与核实时间；发布列表显示各平台实际账号和最近核实；确认页显示实际账号、检测时间、证据来源，并在发现旧投递时要求原因和再次确认；回执页显示平台回读来源、已发布状态、附加项和“更新回执”表单。页面无运行时错误，窄屏 `scrollWidth` 与视口一致。
 - `auto-publish` 离线链路覆盖：提交前账号由甲切为乙时驱动不启动并记录 `IDENTITY_MISMATCH`；同一成片复制到新任务、不同路径/标题时按内容 SHA-256 与核实身份识别旧投递，未核实记录必须先在平台核实并更新回执，已验证记录需填写原因和确认才可再发；不同账号、不同内容、预演和安全失败不误拦。点击提交前以同步写入保存 `possibleSubmission` 和提交时间，重启后进入待核实，不进自动重试；提交前的安全中断恢复为带原窗口的失败记录。批次在失败平台停下，后续平台保持未开始；服务重启不会自动启动未开始平台。
 - 回执与附加项分离：目标时间或脚本退出码不再单独证明已排期/已公开；平台确认排期必须有平台回读的具体时间；审核中、已公开、已提交未公开、已过目标时间待核实和平台未找到分别显示。商品、课程、合集、原创声明缺失只报告为附加项并给补挂入口，不把主作品降为未提交，也不建议重投整条作品。人工回执必须带来源和时间；`not_found` 必须再次确认并填写说明，才解除防重阻断。
@@ -69,4 +69,12 @@
 - 输出 `schema: lwb.receipt-work-index/1`；只纳入 `published/scheduled/reviewing/submitted` 回执，不纳入预演、待核实或失败记录。每行含 `runId/taskId/platform/title/state/label/evidence/source/observedAt/workId/url/scheduledFor/contentSha256/account/lastVerify/readyForReview`；`count/readyForReview/missingIds/withWorkId/withUrl/countsByPlatform/skippedRehearsal` 汇总。没有作品 ID 或链接的行标记为未就绪；不导出原视频路径、完整指令或密码。
 - 任务页「这次发布」旁新增「导出回执台账」；点击调用 `receiptWorkIndex`（只读、不写任务或旧库），下载 `lwb-receipt-work-index-<task>.json`。隔离 scratch 的 UI 实测（已公开 B站种子运行）：导出 1 条、`readyForReview=1`、`missingIds=0`，提示“这只是对账线索，不会改写账号复盘”，无 pageerror。
 - `auto_publish_list`/`auto_publish_inspect` 的紧凑运行摘要也补上 `workId` 与 `lastVerify`，普通对话可引用平台作品 ID 和最近一次只读复查结果。
-- **未完成**：没有与账号复盘的 `统一作品表`/`内容映射.csv` 自动匹配，也没有跨平台/切片低置信确认、统计回写或用户确认界面；没有改动旧库或任何账号复盘文件。M7 的“回执→复盘”仍需单独接入。
+- **当时未完成**：没有与账号复盘的 `统一作品表`/`内容映射.csv` 自动匹配，也没有跨平台/切片低置信确认、统计回写或用户确认界面；没有改动旧库或任何账号复盘文件。M7 的“回执→复盘”仍需单独接入。下一步 `5831d70` 已补上只读对账（见下），但统计回写与确认仍未做。
+
+## 回执 ↔ 账号复盘只读对账 · 2026-12-17 22:40
+
+`5831d70` 在账号复盘加了「发布回执对账」只读卡片：从 `autoPublish/receiptWorkIndex` 取回执，由 `accountReview/receiptCrossCheck` 与账号复盘自己的 `数据/契约/内容映射.csv` 对照。它不写 `内容映射.csv`、不重算统计、不改旧库。
+
+- 匹配规则：只把平台作品 ID 与 `平台作品ID` 完全一致的行标为 `exact`（`matchMethod=workId`）；没有 ID 或 ID 没对上时，用标题归一化相似度（去话题/标点）+ 30 天内时间窗口给出最多 3 个 `candidate`，必须人工确认；`reviewPlatform` 映射为 B站→`bili`、抖音→`douyin`，其他平台标为 `unsupported`；无候选标 `unmatched`。输出 `lwb.receipt-review-crosscheck/1`，含 `counts`、`mappingRows`、每行 `contentId`、`matchedWorkId`、`matchedTitle`、`similarity`、`timeDeltaDays`、`candidates` 与只读说明。
+- 测试与 UI：在隔离 scratch 根写入 3 行 `内容映射.csv`（B站 BV 精确命中、抖音同名候选、无关行），同时有已公开 B站回执与已提交抖音回执；RPC 与真实界面「开始只读对账」都得到 `回执 2 条：精确 1 · 候选 1 · 未对上 0 · 不参与 0`，界面分别标「ID 精确匹配」「标题/时间候选（待确认）」；1380×880 与 390×844 均无 pageerror、窄屏无横向溢出。真实回执来自 `.tooling/recheck-e2e` 和 `.tooling/recheck-douyin-e2e` 的种子/只读复查结果，映射是合成 scratch 数据；没有真实投稿。
+- **仍未完成**：**候选不会自动写入映射**，没有确认/拒绝界面，没有切片/一对多结构处理，没有把匹配结果写回契约或报告统计，也没有在真实用户复盘项目上验证；目前只是“可以看见并对上线索”，不是自动归因。`exact` 只表示 ID 对上（仍可能因快照过期而缺失），`candidate` 不能当结论。

@@ -17,7 +17,7 @@
 5. 查看每个平台的回执。预演、待核实、已提交未公开（私享/不公开列出）、审核中、平台确认的具体排期、已公开和平台未找到分开显示；目标时间、脚本退出码和 HTTP 成功都不是平台证据。已进入提交阶段而未得到可靠结果时先核对平台，禁止直接重发。可在回执页「更新回执」，人工核实会明确标注来源并保留原平台回执；「平台未找到」必须再次确认并填写说明，才允许重试。商品、课程、合集、原创声明等附加项独立报告，缺失时只去平台补挂，不重投整条作品。
 6. B站、抖音、快手与小红书的待核实、已提交、审核中、已排期回执还有「重新查平台」：只读打开内容管理列表匹配原作品；不新建 run、不上传、不填表、不提交。B站读取 BV 号、作品链接和 `.pubdate.is-success` 已发布状态，可按 BV 或原 run 的标题+提交窗口匹配；抖音按原 run 标题+提交窗口读 `article.creator-work-card`，只确认列表卡片存在并升级为已提交（抖音列表没有可读的稳定公开状态，不能当已公开）；快手按原 run 标题+提交窗口读 `.video-item` 的明确 `status`/`date`，已发布升级为 `published`，待发布读到平台具体排期；小红书读取 `data-impression` 的 noteId，优先按已保存 noteId 或标题+窗口匹配，再只读切换「已发布/审核中/未通过」筛选确认状态页。没有命中、窗口不匹配、多张同名卡落在窗口内都保留待核实；其他平台目前仍走「去平台核实」+「更新回执」。
 7. 任务页「这次发布」标题旁有「复查待核实（N）」：调用 `recheckPending` 只选可复查的运行，按最新顺序每次最多 8 条，串行只读复查；单条失败不阻断其余，并发的同一 run 会被 in-flight 锁拒绝。它只更新回执，不新建 run、不上传、不提交；最近一次只读复查结果会显示在回执下方。
-8. 「导出回执台账」调用只读 `receiptWorkIndex`，下载 `lwb.receipt-work-index/1` JSON：只含 published/scheduled/reviewing/submitted 回执，带 workId、url、账号快照、内容 SHA-256、上次复查与 `readyForReview` 等字段；不包含原视频路径、完整指令或凭据。它是给后续账号复盘对账的线索，**尚未写入或合并到 `内容映射.csv`，也不会改写旧库**。`auto_publish_list` / `auto_publish_inspect` 的运行摘要同时包含 workId 与 lastVerify。
+8. 「导出回执台账」调用只读 `receiptWorkIndex`，下载 `lwb.receipt-work-index/1` JSON：只含 published/scheduled/reviewing/submitted 回执，带 workId、url、账号快照、内容 SHA-256、上次复查与 `readyForReview` 等字段；不包含原视频路径、完整指令或凭据。它可在账号复盘首页的「发布回执对账」里与 `内容映射.csv` 只读对照：ID 一致才叫 `exact`，其他只给 `candidate` 待人工确认；**尚未写入或合并到 `内容映射.csv`，也不会改写旧库**。`auto_publish_list` / `auto_publish_inspect` 的运行摘要同时包含 workId 与 lastVerify。
 
 ## 数据
 
