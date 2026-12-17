@@ -892,6 +892,10 @@ window.__ModuleLoader__.load({
       .studio-empty p,.studio-detail p {color:var(--lwb-muted);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
       .studio-detail {flex:1 1 185px;min-width:0;display:grid;gap:2px;overflow-wrap:anywhere}
       .studio-detail strong {font-size:15px}
+      .studio-related {width:100%;padding-left:14px;border-left:2px solid var(--lwb-blue-line);margin-left:18px}
+      .studio-related .studio-row {padding:10px 0;border:none;gap:8px}
+      .studio-related .studio-mark {width:28px;height:30px;font-size:14px}
+      .studio-related .studio-detail strong {font-size:14px}
       .studio-mark {display:grid;place-items:center;flex:none;width:42px;height:46px;border-radius:10px;font-size:19px;background:var(--lwb-blue-soft);color:var(--lwb-blue)}
       .studio-mark[data-type=idea] {background:var(--lwb-warm-soft);color:var(--lwb-warm)}
       .studio-mark[data-type=video] {background:var(--lwb-green-soft);color:var(--lwb-green)}
@@ -2081,7 +2085,20 @@ window.__ModuleLoader__.load({
         ...data.sources.flatMap(source => source.rows.map(row => ({ ...row, from: source.id, name: source.name }))),
       ].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
       const tabs = { '全部': () => true, '待处理': row => row.attention, '进行中': row => row.type === 'running', '计划': row => row.day || row.type === 'schedule', '灵感与选题': row => row.type === 'idea', '制作': row => ['project','experiment','running'].includes(row.type), '成片': row => row.type === 'video', '发布': row => row.type === 'distribution', '归档': row => row.archived };
-      const filtered = items.filter(row => Boolean(row.archived) === (tab === '归档') && tabs[tab](row) &&
+      // Group by actual handoffs, never by matching titles. Independent
+      // drafts can have identical names. Filters still expose each child.
+      const identity = (owner, id) => owner + ':' + id;
+      const indexed = new Map(items.map(row => [identity(row.from, row.id), row]));
+      const children = new Map(), descendants = new Set();
+      for (const link of data.links) {
+        const key = identity(link.from, link.id);
+        const childKey = identity(link.to, link.result.id);
+        const parent = indexed.get(key), child = indexed.get(childKey);
+        if (!parent || !child || parent.archived || key === childKey) continue;
+        children.set(key, [...(children.get(key) || []), child]);
+        descendants.add(childKey);
+      }
+      const filtered = items.filter(row => (tab !== '全部' || query || !descendants.has(identity(row.from, row.id))) && Boolean(row.archived) === (tab === '归档') && tabs[tab](row) &&
         [row.name, row.title, row.note].some(t => t?.toLowerCase().includes(query.trim().toLowerCase())));
       const invoke = (row, action, instruction = '') => change({
         op: 'handoff', from: row.from, id: row.id, version: row.version, to: action.to, action: action.key, instruction,
@@ -2116,21 +2133,23 @@ window.__ModuleLoader__.load({
           onChange: e => setEditor({ ...editor, [key]: e.target.value }) }));
       const profile = editor?.op === 'profile';
       const heading = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
-      const rowView = row => {
+      const rowView = (row, depth = 0) => {
+        const related = !query && tab === '全部' && depth < 4 ? children.get(identity(row.from, row.id)) : null;
         const local = row.from === 'studio';
         const next = actions.filter(action => action.accepts.includes(row.type));
-        const linked = data.links.filter(link => link.from === row.from && link.id === row.id);
+        const linked = related ? [] : data.links.filter(link => link.from === row.from && link.id === row.id);
         return h('article', { className: 'studio-row', key: row.from + ':' + row.id },
           h('span', { className: 'studio-mark', 'data-type': row.type }, ({ video: '▶', idea: '✦', distribution: '↗', experiment: '∑', running: '◴' })[row.type] || '▤'),
           h('div', { className: 'studio-detail' },
-            h('strong', null, row.title), h('span', null, [row.name, row.status, row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('zh-CN') : ''].join('  ·  ')),
+            h('strong', null, depth ? row.name : row.title), h('span', null, [depth ? row.title : row.name, row.status, row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('zh-CN') : ''].join('  ·  ')),
             (row.note || linked.length > 0) && h('details', null, h('summary', null, '查看资料与去向'),
               row.note && h('p', null, row.note),
               linked.map(link => btn(link.label + ' · ' + link.result.title, () => open(link.to, link.result.menu, link.result.id), false, { key: link.key })))),
           h('div', { className: 'studio-line' },
             local ? btn('编辑', () => setEditor({ op: 'brief', id: row.id, title: row.title, day: row.day, note: row.note, series: row.series })) :
               btn('打开', () => open(row.from, row.menu, row.id)),
-            !row.archived && next.map(action => btn(action.label, () => invoke(row, action, row.type === 'video' ? prompt : ''), false, { key: action.to + action.key }))));
+            !row.archived && next.map(action => btn(action.label, () => invoke(row, action, row.type === 'video' ? prompt : ''), false, { key: action.to + action.key }))),
+          related && h('div', { className: 'studio-related' }, related.map(child => rowView(child, depth + 1))));
       };
       return h('div', { className: 'studio-root' },
         h('div', { className: 'studio-head' },
@@ -2170,7 +2189,7 @@ window.__ModuleLoader__.load({
           h('section', { className: 'studio-stack' },
             h('div', { className: 'studio-head' }, h('h2', null, '内容与任务'), h('input', { className: 'lwb-input', type: 'search', value: query, placeholder: '搜索标题、系列或资料', 'aria-label': '搜索内容', onChange: e => setQuery(e.target.value) })),
             h('div', { className: 'studio-line' }, Object.keys(tabs).map(key => h('button', { type: 'button', className: 'studio-tab', key, 'aria-pressed': tab === key, onClick: () => { setTab(key); setLimit(10); } }, key))),
-            filtered.length ? filtered.slice(0, limit).map(rowView) : h('div', { className: 'studio-empty' },
+            filtered.length ? filtered.slice(0, limit).map(row => rowView(row)) : h('div', { className: 'studio-empty' },
               h('strong', null, items.length ? '暂时没有匹配的内容' : '从你的第一条内容开始'),
               h('p', null, items.length ? '切换分类，或换个关键词试试。' : '先把灵感记在这里。加载创作工具后，选题、测评和成片会自动汇集到这里。'),
               btn(items.length ? '查看全部' : '记下灵感', () => { if (items.length) { setTab('全部'); setQuery(''); } else setEditor({ op: 'brief' }); })),

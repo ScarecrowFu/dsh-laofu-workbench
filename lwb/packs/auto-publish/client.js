@@ -522,8 +522,8 @@ window.__ModuleLoader__.load({
 
       const platformRow = (platform) => {
         const cfg = draft.platforms?.[platform] || {};
-        const blocked = blockersFor(issues, platform);
-        const warns = issuesFor(issues, platform).filter((issue) => issue.severity === 'warn');
+        const blocked = cfg.enabled && draft.video?.path ? blockersFor(issues, platform) : [];
+        const warns = !cfg.enabled || !draft.video?.path ? [] : issuesFor(issues, platform).filter((issue) => issue.severity === 'warn');
         const run = byPlatform[platform];
         const facts = {
           youtube: `标题 ${TITLE_MAX.youtube} 字 · 16:9 封面`,
@@ -570,6 +570,14 @@ window.__ModuleLoader__.load({
         action: h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setShowFolder((value) => !value) }, showFolder ? '收起' : '从已有文件夹填充'),
       },
       folderBlock,
+      h('input', { type: 'file', hidden: true, ref: videoInput, accept: '.mp4,.mov,.webm,.mkv,.m4v', onChange: e => {
+        const file = e.target.files[0]; if (file) void applyFiles({ video: file }); e.target.value = '';
+      } }),
+      h('button', { type: 'button', className: 'ap-empty', style: { cursor: 'pointer', color: 'inherit', padding: '26px' },
+        onDragOver: e => e.preventDefault(), onDrop: e => {
+          e.preventDefault(); const file = e.dataTransfer.files[0]; if (!live && !saving && file) void applyFiles({ video: file });
+        }, onClick: () => videoInput.current.click() }, h('b', null, '选择或拖入视频'), '复制到本机工作区，已有大文件也可直接填写路径'),
+      movie && h('video', { controls: true, src: movie, style: { width: '100%', maxHeight: 300 } }),
       h('div', { className: 'ap-fields' },
         h('div', { className: 'ap-field wide' },
           h('label', null, h('span', null, '视频文件')),
@@ -708,7 +716,7 @@ window.__ModuleLoader__.load({
 
       const footer = h('div', { className: 'ap-foot', key: 'foot' },
         h('div', { className: 'ap-muted' },
-          blocking.length ? `${blocking.length} 项没解决` : `${enabled.length} 个平台已选择`,
+          draft.video?.path && blocking.length ? `${blocking.length} 项没解决` : `${enabled.length} 个平台已选择`,
           draft.adapt?.at ? ` · 适配于 ${fmt(draft.adapt.at)}` : ' · 还没适配'),
         h('div', { className: 'ap-row' },
           h('button', { type: 'button', className: 'lwb-plain-button', disabled: Boolean(saving), onClick: () => void save() }, '保存'),

@@ -683,6 +683,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'rf-field' }, h('label', null, '标题'), h('input', { className: 'rf-input', value: form.title, onChange: (event) => update('title', event.target.value) })),
           h('div', { className: 'rf-field' }, h('label', null, '副标题'), h('input', { className: 'rf-input', value: form.subtitle, onChange: (event) => update('subtitle', event.target.value) })),
           h('div', { className: 'rf-field' }, h('label', null, '主题色'), h('input', { className: 'rf-input', value: form.accent, onChange: (event) => update('accent', event.target.value) })),
+          h('div', { className: 'rf-field' }, h('label', null, '分镜密度'),
+            h('select', { className: 'rf-input', value: form.shotDensity || detail.episode.shotDensity || 'standard', onChange: e => update('shotDensity', e.target.value) },
+              h('option', { value: 'standard' }, '按段分镜'), h('option', { value: 'detailed' }, '按句细分，每章最多 24 镜'))),
           h('div', { className: 'rf-field' }, h('label', null, '封面选帧（秒）'), h('input', { className: 'rf-input', type: 'number', min: 0, step: 0.5, value: form.coverAt, onChange: (event) => update('coverAt', Number(event.target.value)) })),
           h('div', { className: 'rf-field' }, h('label', null, '片尾留白（秒）'), h('input', { className: 'rf-input', type: 'number', min: 0, max: 10, step: 0.1, value: form.tail, onChange: (event) => update('tail', Number(event.target.value)) }))),
         h('div', { className: 'rf-field' }, h('label', null, '发布摘要'), h('textarea', { className: 'rf-textarea', style: { minHeight: 80 }, value: form.summary, onChange: (event) => update('summary', event.target.value) })),
@@ -1266,8 +1269,8 @@ window.__ModuleLoader__.load({
               h('div', null,
                 h('h3', null, primary ? primary.label : '开始制作'),
                 h('p', { className: 'rf-muted' }, plan.rows.length
-                  ? '稿子已就位。Agent 会分析素材、自动打点并给出一版分镜草案；你只需要逐章确认。'
-                  : '先保存口播稿，再上传素材；其余交给 Agent。')),
+                  ? '稿子已就位。系统会按素材名称和时间位置生成候选分镜，请逐章核对证据与画面。'
+                  : '先保存口播稿，再上传录屏或图片。')),
               primary ? h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: running || busy, onClick: primary.action }, primary.label) : null))
           : null,
         h(StageRail, { stages: advanced ? stages : stages.filter((item) => ['storyboard', 'voice', 'cut'].includes(item.id)), active: stage, onSelect: setStage }),

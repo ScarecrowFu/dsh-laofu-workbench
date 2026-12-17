@@ -18,8 +18,8 @@ export class DraftError extends Error {
 }
 
 const COMPARE = /对比|相比|左右|两个版本|前后|差异|对照/u
-const MAX_SHOTS_PER_CHAPTER = 5
-const MAX_SHOTS = 80
+const MAX_SHOTS_PER_CHAPTER = 24
+const MAX_SHOTS = 300
 
 function round(value) {
   return Math.round(value * 10) / 10
@@ -79,14 +79,17 @@ export function buildStoryboardDraft({ rows, chapters, media, episode = {} }) {
   for (const chapter of chapters) {
     const chapterRows = rows.filter((row) => row.chapterIndex === chapter.index)
     if (chapterRows.length === 0) continue
-    const count = Math.min(MAX_SHOTS_PER_CHAPTER, Math.max(1, Math.ceil(chapterRows.length / 4)))
+    const density = episode.shotDensity === 'detailed' ? 1 : 4
+    const count = Math.min(MAX_SHOTS_PER_CHAPTER, Math.max(1, Math.ceil(chapterRows.length / density)))
     const groups = splitChapter(chapterRows, count)
     const chapterShots = []
     for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
       const group = groups[groupIndex]
       const text = group.map((row) => row.sub).join(' ')
-      const primary = assets[(chapter.index + groupIndex) % assets.length]
-      const secondary = assets.length > 1 ? assets[(chapter.index + groupIndex + 1) % assets.length] : null
+      const matching = assets.filter(asset => [asset.alias, asset.title].some(label =>
+        label && label.length >= 2 && (text.includes(label) || chapter.name.includes(label))))
+      const primary = matching[0] ?? assets[(chapter.index + groupIndex) % assets.length]
+      const secondary = assets.length > 1 ? assets[(assets.indexOf(primary) + 1) % assets.length] : null
       const compare = COMPARE.test(text) && secondary !== null && groupIndex === Math.floor(groups.length / 2)
       const target = (chapter.index + (groupIndex + 1) / (groups.length + 1)) / Math.max(1, chapters.length) * Math.max(4, primary.duration ?? 4)
       const first = chooseIn(primary, target)
@@ -114,6 +117,9 @@ export function buildStoryboardDraft({ rows, chapters, media, episode = {} }) {
       shots.push(shot)
       chapterShots.push(shot)
       for (const source of sources) useCount.set(source.id, (useCount.get(source.id) ?? 0) + 1)
+      if (!matching.length && groupIndex === 0) {
+        exceptions.push({ chapter: chapter.index, chapterName: chapter.name, line: shot.line, reason: '画面按位置暂配，请核对本章素材是否支持口播结论。' })
+      }
       if (confidence === 'low') {
         exceptions.push({ chapter: chapter.index, chapterName: chapter.name, line: shot.line, reason: first.why })
       }

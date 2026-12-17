@@ -250,6 +250,7 @@ export default class ReviewFilmStore {
         if (!title || title.length > 120) throw new ReviewFilmStoreError('标题需要 1–120 个字符。', 'INVALID_INPUT')
         next.title = title
       }
+      if (input.shotDensity !== undefined) next.shotDensity = input.shotDensity === 'detailed' ? 'detailed' : 'standard'
       if (input.subtitle !== undefined) next.subtitle = String(input.subtitle).slice(0, 200)
       if (input.summary !== undefined) next.summary = String(input.summary).slice(0, 2000)
       if (input.accent !== undefined) {

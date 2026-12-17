@@ -2344,7 +2344,7 @@ window.__ModuleLoader__.load({
      * when its topic is confirmed, and rebinding here would rewrite the topic
      * artifact and destroy the script plus every downstream stage.
      */
-    function ScriptPage({ packId, openConversation, openPackMenu }) {
+    function ScriptPage({ packId, openConversation, openPackMenu, studioItem }) {
       const { projects, refresh, error, setError } = useProjects(packId);
       const [topics, setTopics] = React.useState([]);
       const [accountLibrary, setAccountLibrary] = React.useState({ accounts: [], defaultAccountId: null });
@@ -2425,6 +2425,16 @@ window.__ModuleLoader__.load({
       const tabTopics = sortTopics(topics.filter((topic) => tabOf(topic) === activeTab));
       const archivedTopics = sortTopics(topics.filter((topic) => tabOf(topic) === ARCHIVED_TAB));
       const tabName = activeTab === GENERAL_TAB ? '通用（无账号定位）' : (activeAccounts.find((item) => item.id === activeTab)?.name || '—');
+
+      const incomingTopic = React.useRef(studioItem);
+      React.useEffect(() => {
+        const selected = incomingTopic.current && topics.find(row => row.projectId === incomingTopic.current);
+        if (!selected || (selected.account && !activeIds.has(selected.account.id))) return;
+        const key = tabOf(selected);
+        incomingTopic.current = null;
+        setActiveTab(key);
+        setFormsByTab(prev => ({ ...prev, [key]: { ...(prev[key] || emptyScriptForm()), targetId: selected.projectId } }));
+      }, [topics, accountLibrary]);
 
       // Keep a valid new-run target for the active tab.
       React.useEffect(() => {

@@ -64,3 +64,12 @@ test('no usable asset is a readable failure, not an empty film', () => {
     /还没有口播稿/u,
   )
 })
+test('a detailed seven-chapter film can include more than 96 shots without losing its last sentence', () => {
+  const material = rows(124).map((row, i) => ({ ...row, chapterIndex: Math.floor(i / 18) }))
+  const chapters = Array.from({length: 7}, (_, index) => ({ index, name: '章节' + index }))
+  const draft = buildStoryboardDraft({ rows: material, chapters, media, episode: { shotDensity: 'detailed' } })
+  assert.equal(draft.shots.length, 124)
+  assert.equal(draft.shots.at(-1).line, 's124')
+  assert.ok(draft.exceptions.some(row => row.reason.includes('暂配')))
+  assert.deepEqual(validateStoryboard({ shots: draft.shots }, { rows: material, assets: media }).diagnostics.filter(item => item.level === 'error'), [])
+})
