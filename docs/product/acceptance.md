@@ -242,3 +242,28 @@
 - **YouTube**：`recheckReceipt` 返回 `status=succeeded` / `receipt.state=published`、`workId`、`visibility=public`、`lastVerify.ok=true`、`matchedBy=title`；分类为「已发布」。
 - 两条均为只读；没有上传/提交。两个待核实 seed run 是合成的（没有作为真实投稿证据），未通过浏览器点击 UI 按钮，但走的是 UI `重新查平台` 使用的同一 `recheckReceipt` RPC 与驱动。
 - **边界**：YouTube 标题匹配还没有窗口/多候选歧义保护；视频号列表没有稳定公开状态；真实提交后由平台产生的回执全链路仍未验证。
+
+## 最终形态收口 · M4 复查加固、M5 交接冻结、M6 逐句回查、M7 应用反馈 · 2026-12-18 01:18
+
+**M4 复查加固（8be1410、05ee9e5）**
+- 视频号、YouTube 的 `verifyOnly` 现在都按原运行的 `verifyWindow` 过窗口：先读取每张同标题卡片上的日期，窗口内只有 1 张才命中；多张标 `ambiguous` 并不当作结果；只有窗口外同名卡片时标 `title-stale`，升级为 `unverified` 而不是误认旧稿。YouTube 仍从卡片 aria-label 读取公开范围；WeChat 仍保守停在 `submitted`。两份驱动都增加静态防回归断言。
+- 单测：`auto-publish` 243 项通过；之后 M5 增加 8 项共 251 项。真实页面复测因视频号 / YouTube 在 00:56 之后回到登录页而未能完成——此前 00:14 的 `recheckReceipt` 端到端结果属于窗口逻辑加入前的版本；本次窗口逻辑目前只有单测/静态验证，下一步需重新登录后复验。旧登录页阻断被守卫正确记为 `login_required`。
+
+**M5 交接冻结与派生封面（225e019、66e2694）**
+- 工作室交接时会先把成片与已有封面复制到 `auto-publish` 任务专属目录，记录原路径、大小、SHA-256（`sourceAssets`）；之后改/删源文件不影响任务，确认摘要与上传走冻结副本。改源文件/删源文件的回归测试通过。
+- 缺少的 4:3 只从 16:9、3:4 只从 9:16 中心裁切派生（记录 `coversDerived`、源 SHA-256）；测试中 16:9 + 9:16 源让六个平台 `COVER_MISSING` 全部消失；只有单方向源时仍保留真实缺口。`sharp` 已加入产品依赖与 lock，依赖一致性测试通过。
+- 测试：`auto-publish/test/asset-freeze.test.mjs` 8 项；`dsh-bundle/test/studio.test.mjs` 5 项通过；auto-publish 251 项；真实真机 UI 未重走这条新路径。
+
+**M6 逐句事实回查（740faba）**
+- 新增 `engine/fact-check.mjs`（纯函数）：从稿件逐句抽取数值、单位、百分比、区间、约数，和事实表比对，输出 `ok / no-source / mismatch / needs-review / no-number` 与 factKey、原始值、匹配方式、解释；`planProject`、`plan`/`getEpisode`/`saveScript`/`saveFacts` 返回值及稿件页、证据页都带逐句结果。`FACT_CHECK` 只是 warning，不阻断保存。
+- 测试：`review-film` 80 项通过（原 67 + 新增 13）。中文数字、约数/区间、型号数字等保守标 `needs-review`；事实表与句子口径的完整语义判断仍是启发式，未接 LLM。
+
+**M7 应用确认回执 → 派生反馈（37eb7d3）**
+- `accountReview/applyReceiptLinks` 读取 `state/receipt-links.json` 的 confirmed 记录，按当前 `内容映射.csv` 校验 contentId、平台与 `mappingWorkId`，只写 `state/receipt-feedback.json` 与 `数据/契约/回执映射.csv`（12 列，BOM）；`内容映射.csv`、报告与旧库逐字不变。`receiptCrossCheck` 返回已确认/已应用/失效与「能证明 / 不能证明」反馈；UI 增加「应用已确认回执」「下载回执补充映射」。重复调用幂等，映射/回执变更后显示 stale 并拒绝静默沿用；清空人工判断同时清理派生文件。
+- 网关测试 54 项通过（新增 4 项覆盖确认→应用→幂等、映射变化、invalid/missing、清空）。未用真实发布回执验证（预览根无发布记录）；未用浏览器点击验证新按钮；反馈文件尚未被报告/统计消费。
+
+**真实用户路径（LWB 登录、首次复盘、双平台真实数据）**
+- 用户在对话中提供 LWB 服务账号后，设置页登录成功（末尾句号按标点处理）；之后继续用真实抖音账号完成「第一次复盘」：215/215 条、完整 ID 215、20 页，生成首次体检报告（约 0.3 秒），并自动生成 `数据/契约/内容映射.csv` 等契约文件——这是用户无需编辑 CSV 的真实证明。
+- 之后在「数据 → 高级」运行 B站 L0 列表（62/62 条）与 B站 L1 详情（62 条，17 分 42 秒），合同映射重建为 277 行（215 抖音 + 62 B站）；真实复盘首页只读对账仍显示 0 条回执（无真实发布）。
+- **发现的高级路径缺口**：在仅有首次数据时强制生成 `overview` / `bili` 高级报告，Python 分别报 `_MULT` 为 None 的格式化错误与空数据 median 错误（首次体检主路径不受影响，`首次复盘.html` 仍有效）。这两个是历史作者口径的高级脚本，尚未修；不能把“首次体检可用”扩大成所有报告都能生成。
+- 本机 `npm test`：433 宿主/桌面 + 1,433 包测试 = **1,866 项通过，零失败**；`check-syntax: 471 files OK`；`npm run test:integration` 通过（Host 验收 + 35 工具会话验收）。
