@@ -9,15 +9,15 @@ import { projectRoot } from './account-review-paths.mjs'
  * project and the state file that script rewrites when it finishes.
  */
 export const CHAINS = Object.freeze({
-  'douyin-l0': { label: '抖音 L0 列表', script: 'skills/douyin-self/l0_list.js', state: '数据/douyin/采集状态.json', timeoutMs: 5 * 60_000 },
-  'douyin-l1': { label: '抖音 L1 详情', script: 'skills/douyin-self/l1_detail.js', state: '数据/douyin/详情/采集状态.json', timeoutMs: 30 * 60_000 },
-  'douyin-l2': { label: '抖音 L2 评论', script: 'skills/douyin-self/l2_comments.js', state: '数据/douyin/评论/采集状态.json', timeoutMs: 30 * 60_000 },
-  'bili-l0': { label: 'B站 L0 列表', script: 'skills/bili-self/l0_list.js', state: '数据/bili/采集状态.json', timeoutMs: 5 * 60_000 },
-  'bili-l1': { label: 'B站 L1 详情', script: 'skills/bili-self/l1_detail.js', state: '数据/bili/详情/采集状态.json', timeoutMs: 30 * 60_000 },
-  'bili-l2': { label: 'B站 L2 评论', script: 'skills/bili-self/l2_comments.js', state: '数据/bili/评论/采集状态.json', timeoutMs: 30 * 60_000 },
-  'douyin-peers': { label: '抖音对标', script: 'skills/douyin-peers/l0_peers.js', state: '数据/douyin-对标/采集状态.json', timeoutMs: 30 * 60_000 },
-  'bili-peers': { label: 'B站对标', script: 'skills/bili-peers/l0_peers.js', state: '数据/bili-对标/采集状态.json', timeoutMs: 30 * 60_000 },
-  'youtube-peers': { label: 'YouTube 对标', script: 'skills/youtube-peers/l0_peers.js', state: '数据/youtube-对标/采集状态.json', timeoutMs: 40 * 60_000 },
+  'douyin-l0': { label: '抖音 L0 列表', script: 'skills/douyin-self/l0_list.js', state: '数据/douyin/采集状态.json', space: '抖音本号 · 采集', timeoutMs: 5 * 60_000 },
+  'douyin-l1': { label: '抖音 L1 详情', script: 'skills/douyin-self/l1_detail.js', state: '数据/douyin/详情/采集状态.json', space: '抖音本号 · L1 详情', timeoutMs: 30 * 60_000 },
+  'douyin-l2': { label: '抖音 L2 评论', script: 'skills/douyin-self/l2_comments.js', state: '数据/douyin/评论/采集状态.json', space: '抖音本号 · L2 评论', timeoutMs: 30 * 60_000 },
+  'bili-l0': { label: 'B站 L0 列表', script: 'skills/bili-self/l0_list.js', state: '数据/bili/采集状态.json', space: 'B站本号 · L0', timeoutMs: 5 * 60_000 },
+  'bili-l1': { label: 'B站 L1 详情', script: 'skills/bili-self/l1_detail.js', state: '数据/bili/详情/采集状态.json', space: 'B站本号 · L1', timeoutMs: 30 * 60_000 },
+  'bili-l2': { label: 'B站 L2 评论', script: 'skills/bili-self/l2_comments.js', state: '数据/bili/评论/采集状态.json', space: 'B站本号 · L2 评论', timeoutMs: 30 * 60_000 },
+  'douyin-peers': { label: '抖音对标', script: 'skills/douyin-peers/l0_peers.js', state: '数据/douyin-对标/采集状态.json', space: '抖音对标 · 采集', timeoutMs: 30 * 60_000 },
+  'bili-peers': { label: 'B站对标', script: 'skills/bili-peers/l0_peers.js', state: '数据/bili-对标/采集状态.json', space: 'B站对标 · L0', timeoutMs: 30 * 60_000 },
+  'youtube-peers': { label: 'YouTube 对标', script: 'skills/youtube-peers/l0_peers.js', state: '数据/youtube-对标/采集状态.json', space: 'YouTube对标 · L0', timeoutMs: 40 * 60_000 },
 })
 
 /**
@@ -66,16 +66,65 @@ export function injectRoot(source, root) {
   return source.replace(pattern, `const ROOT = ${JSON.stringify(root)};`)
 }
 
-function killTree(child) {
+function signalTree(child, signal) {
   try {
     if (process.platform === 'win32') {
+      // Windows has no process-group signal; taskkill terminates the tree.
       spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
     } else {
-      process.kill(-child.pid, 'SIGKILL')
+      process.kill(-child.pid, signal)
     }
   } catch {
-    try { child.kill('SIGKILL') } catch { /* already gone */ }
+    try { child.kill(signal) } catch { /* already gone */ }
   }
+}
+
+/**
+ * Close the ego task space a killed collector left behind.
+ *
+ * SIGTERM lets ego reap its own space, but SIGKILL does not. After the child
+ * exits we look the space up by the exact name the collector used and finish
+ * it from a fresh ego process. Only agent-owned spaces are touched; a space
+ * the user has taken over is left alone.
+ */
+export function closeTaskSpace(ego, name, options = {}) {
+  if (!name) return Promise.resolve({ ok: true, output: 'no-space' })
+  const code = `
+    try {
+      const list = await listTaskSpaces();
+      const entry = list.find((space) => space.name === ${JSON.stringify(name)});
+      if (!entry) { console.log("space-not-found"); }
+      else if (entry.ownership === "agent") {
+        const task = await useTaskSpace(${JSON.stringify(name)});
+        await task.finish({ keep: [] });
+        console.log("space-closed");
+      } else if (entry.ownership === "finished") {
+        const task = await claimTaskSpace(${JSON.stringify(name)});
+        await task.finish({ keep: [] });
+        console.log("space-closed");
+      } else {
+        console.log("space-skipped:" + entry.ownership);
+      }
+    } catch (error) {
+      console.log("space-error:" + (error && error.message ? error.message : String(error)));
+    }
+  `
+  return new Promise((resolve) => {
+    const child = spawn(ego, ['nodejs', '-e', code], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let output = ''
+    const timer = setTimeout(() => { child.kill('SIGKILL') }, options.timeoutMs ?? 15_000)
+    const append = (chunk) => { output += String(chunk) }
+    child.stdout.on('data', append)
+    child.stderr.on('data', append)
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      resolve({ ok: false, output: String(error?.message || error) })
+    })
+    child.on('close', (exitCode) => {
+      clearTimeout(timer)
+      resolve({ ok: exitCode === 0, code: exitCode, output: output.trim() })
+    })
+  })
 }
 
 /**
@@ -127,13 +176,30 @@ export function runChain(workspacePath, chainId, options = {}) {
       child.stdin.on('error', () => {})
       child.stdin.end(script)
 
+      let cancelRequested = false
+      let timedOut = false
+      let forceTimer = null
+      let fallbackTimer = null
+      const terminate = () => {
+        signalTree(child, 'SIGTERM')
+        forceTimer = setTimeout(() => signalTree(child, 'SIGKILL'), 2_500)
+        fallbackTimer = setTimeout(() => {
+          finish({
+            ok: false,
+            code: null,
+            cancelled: cancelRequested,
+            timedOut,
+            output: `${output}\n${cancelRequested ? '采集已取消。' : '采集超时。'}`.trim(),
+          })
+        }, 8_000)
+      }
       const timer = setTimeout(() => {
-        killTree(child)
-        finish({ ok: false, code: null, timedOut: true, output: `${output}\n采集超时。`.trim() })
+        timedOut = true
+        terminate()
       }, timeoutMs)
       const abort = () => {
-        killTree(child)
-        finish({ ok: false, code: null, cancelled: true, output: `${output}\n采集已取消。`.trim() })
+        cancelRequested = true
+        terminate()
       }
       if (options.signal) {
         if (options.signal.aborted) abort()
@@ -141,13 +207,26 @@ export function runChain(workspacePath, chainId, options = {}) {
       }
       child.on('error', (error) => {
         clearTimeout(timer)
+        clearTimeout(forceTimer)
+        clearTimeout(fallbackTimer)
         if (options.signal) options.signal.removeEventListener('abort', abort)
         finish({ ok: false, code: null, output: `${output}\n${error.message}`.trim() })
       })
-      child.on('close', (code) => {
+      child.on('close', async (code) => {
         clearTimeout(timer)
+        clearTimeout(forceTimer)
+        clearTimeout(fallbackTimer)
         if (options.signal) options.signal.removeEventListener('abort', abort)
-        finish({ ok: code === 0, code, output: output.trim() })
+        // A zero exit means the collector finished its own space. Any other
+        // path may have skipped `task.finish`, so close the named space too.
+        if (cancelRequested || timedOut || code !== 0) await closeTaskSpace(ego, spec.space).catch(() => {})
+        finish({
+          ok: cancelRequested || timedOut ? false : code === 0,
+          code,
+          cancelled: cancelRequested,
+          timedOut,
+          output: output.trim(),
+        })
       })
     }, (error) => {
       finish({ ok: false, code: null, output: `读不到采集脚本：${error.message}` })
