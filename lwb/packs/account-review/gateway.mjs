@@ -12,14 +12,17 @@ import { readReport } from './account-review-reports.mjs'
  * the page turns that text into a Blob and shows it in a sandboxed frame.
  */
 export class AccountReviewGateway extends LwbPackGateway {
-  static inject = ['accountReviewScope', 'accountReviewWorkspace']
+  static inject = ['accountReviewScope', 'accountReviewWorkspace', 'accountReviewRuns']
 
   constructor(ctx) {
     super(ctx, 'accountReview', remotes)
   }
 
   status() {
-    return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWorkspace.status())
+    return this.ctx.accountReviewScope.request(async () => ({
+      ...(await this.ctx.accountReviewWorkspace.status()),
+      activeRun: this.ctx.accountReviewRuns.active(),
+    }))
   }
 
   reports() {
@@ -40,6 +43,31 @@ export class AccountReviewGateway extends LwbPackGateway {
     ))
   }
 
+  startCollect(request) {
+    return this.ctx.accountReviewScope.request(async () => {
+      const browser = await this.ctx.accountReviewScope.browser.status()
+      const ego = browser?.ego?.available ? browser.ego.command : null
+      if (!ego) throw new Error('找不到 ego-browser。请先在「设置」里检查依赖。')
+      return this.ctx.accountReviewRuns.start(request?.chain, { egoCommand: ego })
+    })
+  }
+
+  runStatus(request) {
+    return this.ctx.accountReviewScope.request(() => {
+      const record = this.ctx.accountReviewRuns.get(request?.runId)
+      if (!record) throw new Error('找不到这次采集。')
+      return this.ctx.accountReviewRuns.public(record)
+    })
+  }
+
+  runs() {
+    return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewRuns.list())
+  }
+
+  cancelRun(request) {
+    return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewRuns.cancel(request?.runId))
+  }
+
   importProject(request) {
     return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWorkspace.importProject({
       sourcePath: request?.sourcePath,
@@ -53,7 +81,9 @@ export class AccountReviewGateway extends LwbPackGateway {
 }
 
 const remotes = declareRemotes(AccountReviewGateway.prototype, [
-  'status', 'reports', 'reportContent', 'buildReport', 'importProject', 'dependencies',
+  'status', 'reports', 'reportContent', 'buildReport',
+  'startCollect', 'runStatus', 'runs', 'cancelRun',
+  'importProject', 'dependencies',
 ])
 
 export default AccountReviewGateway

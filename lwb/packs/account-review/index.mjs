@@ -2,6 +2,7 @@ import manifest from './lwb-pack.json' with { type: 'json' }
 import { registerLwbPack } from '@scitiger-ai/lwb-pack-sdk'
 
 import { AccountReviewGateway } from './gateway.mjs'
+import { AccountReviewRuns } from './account-review-runs.mjs'
 import { AccountReviewWorkspace } from './account-review-workspace.mjs'
 
 export const inject = ['lwbPackRegistry', 'lwbPackServices']
@@ -22,9 +23,16 @@ export async function apply(ctx, config = {}) {
   const scope = ctx.lwbPackServices.forPack(manifest.id)
   const context = await scope.context()
   const workspace = await new AccountReviewWorkspace(context.workspacePath).init()
+  const runs = await new AccountReviewRuns({ workspacePath: context.workspacePath, scope }).init()
   ctx.provide('accountReviewScope', scope)
   ctx.provide('accountReviewWorkspace', workspace)
+  ctx.provide('accountReviewRuns', runs)
   ctx.plugin(AccountReviewGateway)
+  ctx.effect(() => {
+    const stop = () => runs.stopAll()
+    scope.onStop(stop)
+    return stop
+  }, 'account-review: stop collection runs on unload')
   ctx.effect(() => registerLwbPack(ctx, manifest), 'account-review: register')
 }
 

@@ -96,6 +96,14 @@ window.__ModuleLoader__.load({
       ? value.toLocaleString('zh-CN')
       : '—';
 
+    const RUN_STATUS = Object.freeze({
+      running: '采集中',
+      succeeded: '已完成',
+      failed: '失败',
+      cancelled: '已取消',
+      interrupted: '已中断',
+    });
+
     function Loading({ label = '读取中…' }) {
       return h('p', { className: 'ar-muted' }, label);
     }
@@ -196,7 +204,36 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [notice, setNotice] = React.useState('');
       const [error, setError] = React.useState('');
+      const [run, setRun] = React.useState(null);
+      const [runError, setRunError] = React.useState('');
       const dialog = ui.useDialog();
+      const reload = data.reload;
+
+      React.useEffect(() => {
+        if (!run && data.value?.activeRun) setRun(data.value.activeRun);
+      }, [data.value, run]);
+
+      React.useEffect(() => {
+        const runId = run?.id;
+        if (!runId || run.status !== 'running') return undefined;
+        let live = true;
+        const timer = setInterval(async () => {
+          try {
+            const next = await api('runStatus', { runId });
+            if (!live) return;
+            setRun(next);
+            if (next.status !== 'running') {
+              clearInterval(timer);
+              reload();
+            }
+          } catch (cause) {
+            if (!live) return;
+            clearInterval(timer);
+            setRunError(cause?.message || '读取采集状态失败。');
+          }
+        }, 2000);
+        return () => { live = false; clearInterval(timer); };
+      }, [api, reload, run?.id, run?.status]);
 
       if (data.loading && !data.value) return h(Frame, { kicker: '数据', title: '数据' }, h(Loading, { label: '正在读取数据状态…' }));
       if (data.error) return h(Frame, { kicker: '数据', title: '数据' }, h(ErrorBox, { message: data.error, onRetry: data.reload }));
@@ -224,6 +261,24 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const start = async (chain) => {
+        setRunError(''); setNotice('');
+        try {
+          setRun(await api('startCollect', { chain }));
+        } catch (cause) {
+          setRunError(cause?.message || '启动采集失败。');
+        }
+      };
+
+      const cancel = async () => {
+        if (!run) return;
+        try {
+          setRun(await api('cancelRun', { runId: run.id }));
+        } catch (cause) {
+          setRunError(cause?.message || '取消失败。');
+        }
+      };
+
       const groups = ['本号', '对标'];
       const chainRows = (group) => status.chains
         .filter((chain) => chain.group === group)
@@ -240,7 +295,15 @@ window.__ModuleLoader__.load({
             h('td', null, chain.label),
             h('td', { className: 'num' }, chain.count === null ? '未采到' : numberText(chain.count)),
             h('td', null, state?.快照 || '—'),
-            h('td', null, statusCell));
+            h('td', null, statusCell),
+            h('td', null, chain.id === 'douyin-l0'
+              ? h('button', {
+                type: 'button',
+                className: 'ar-button',
+                disabled: run?.status === 'running',
+                onClick: () => void start(chain.id),
+              }, run?.status === 'running' ? '采集中…' : '运行')
+              : h('span', { className: 'ar-muted' }, '待接入')));
         });
       return h(Frame, {
         kicker: '数据',
@@ -266,6 +329,20 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'ar-button primary', disabled: busy, onClick: () => void doImport() }, busy ? '导入中…' : '导入')),
           notice ? h('p', { className: 'ar-note', style: { marginTop: 10 } }, notice) : null,
           error ? h('p', { className: 'ar-error', style: { marginTop: 10 }, role: 'alert' }, error) : null),
+        runError ? h('p', { className: 'ar-error', role: 'alert' }, runError) : null,
+        run ? h('div', { className: 'ar-card' },
+          h('div', { className: 'ar-head' },
+            h('div', null,
+              h('h3', null, `${run.label} · ${RUN_STATUS[run.status] || run.status}`),
+              h('p', { className: 'ar-muted' }, [
+                run.startedAt ? `开始于 ${stampText(run.startedAt)}` : null,
+                run.status === 'running' ? '正在采集，可以离开这个页面' : run.endedAt ? `结束于 ${stampText(run.endedAt)}` : null,
+              ].filter(Boolean).join(' · '))),
+            h('div', { className: 'ar-actions' },
+              run.status === 'running'
+                ? h('button', { type: 'button', className: 'ar-button', onClick: () => void cancel() }, '取消')
+                : h('button', { type: 'button', className: 'ar-button', onClick: () => setRun(null) }, '收起'))),
+          h('pre', { className: 'ar-log' }, run.outputTail || '等待输出…')) : null,
         status.imported
           ? h('div', { className: 'ar-card' },
             h('h3', null, '采集链路'),
@@ -273,7 +350,7 @@ window.__ModuleLoader__.load({
               h('p', { className: 'ar-group' }, group),
               h('table', { className: 'ar-table' },
                 h('thead', null, h('tr', null,
-                  h('th', null, '链路'), h('th', null, '条数'), h('th', null, '快照'), h('th', null, '状态'))),
+                  h('th', null, '链路'), h('th', null, '条数'), h('th', null, '快照'), h('th', null, '状态'), h('th', null, '操作'))),
                 h('tbody', null, chainRows(group))))))
           : null,
         status.contract
