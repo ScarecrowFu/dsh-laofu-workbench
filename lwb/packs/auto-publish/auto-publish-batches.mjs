@@ -58,7 +58,11 @@ export class AutoPublishBatchStore {
       let changed = false
       for (const batch of data.batches) {
         if (batch.state !== 'running') continue
-        batch.state = batch.stopRequested ? 'stopped' : 'interrupted'
+        const pending = (batch.items || []).filter(item => ['queued', 'running'].includes(item.status))
+        const failed = (batch.items || []).filter(item => ['failed', 'unverified', 'cancelled'].includes(item.status))
+        batch.state = batch.stopRequested ? 'stopped'
+          : pending.length ? 'interrupted'
+            : failed.length ? 'attention' : 'completed'
         batch.endedAt = batch.endedAt || nowIso()
         batch.updatedAt = nowIso()
         for (const item of batch.items || []) {

@@ -78,6 +78,15 @@ test('finishing a batch persists completed and attention states', async t => {
   assert.deepEqual((await store.list({ taskId: 'task-1', limit: 1 }))[0].id, first.id)
 })
 
+test('a crash after every destination settled recovers as completed, not interrupted', async t => {
+  const root = await workspace(t)
+  const store = await new AutoPublishBatchStore(root).init()
+  const batch = await store.create(request({ platforms: ['douyin'] }))
+  await store.settleItem(batch.id, 'douyin', { runId: 'r1', status: 'succeeded' })
+  const restarted = await new AutoPublishBatchStore(root).init()
+  assert.equal((await restarted.get(batch.id)).state, 'completed')
+})
+
 test('unknown or corrupt state cannot silently become a runnable batch', async t => {
   const root = await workspace(t)
   const store = await new AutoPublishBatchStore(root).init()

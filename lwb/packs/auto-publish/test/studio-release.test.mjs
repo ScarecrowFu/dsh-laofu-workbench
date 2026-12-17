@@ -192,6 +192,8 @@ test('only the latest matching upload or login may reuse its space', async () =>
   const item = { id: 'douyin', fingerprint: 'A' }
   const failed = { platform: 'douyin', status: 'failed', stage: 'wait_upload', fingerprint: 'A', round: { spaceId: 2 } }
   assert.equal(recoverSpace([failed], item), 2)
+  assert.equal(recoverSpace([{ ...failed, stage: 'title', failure: { code: 'INTERRUPTED_SAFE' } }], item), 2)
+  assert.equal(recoverSpace([{ ...failed, receipt: { state: 'not_found' } }], item), null)
   for (const change of [{ status: 'succeeded' }, { stage: 'submit' }, { fingerprint: 'B' }, { possibleSubmission: true }]) {
     assert.equal(recoverSpace([{ ...failed, ...change }, failed], item), null)
   }
