@@ -719,9 +719,15 @@ git worktree add ../.worktrees/auto-publish -b feat/auto-publish main
 ln -s "$PWD/node_modules"                    ../.worktrees/auto-publish/node_modules
 mkdir -p ../.worktrees/auto-publish/vendor
 ln -s "$PWD/vendor/deepseek-harness"         ../.worktrees/auto-publish/vendor/deepseek-harness
-ln -s "$PWD/lwb/dsh-bundle/node_modules"     ../.worktrees/auto-publish/lwb/dsh-bundle/node_modules
+mkdir -p ../.worktrees/auto-publish/lwb/dsh-bundle/node_modules
+for s in @deepseek-ai @earendil-works; do
+  ln -s "$PWD/lwb/dsh-bundle/node_modules/$s" "../.worktrees/auto-publish/lwb/dsh-bundle/node_modules/$s"
+done
 cd ../.worktrees/auto-publish && npm run prepare:packs
 ```
+
+`lwb/dsh-bundle/node_modules` **不要整目录做软链**：`.gitignore` 里的 `node_modules/` 带斜杠，
+匹配不到软链本身，worktree 会多出一个未跟踪项。做一个真实目录、只把 scope 链进去。
 
 两个已知差异，都不是本包代码的问题：
 
