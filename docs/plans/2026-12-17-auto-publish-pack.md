@@ -66,17 +66,22 @@
 | 专属工作区 | `ctx.lwbPackServices.forPack(id).context().workspacePath` | `lwb/dsh-bundle/pack-services.mjs` |
 | 页面 ↔ 后台 | `LwbPackGateway` + `declareRemotes` + `ui.api('autoPublish')` | `lwb/pack-sdk/gateway.mjs` |
 | 长任务推送 | `declareRemote(..., { mode: 'stream' })`（先例 `followExecution`） | `lwb/packs/spoken-video/gateway.mjs:117` |
-| 浏览器通道 | `scope.browser.status()` / `.dedicated(dir)` / `.open(dir, url)` | `lwb/dsh-bundle/pack-browser.mjs` |
-| 浏览器执行 | `node pack-browser.mjs run --dir <dir> <script.mjs>`，脚本里直接有 `page/context/browser` | 同上 `runScript` |
-| 断点续跑的原型 | 同一个浏览器进程 + 页面不关，profile 常驻 | 同上（`ensureDedicated` 复用 `cdp-port`） |
+| 浏览器探测与登录 | `scope.browser.status()`（ego 是否可用 / profile 列表）/ `.open()` | `lwb/dsh-bundle/pack-browser.mjs` |
+| 浏览器执行（本方案用） | 自起 `ego-browser nodejs [--session] [--timeout-ms]`，脚本经 stdin 传入 | 现有 skill 的做法，原样保留 |
+| 浏览器执行（降级备用） | `node pack-browser.mjs run --dir <dir> <script.mjs>`，脚本里直接有 `page/context/browser` | 同上 `runScript` |
+| 断点续跑的原型 | ego 的 space + Page label 跨 round 稳定，`task.tabs()` 能看到还开着的页 | `ego-browser skill`「Continuing across rounds」 |
 | 本地定时 | `scope.schedule.create/list/update/delete`（DSH 持久任务，冷会话可恢复） | `pack-services.mjs:329` |
 | 包内 agent | `scope.withAgent(...)` + `createDshExecutor(..., true)` | `lwb/pack-sdk/dsh-execution.mjs` |
 | 模型面工具 | `ctx.tools.register(defineTool(...))` | `spoken-video-media-tools.mjs` |
 | 账号/登录 UI 先例 | yuchi `BrowserCard`：ego profile 选择 + 「打开她的浏览器」登录 | `lwb/packs/yuchi/client.js:3356` |
 
-**关键发现**：`pack-browser.mjs` 就是为「包替用户操作网页」写的，注释里明确写了
-「为什么是脚本而不是 browser-use 预设」——attach 模式被会话长期独占，两个任务第二个没浏览器。
-这正好对上发布场景（一个账号同一时刻只能有一个发布），也说明**不要用 agent 点网页当主执行器**。
+**两个关键发现**：
+
+1. `pack-browser.mjs` 的注释回答了「为什么是脚本而不是 browser-use 预设」——attach 模式被会话长期独占，
+   两个任务第二个没浏览器。这正好对上发布场景（一个账号同一时刻只能有一个发布），
+   也说明**不要用 agent 点网页当主执行器**。它同时提供了 ego 探测/登录入口，和一条 CDP 降级通道。
+2. 现有 skill 的 ego 脚本是**自起进程、stdin 传脚本**，没有经过 `pack-browser.mjs`。
+   v1 沿用这条路径（登录态和环境都已经被验证过），`pack-browser.mjs` 只取探测与登录，不取执行。
 
 ## 3. 六个必须做的判断
 
@@ -100,18 +105,34 @@
 
 **不做**：让 agent 逐字点网页来完成一次完整发布。upload 阶段它会在第 200 步丢掉上下文。
 
-### J3 浏览器通道：双通道，一个 `BrowserPort`
+### J3 浏览器通道：以 ego lite 为主，Chrome 只作降级
 
-| 通道 | 怎么来 | 优点 | 代价 |
-|---|---|---|---|
-| `ego`（用户自己的浏览器） | `ego-browser nodejs`，`taskSpace()` | 登录态真实、风控最像真人、和现在脚本一模一样 | 一次性进程、有单次调用上限、不能开 CDP 端口 |
-| `cdp`（包自己的 Chrome profile） | `pack-browser.mjs run --dir …`，`playwright-core.connectOverCDP` | 无超时、长驻、可 attach 续跑、可读 `targetId` | 用户要在里面登录一次；和日常浏览器不是同一份 cookie |
+> v0 判断修正：上一版写「默认用包自己的 Chrome profile」，是错的。现有脚本跑在 ego 上，
+> 换通道不是换一个参数，是作废一批已验证的事实。
 
-两个通道对驱动的差别只有四处：`page.cdp()`、`page.mouse.click(...,{label})`、
-`page.waitForTimeout`（playwright 有）、`taskSpace`（仅 ego）。
-所以写一层约 200 行的 `browser/port.mjs` 抹平，**驱动代码只写一份**。
+|  | ego lite（现状） | 包自己的 Chrome profile |
+|---|---|---|
+| 登录态 | 用户已经登录好了，零迁移 | 六个后台各登录一次；Google / 抖音 / 小红书对新设备可能加验证 |
+| 设备信任 | 用户日常浏览器，风控最不敏感 | 全新指纹 + 首次就传视频，风控信号明显 |
+| API | ego 自己的 API：`task` / space / `page.cdp` / `keyboard.paste` / `mouse.wheel(…,{label})` / `page.events()` | playwright-core，名字像但不是同一套 |
+| 视口 | 坐标是以 ego 窗口实测的（1920×1140，`innerHeight` ≈ 876） | 要重新标定窗口尺寸 |
+| 单轮时长 | **10 分钟上限**（`--timeout-ms` 最大 600000） | 无上限 |
+| 续跑 | space + Page label 跨 round 稳定；官方明确不要跨 round 存 `targetId` | attach 到已开页面 |
 
-默认 `cdp`（可控、可续跑），`ego` 作为「用我现在的登录态」选项——和 yuchi 的 `BrowserCard` 同一套文案逻辑。
+**v1 只做 ego。** 三个理由都是事实，不是省事：
+
+1. `ego-browser skill` 原话是 **“This is not Playwright.”** `keyboard.paste()`（原生剪贴板 + 还原）、
+   `page.events()`、`mouse.wheel(..., { label })`、`task.handOff()`、space/label 语义，Playwright 里没有对应物。
+   移植不是 200 行垫片，是重写调用面再逐条重测。
+2. 8.5k 行脚本沉淀的是**在 ego 窗口里验证过的事实**：视口 876、上传完成信号、shadow DOM 穿透、iframe 坐标。
+   换环境等于把这些事实全部作废——真正的成本是回归，不是代码。
+3. 换 profile = 新设备。抖音、小红书、Google 对新设备登录 + 首次上传的处置是验证码或限流，
+   代价由用户的账号承担，不是我们能兜的。
+
+Chrome 通道降为**降级路径**：`browserStatus().ego.available === false` 的机器（没装 ego）先引导安装
+（yuchi 已有同款 `EGO_SITE` 引导）；真要支持 CDP，按「重新验证 6 条流程」立项，不假装零成本。
+
+**10 分钟上限**不绕，改成执行模型（§4.4）：每一轮是一个可中断的状态机步骤，浏览器侧的上传不随脚本退出而停。
 
 ### J4 契约：`work.json` 是内层，`publish.json` 保持可导入导出
 
@@ -188,7 +209,7 @@ pack-state/workspaces/auto-publish/
 ├── runs/<runId>/run.json           # 一次发布：平台、阶段、结果、URL
 ├── runs/<runId>/log.ndjson         # STAGE 事件流（时间戳 + 阶段 + 详情）
 ├── runs/<runId>/shots/*.png        # 关键步骤截图（证据，也是诊断输入）
-├── accounts.json                   # 每平台：通道、profile、登录探测结果、默认归档
+├── accounts.json                   # 每平台：ego profile、登录探测结果、默认归档
 ├── platforms.json                  # 平台约束覆盖（内置默认 + 用户改词库/合集名）
 ├── schedules.json                  # 本地提前量与已错过的排期
 └── knowledge/<platform>.md         # 从 references 迁入的诊断知识
@@ -226,7 +247,7 @@ pack-state/workspaces/auto-publish/
   "mode": "now" | "scheduled", "scheduledFor": "2026-12-20T19:30:00+08:00",
   "status": "queued" | "running" | "succeeded" | "failed" | "cancelled",
   "step": "upload" | "form" | "covers" | "collection" | "schedule" | "submit" | "verify",
-  "resume": { "channel": "cdp", "profile": "douyin", "targetId": "…" },
+  "round": { "n": 3, "spaceId": 85, "label": "p1", "startedAt": "…", "deadlineHit": false },
   "result": { "url": "…", "videoId": "…", "platformState": "已排定 2026-12-20 19:30", "verifiedAt": "…" },
   "failure": { "at": "covers", "message": "…", "diagnosis": "…", "resumable": true }
 }
@@ -239,7 +260,7 @@ pack-state/workspaces/auto-publish/
 | **作品** | 导入（目录 / 口播项目 / 手工）、编辑 per-platform 契约、**体检** | 缺哪个比例的封面、标题超长、话题数不足、词库里没有的词、定时超窗 | 不生成文案、不生成封面（交给 spoken-video） |
 | **发布** | 选平台 → 预检 → 二次确认 → 执行；进行中时间线；失败后「续跑」 | 每个平台一张卡：待发 / 进行中（阶段 + 已用时长）/ 已发 / 失败（阶段 + 诊断 + 是否可续跑） | 不并发发同一平台（队列串行，按平台加锁） |
 | **排期** | 一条作品的多平台定时表 + 日历；提前量与「错过了」提示 | 每个平台窗口独立校验（B 站 5 分钟一跳、抖音 2h 起）；到点前状态 | 不假装「本地定时 = 已发布」 |
-| **账号** | 每平台选通道（ego profile / 专用 profile）、「打开登录」、默认归档/分区/商品/合集 | 未检测到浏览器 → 引导装 ego 或打开 Chrome；未登录 → 只显示「去登录」 | 不保存密码、不碰 cookie |
+| **账号** | 每平台选 ego profile、「打开登录页」、默认归档/分区/商品/合集 | 没装 ego → 装 ego 引导（不去开 Chrome）；未登录 → 只显示「去登录」 | 不保存密码、不碰 cookie |
 | **记录** | 历史 run：结果、平台链接、阶段耗时、截图、日志；失败的诊断 | 「平台说成功但列表没涨」这类反例单独标红 | 不修改平台侧已发内容（改稿是 v2） |
 
 ### 4.4 执行链
@@ -249,24 +270,27 @@ pack-state/workspaces/auto-publish/
   └─ Gateway（scope.request 包住，进 pack 生命周期）
       └─ PublishQueue：按平台串行，写 run.json(queued)
           └─ scope.background(runOne(runId))
-              ├─ Preflight：约束校验 + 素材存在 + 登录探测 + 定时窗口（失败即止，不开浏览器）
-              ├─ BrowserPort.resolve(platform)      # ego profile | dedicated dir
-              └─ spawn runner（run.json 路径 + 通道参数）
-                  └─ driver.run({ page, work, settings, stage, shot, signal })
-                      ├─ stage('open_upload') → log.ndjson + stream 到页面
-                      ├─ stage('upload')     → 轮询真实上传完成信号
-                      ├─ stage('form') / 'covers' / 'collection' / 'schedule'
-                      ├─ stage('submit')     → 等跳转 **并** 等失败 toast（快手铁律 33）
-                      └─ stage('verify')     → 回列表核对条目，写 result
+              ├─ Preflight：约束校验 + 素材存在 + 定时窗口（纯本地，不开浏览器）
+              └─ RoundLoop（每一轮 = 一次 ego-browser nodejs，≤10 分钟）
+                  ├─ 第 1 轮：createTaskSpace → driver.run 到「上传已发起」→ 打印 RESUME_AT
+                  ├─ 第 2..n 轮：useTaskSpace → 接着等上传完成（每轮最多等 8 分钟）
+                  ├─ 上传完成后一轮：表单 / 封面 / 归档 / 定时 / 提交 / 核验
+                  └─ 每轮都 append 到 log.ndjson，并 stream 到页面时间线
 ```
 
 三个细节：
 
-1. **进程边界**。浏览器脚本跑在独立 node 进程里（`pack-browser.mjs run`），主进程只收 ndjson。
-   好处：脚本崩溃不拖垮工作台；卸载时 kill 子进程并等 `close`（契约要求）。
-2. **续跑**。`resume.targetId` 是 CDP 的页面 target；续跑 = 找到那个 tab，从 `step` 接着走，
-   不重新上传。ego 通道用 `--space` 等价物（spaceId）。
-3. **证据**。每个 stage 结束存一张截图。发布失败时，日志 + 截图 + run.json 一起喂给诊断 executor。
+1. **一轮 = 一个状态机步骤，不是一个页面流程**。`ego-browser nodejs --timeout-ms 600000` 是硬上限，
+   800MB 的片子在 67% 就会撞上它。做法不是绕开，是**在脚本里按步骤设截止时间**：
+   每步前后看剩余预算，不够就在安全点打印 `CHECKPOINT <step> <spaceId>` 正常退出；
+   Host 看到 `CHECKPOINT` 就隔几秒再起一轮，用 `useTaskSpace(spaceId)` + `--resume-at <step>` 接着走。
+   浏览器里的上传不会因为脚本退出而停（这正是现在 `--space` 能续跑的原因），所以"轮"可以停，
+   "上传"不会。
+2. **续跑靠 space 和 label，不靠 targetId**。ego 文档明确「不要跨 round 存 `page.targetId`」，
+   但 space 名、Page label、页面里的状态都还在。`detectStep(page)` 是第二道保险：
+   即使 Host 记错了步骤，驱动也能从页面现状重新判断停在哪。
+3. **证据**。每个 stage 结束存一张截图（`page.screenshot({ path })`，ego 自己落盘）。
+   发布失败时，日志 + 截图 + run.json 一起喂给诊断 executor。
 
 ### 4.5 平台驱动接口
 
@@ -286,8 +310,9 @@ export async function detectStep(page) { /* → 'upload' | 'form' | 'covers' | �
 export async function run({ page, work, settings, stage, shot, signal }) { … }
 ```
 
-六个驱动加起来约 8 000 行——**不是重写，是把现有 6 个 JS 的主体搬过来，把 `taskSpace` 换成 port，
-把 `console.log` 换成 `stage()`，把硬编码的 INPUT 换成 `work`**。
+六个驱动加起来约 8 000 行——**不是重写，是把现有 6 个 JS 的主体搬过来，把 `taskSpace` 收进
+`browser/session.mjs`，把 `console.log` 换成 `stage()`，把硬编码的 `INPUT` 换成 `work`**。
+因为仍然跑在 ego 上，`page.*` 的每一行都不用改语义——这是"只做 ego"最实际的回报。
 
 移植映射：
 
@@ -296,9 +321,9 @@ export async function run({ page, work, settings, stage, shot, signal }) { … }
 | `scripts/yt_publish.js` … `ks_publish.js` | `drivers/youtube.mjs` … `drivers/kuaishou.mjs` |
 | `scripts/publish_*.py` 的参数解析 / 日期 / 校验 | `platforms/constraints.mjs` + `schedule/parse.mjs` |
 | `scripts/prepare.py` | `importer/episode.mjs`（`发布资料.md` 解析 + 封面比例分类） |
-| `__INPUT__` 注入 | `run.json` 落盘后传路径（不拼字符串，不怕引号） |
+| `__INPUT__` 注入（ego 脚本读不到环境变量，只能写进脚本文本） | 生成 `round-input.mjs`（`export default {…}`）再拼进脚本头，仍用注入，但由代码生成、不再手拼字符串 |
 | `console.log("STAGE x")` | `stage('x', data)` → ndjson |
-| `FAILED_AT <阶段>` + `spaceId` | `run.failure.{at,message}` + `run.resume.targetId` |
+| `FAILED_AT <阶段>` + `spaceId` | `run.failure.{at,message}` + `run.round.spaceId` + `CHECKPOINT` 协议 |
 | `--dry-run` | 页面上的「预检」（不需要开浏览器，纯校验） |
 | `--no-submit` | 「预演」开关（跑完全流程，停在提交前） |
 | `references/*.md` | `knowledge/*.md`（诊断用）+ `platforms/*.json`（校验用） |
@@ -376,7 +401,7 @@ export const PLATFORMS = {
 | 阶段 | 交付 | 人日 | 验收 |
 |---|---|---|---|
 | **P0 骨架** | manifest + 5 页空壳 + store + gateway + settings + `platforms/constraints.mjs` + 「作品/体检」全链路（纯本地，不发布） | 6–8 | 新建作品 → 导入 EP → 体检出问题清单 → 改 → 通过；`npm run pack:test` 绿 |
-| **P1 执行内核 + YouTube** | `BrowserPort`（双通道）、runner 进程、ndjson 日志流、截图、run.json、预检、二次确认、续跑 | 8–10 | 真实发一条 YouTube（先 unlisted），中途 kill 能续跑成功 |
+| **P1 执行内核 + YouTube** | ego 通道（`createTaskSpace`/`useTaskSpace`）、RoundLoop + `CHECKPOINT` 协议、ndjson 日志流、截图、run.json、预检、二次确认、续跑 | 8–10 | 真实发一条 YouTube（先 unlisted），中途 kill 后能续跑成功 |
 | **P2 抖音** | 双封面、话题候选、上传完成判定、合集、定时滚轮 | 5–7 | 840MB 片子一次成功；断网重连续跑成功 |
 | **P3 B站 + 视频号** | 分区/词库标签/带货 iframe/CDP；shadowRoot、两层原创弹窗、二次发表 | 8–10 | 两平台各一条真发 + 一条定时 |
 | **P4 小红书 + 快手** | canvas 按钮、裁剪比例、真实话题；描述截断、toast 判定、审核中不入合集 | 6–8 | 各一条真发；失败场景能给出正确诊断 |
@@ -391,7 +416,7 @@ export const PLATFORMS = {
 | # | 风险 | 概率 | 后果 | 缓解 |
 |---|---|---|---|---|
 | 1 | 平台 DOM 改版 | 高（月度级） | 整条流程失效 | 选择器集中在 `drivers/`；用保存的 HTML fixture 做单测；失败诊断指向具体一步；预留「探索模式」 |
-| 2 | 大文件上传超时/中断 | 高 | 白传、重复草稿 | 分步 + 续跑（同 tab）+ 平台侧草稿；上传阶段单独超时预算 |
+| 2 | 大文件上传撞 10 分钟单轮上限 | 高（必然） | 白传、重复草稿 | 轮次化 + `CHECKPOINT`（§4.4）；上传阶段单独预算；续跑仍在同一个 space |
 | 3 | 登录态过期（扫码/2FA） | 高 | 卡在登录页 | 事前探测 + 「去登录」；不存密码；失败即停不重试 |
 | 4 | 桌面包读不到用户目录（TCC/沙箱） | 中 | 导入 EP 失败 | 导入制（复制进工作区）或首次授权引导；文档写清 |
 | 5 | Python 依赖 | 中 | 产品环境跑不起来 | 全部 Node 化（本方案已包含）；不再分发 `.py` |
@@ -400,13 +425,15 @@ export const PLATFORMS = {
 | 8 | 文案不合规（超长/词库外/话题数） | 中 | 静默失败或限流 | 约束校验前置到「体检」，不留给脚本运行期 |
 | 9 | 维护成本（11.5k 行 + 4.9k 行文档） | 高 | 半年后没人敢改 | 只搬在跑的路径（删 `.bak`）；一个平台一个驱动；知识页按平台拆；fixture 测试 |
 | 10 | 两个包抢「发布」这件事 | 中 | 用户困惑 | J1：spoken-video 只产资料，本包只做发布；文案生成单一出口 |
+| 11 | ego 是第三方二进制（`ego-browser upgrade` 会自己升） | 中 | 某天 `page.*` 语义变了，全部流程受影响 | 加载时探测版本并记录；不在运行时自动升级；把用到的 API 面写进 `browser/ego-api.md`，升级时按它回归 |
+| 12 | 用户没装 ego | 中 | 整个包不可用 | 账号页显式引导安装（yuchi 同款）；`browserStatus()` 为 false 时禁用发布并说明 |
 
 ## 7. 开工前需要拍板的五件事
 
 1. **MVP 平台**：先 YouTube（管道最短、最容易验证续跑）还是先抖音（最苛刻、跑通即证明能力）？
    建议 YouTube 打通管道、抖音第二个验证难度。
-2. **通道默认值**：默认用包自己的 Chrome profile（可控 + 可续跑），还是默认用用户的 ego lite（登录态最真）？
-   建议默认 cdp，ego 作为可选项。
+2. **通道**：v1 只做 ego（已定，见 J3），Chrome 降级何时做？
+   建议这一版不做；等真的出现「用户拒绝装 ego」再立项，且按重新验证 6 条流程估。
 3. **素材来源**：只支持 EP 目录导入，还是一开始就做 spoken-video 直通？建议先目录（把解析打磨准），直通放 P2。
 4. **发布护栏**：默认私享是否可接受？如果用户希望「一条龙发公开」，护栏强度要另行定。
 5. **知识库归属**：`references/` 是复制进包内维护，还是保留在原目录做外部知识源？建议复制进包，原目录冻结为历史。
