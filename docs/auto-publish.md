@@ -64,6 +64,11 @@ B站标签走词库、定时 5 分钟一跳；视频号没有标题框、整页�
 （`lwb-primary-button` / `lwb-plain-button` / `lwb-input` / `lwb-card` …），
 颜色只用 `--lwb-*` 令牌 —— 于是 hover、focus 环、暗色主题都跟着工作台走，不用重写一遍。
 
+**整页铺满，不居中。** 五个页面都用 `width:100%; max-width:none; margin:0`，横向留白交给宿主的
+`.lwb-page-capability`（`padding:20px clamp(20px,2.4vw,44px)`）。写成 `max-width:1180px; margin:0 auto`
+会在 1920 屏上多出两侧空白，和其他能力包（`spoken-video` / `yuchi` / `model-review` 都是
+`width:100%` + `max-width:none`）不一致 —— 实测两者内容左边缘都是 324px。
+
 结构只有五种，五个页面都在复用：
 
 | 元素 | 规则 |

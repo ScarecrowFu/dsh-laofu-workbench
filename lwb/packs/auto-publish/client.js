@@ -29,7 +29,9 @@ window.__ModuleLoader__.load({
     const shared = { openWorkId: null };
 
     const css = `
-      .ap-root { display:grid; gap:26px; max-width:1180px; margin:0 auto; padding:4px 0 40px; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
+      /* Full width, like every other capability pack: the host's .lwb-page-capability already
+         supplies the horizontal padding, so a max-width here would only add dead margins. */
+      .ap-root { display:grid; gap:26px; width:100%; max-width:none; margin:0; padding:0 0 40px; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
       .ap-root * { box-sizing:border-box; }
 
       /* intro: the host's own capability-page rhythm — eyebrow, 24px title, one line of purpose */
