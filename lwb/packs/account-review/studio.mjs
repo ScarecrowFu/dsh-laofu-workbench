@@ -17,7 +17,19 @@ async function opportunities({ workspacePath }) {
     })))
 }
 
-export const reviewStudio = {
-  list: opportunities,
-  async export(ctx, id) { return (await opportunities(ctx)).find(item => item.id === id) },
+export function reviewStudio(runs, weekly, schedule) {
+  return {
+    async list(ctx) {
+      const rows = await opportunities(ctx)
+      const plan = schedule.view()
+      if (plan.enabled) rows.push({ id: 'weekly', type: 'schedule', menu: 'settings', title: '账号周更', status: plan.label, next: plan.nextAt, updatedAt: plan.createdAt })
+      for (const job of [weekly.list()[0], runs.active()].filter(Boolean)) {
+        rows.push({ type: job.status === 'running' ? 'running' : 'review', id: job.id, menu: 'data', title: job.label || '账号周更',
+          status: ({ running: '采集中', succeeded: '已采集', partial: '部分完成', failed: '采集失败' })[job.status] || job.status,
+          attention: ['partial','failed'].includes(job.status), updatedAt: job.endedAt || job.startedAt })
+      }
+      return rows
+    },
+    async export(ctx, id) { return (await opportunities(ctx)).find(item => item.id === id) },
+  }
 }

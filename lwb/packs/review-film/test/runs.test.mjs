@@ -73,3 +73,18 @@ test('one episode is busy while a job is queued or running', async (t) => {
   await wait(runs, started.id)
   assert.equal(runs.active('ep-1'), false)
 })
+test('restart restores the last result and marks interrupted jobs for attention', async t => {
+  const { writeFile } = await import('node:fs/promises')
+  const root = await mkdtemp(join(tmpdir(), 'rf-restart-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const make = () => new ReviewFilmRuns({ workspacePath: root, background: promise => promise }).init()
+  const runs = await make()
+  const first = runs.start('produce', 'sample', async () => ({ pass: true }))
+  await wait(runs, first.id)
+  const id = '00000000-0000-4000-8000-000000000000'
+  await writeFile(join(runs.dir, id + '.json'), JSON.stringify({ id, episodeId: 'other', status: 'running', createdAt: new Date().toISOString(), progress: [] }))
+  const restored = await make()
+  assert.equal(restored.get(first.id).result.pass, true)
+  assert.equal(restored.get(id).phase, 'interrupted')
+  assert.equal(restored.active('other'), false)
+})

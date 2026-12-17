@@ -106,14 +106,37 @@ try {
       await rpc('spokenVideo/setSourceEnabled', { request: { sourceId: source.id, enabled: false } })
     }
   }
+  if (hasSpokenVideo && loaded.some(pack => pack.id === 'review-film')) {
+    const studio = await rpc('lwbPacks/studio')
+    const written = await rpc('lwbPacks/studioChange', { request: { op: 'brief', title: '验收样本', revision: studio.revision } })
+    assert.ok(written.saved)
+    const next = await rpc('lwbPacks/studio')
+    const brief = next.briefs[0]
+    for (const [to, action] of [['spoken-video', 'write'], ['review-film', 'produce']]) {
+      const state = await rpc('lwbPacks/studio')
+      assert.ok(state.sources.some(source => source.id === to))
+      const destination = await rpc('lwbPacks/studioChange', { request: {
+        op: 'handoff', revision: state.revision, from: 'studio', to, action, id: brief.id, version: brief.version,
+      } })
+      const after = await rpc('lwbPacks/studio')
+      assert.ok(after.sources.find(source => source.id === to).rows.some(row => row.id === destination.id))
+    }
+    assert.equal((await rpc('lwbPacks/studio')).links.length, 2)
+  }
   for (const result of loaded) await rpc('lwbPacks/unload', { request: { id: result.id } })
   assert.equal((await rpc('lwbPacks/list')).packs.length, 0)
+  assert.equal((await rpc('lwbPacks/studio')).sources.length, 0)
   for (const result of loaded) assert.ok(!(await rpc('lwbPacks/clientGraph')).entries.some(row => row.id === result.packageName))
   for (const result of loaded) await rpc('lwbPacks/load', { request: { id: result.id } })
   if (hasSpokenVideo) assert.equal((await rpc('spokenVideo/listAccounts')).accounts[0].name, 'Acceptance account')
   await stop()
   rpc = await start()
   const restored = await waitForRestored(rpc, loaded.map(result => result.id))
+  if (hasSpokenVideo && loaded.some(pack => pack.id === 'review-film')) {
+    const updated = await rpc('lwbPacks/studio')
+    assert.equal(updated.links.length, 2)
+    assert.deepEqual(updated.sources.filter(source => source.error).map(source => source.error), [])
+  }
   assert.deepEqual(restored.packs.map(pack => pack.id).sort(), loaded.map(result => result.id).sort())
   if (hasSpokenVideo) assert.equal((await rpc('spokenVideo/listAccounts')).accounts[0].name, 'Acceptance account')
   for (const result of loaded) await rpc('lwbPacks/unload', { request: { id: result.id } })

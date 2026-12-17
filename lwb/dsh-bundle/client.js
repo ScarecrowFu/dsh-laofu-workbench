@@ -2080,7 +2080,7 @@ window.__ModuleLoader__.load({
         ...data.briefs.map(row => ({ ...row, from: 'studio', type: 'idea', name: row.series || '灵感', status: row.archived ? '已归档' : row.day ? '计划 ' + row.day : '待策划' })),
         ...data.sources.flatMap(source => source.rows.map(row => ({ ...row, from: source.id, name: source.name }))),
       ].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
-      const tabs = { '全部': () => true, '灵感与选题': row => row.type === 'idea', '制作': row => ['project','experiment','running'].includes(row.type), '成片': row => row.type === 'video', '发布': row => row.type === 'distribution', '归档': row => row.archived };
+      const tabs = { '全部': () => true, '待处理': row => row.attention, '进行中': row => row.type === 'running', '计划': row => row.day || row.type === 'schedule', '灵感与选题': row => row.type === 'idea', '制作': row => ['project','experiment','running'].includes(row.type), '成片': row => row.type === 'video', '发布': row => row.type === 'distribution', '归档': row => row.archived };
       const filtered = items.filter(row => Boolean(row.archived) === (tab === '归档') && tabs[tab](row) &&
         [row.name, row.title, row.note].some(t => t?.toLowerCase().includes(query.trim().toLowerCase())));
       const invoke = (row, action, instruction = '') => change({
@@ -2123,7 +2123,7 @@ window.__ModuleLoader__.load({
         return h('article', { className: 'studio-row', key: row.from + ':' + row.id },
           h('span', { className: 'studio-mark', 'data-type': row.type }, ({ video: '▶', idea: '✦', distribution: '↗', experiment: '∑', running: '◴' })[row.type] || '▤'),
           h('div', { className: 'studio-detail' },
-            h('strong', null, row.title), h('span', null, [row.name, row.status, new Date(row.updatedAt).toLocaleDateString('zh-CN')].join('  ·  ')),
+            h('strong', null, row.title), h('span', null, [row.name, row.status, row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('zh-CN') : ''].join('  ·  ')),
             (row.note || linked.length > 0) && h('details', null, h('summary', null, '查看资料与去向'),
               row.note && h('p', null, row.note),
               linked.map(link => btn(link.label + ' · ' + link.result.title, () => open(link.to, link.result.menu, link.result.id), false, { key: link.key })))),
@@ -2162,6 +2162,10 @@ window.__ModuleLoader__.load({
                 h('strong', null, [idea.day, idea.title].filter(Boolean).join(' · ')), h('p', null, idea.note))),
               h('div', { className: 'studio-line' }, suggestion.ideas.length > 0 && btn('保存为创作计划', () => change({ op: 'plan', ideas: suggestion.ideas }), true), btn('关闭', () => setSuggestion(null))))),
         notice && h('div', { role: 'status', className: 'studio-info' }, notice),
+        items.some(row => row.attention || row.type === 'running') && h('div', { className: 'studio-info' },
+          h('strong', null, '工作进度'),
+          btn(items.filter(row => row.attention).length + ' 项待处理', () => { setQuery(''); setTab('待处理'); }),
+          btn(items.filter(row => row.type === 'running').length + ' 项进行中', () => { setQuery(''); setTab('进行中'); })),
         h('div', { className: 'studio-layout' },
           h('section', { className: 'studio-stack' },
             h('div', { className: 'studio-head' }, h('h2', null, '内容与任务'), h('input', { className: 'lwb-input', type: 'search', value: query, placeholder: '搜索标题、系列或资料', 'aria-label': '搜索内容', onChange: e => setQuery(e.target.value) })),

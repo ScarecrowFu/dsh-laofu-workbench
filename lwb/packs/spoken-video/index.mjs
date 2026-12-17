@@ -101,7 +101,7 @@ export async function apply(ctx, config = {}) {
   ctx.provide('spokenVideoMedia', media)
   ctx.provide('spokenVideoPublish', publish)
   ctx.provide('spokenVideoSchedule', schedule)
-  if (scope.studio) ctx.effect(() => scope.studio(spokenStudio(projects)), 'studio: register project actions')
+  if (scope.studio) ctx.effect(() => scope.studio(spokenStudio(projects, schedule, media)), 'studio: register project actions')
   ctx.plugin(SpokenVideoGateway)
   registerSpokenVideoMediaTools(ctx, media, scope)
   ctx.effect(() => { const stop = content.startScheduler(); scope.onStop(stop); return stop }, 'spoken-video: durable content scheduler')

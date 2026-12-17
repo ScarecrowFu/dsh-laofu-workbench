@@ -34,7 +34,7 @@ export async function apply(ctx, config = {}) {
     workspacePath: context.workspacePath,
     packRoot: PACK_ROOT,
   }))
-  if (scope.studio) ctx.effect(() => scope.studio(filmStudio(store)), 'studio: register project actions')
+  if (scope.studio) ctx.effect(() => scope.studio(filmStudio(store, runs)), 'studio: register project actions')
   ctx.plugin(ReviewFilmGateway)
   ctx.effect(() => registerLwbPack(ctx, manifest), 'review-film: register LWB capability pack')
 }

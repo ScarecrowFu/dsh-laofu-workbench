@@ -33,13 +33,21 @@ export function publishingStudio(store, runs) {
   return {
     async list() {
       const latest = new Map()
-      for (const run of await runs.list({ limit: Infinity })) if (!latest.has(run.taskId)) latest.set(run.taskId, run)
+      for (const run of await runs.list({ limit: Infinity })) {
+        const group = latest.get(run.taskId) || new Map()
+        if (!group.has(run.platform)) group.set(run.platform, run)
+        latest.set(run.taskId, group)
+      }
       return (await store.listTasks()).map(item => {
-        const run = latest.get(item.id)
-        const running = ['queued','running','checkpoint'].includes(run?.status)
+        const group = [...(latest.get(item.id)?.values() || [])]
+        const run = group[0]
+        const running = group.some(record => ['queued','running','checkpoint'].includes(record.status))
+        const attention = group.some(record => ['unverified','failed'].includes(record.status))
+        const labels = { submitted: '已提交', unverified: '请核实，勿重发', failed: '需处理', rehearsed: '已预演', scheduled: '已排定', succeeded: '已完成', cancelled: '已取消' }
+        const results = group.map(record => PLATFORMS[record.platform].name + ' · ' + (labels[record.status] || '执行中') + (record.scheduledFor ? ' · 目标 ' + record.scheduledFor : ''))
         return { id: item.id, title: item.copy.title || item.video.name || '发布草稿', version: item.revision,
           updatedAt: run?.updatedAt || item.updatedAt, type: running ? 'running' : 'distribution', menu: 'publish',
-          status: running ? '执行中' : run ? '查看回执' : '待检查', note: item.instruction }
+          attention, status: running ? '执行中' : attention ? '需核对' : run ? '查看回执' : '待检查', note: [item.instruction, ...results].filter(Boolean).join('\n') }
       })
     },
     actions: {

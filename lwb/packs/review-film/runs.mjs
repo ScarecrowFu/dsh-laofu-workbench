@@ -9,9 +9,9 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { writeJsonAtomic } from '../../pack-sdk/store.mjs'
+import { writeJsonAtomic, SerialQueue } from '../../pack-sdk/store.mjs'
 
 const KEEP = 40
 const MAX_PROGRESS = 60
@@ -22,11 +22,23 @@ export class ReviewFilmRuns {
     this.background = background
     this.lifetime = signal
     this.records = new Map()
+    this.writes = new SerialQueue()
     this.controllers = new Map()
   }
 
   async init() {
     await mkdir(this.dir, { recursive: true, mode: 0o700 })
+    for (const file of await readdir(this.dir)) {
+      if (!/^[a-f0-9-]{36}\.json$/u.test(file)) continue
+      const saved = await readFile(join(this.dir, file), 'utf8').then(JSON.parse).catch(() => null)
+      if (!saved || saved.id + '.json' !== file || !Array.isArray(saved.progress)) continue
+      if (['running', 'queued'].includes(saved.status)) {
+        Object.assign(saved, { status: 'failed', phase: 'interrupted', error: '制作被中断，请检查已生成的章节后继续。', endedAt: new Date().toISOString() })
+        await this.#persist(saved)
+      }
+      this.records.set(saved.id, saved)
+    }
+    this.#trim()
     return this
   }
 
@@ -72,7 +84,6 @@ export class ReviewFilmRuns {
     const signal = this.lifetime ? AbortSignal.any([controller.signal, this.lifetime]) : controller.signal
     // `scope.background` tracks a promise; it does not invoke a callback.
     this.background(this.#execute(record, operation, signal))
-    void this.#persist(record)
     this.#trim()
     return this.#view(record)
   }
@@ -132,11 +143,11 @@ export class ReviewFilmRuns {
 
   async #persist(record) {
     try {
-      await writeJsonAtomic(join(this.dir, `${record.id}.json`), {
+      await this.writes.run(record.id, () => writeJsonAtomic(join(this.dir, `${record.id}.json`), {
         ...record,
         // Thumbnails and video bytes never enter a run record.
         result: summarizeResult(record.result),
-      })
+      }))
     } catch { /* a run record is diagnostic; the operation itself must not fail on it */ }
   }
 

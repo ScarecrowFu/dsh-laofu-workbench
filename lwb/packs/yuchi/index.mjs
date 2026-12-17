@@ -1,5 +1,6 @@
 import manifest from './lwb-pack.json' with { type: 'json' }
 import { registerLwbPack } from '@scitiger-ai/lwb-pack-sdk'
+import { activeRun } from './tasks.mjs'
 import YuchiGateway from './gateway.mjs'
 import { allKeys, setHostChannels } from './channel/index.mjs'
 import { Pond } from './pond.mjs'
@@ -56,6 +57,12 @@ export async function apply(ctx, config = {}) {
   const pond = await new Pond({ scope, root: context.workspacePath }).init()
   ctx.provide('yuchiScope', scope)
   ctx.provide('yuchiPond', pond)
+  if (scope.studio) ctx.effect(() => scope.studio({
+    list() {
+      const count = [...pond.fish.values()].filter(fish => fish.tasks?.list().some(activeRun)).length
+      return count ? [{ id: 'work', type: 'running', title: '鱼池委托', menu: 'work', status: count + ' 个角色在工作', updatedAt: new Date().toISOString() }] : []
+    },
+  }), 'studio: active count only, no memory or prompts')
   ctx.plugin(YuchiGateway)
   ctx.effect(() => registerLwbPack(ctx, manifest), 'yuchi: register capability pack')
 
