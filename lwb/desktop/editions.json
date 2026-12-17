@@ -8,7 +8,8 @@
         { "id": "ai-arena" },
         { "id": "model-review" },
         { "id": "yuchi" },
-        { "id": "auto-publish" }
+        { "id": "auto-publish" },
+        { "id": "account-review" }
       ]
     },
     "commercial": {
@@ -17,7 +18,8 @@
         { "id": "ai-arena" },
         { "id": "model-review" },
         { "id": "yuchi" },
-        { "id": "auto-publish" }
+        { "id": "auto-publish" },
+        { "id": "account-review" }
       ]
     }
   }

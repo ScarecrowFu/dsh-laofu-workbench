@@ -1,6 +1,6 @@
 # 账号复盘 · 场景能力包
 
-实施方案 v1。日期：2026-12-17。状态：实施中（设计已定，代码未开始）。
+实施方案 v1。日期：2026-12-17。状态：实施中（P0–P3 核心闭环已落地并验证，P4 待续）。
 
 > 接入对象：`/Users/alanfu/Documents/03_自媒体/抖音账号复盘`
 > 目标：把它从「一个文件夹 + 脚本 + SKILL.md」变成工作台里可加载、可卸载、可调度、可交付的能力包 `account-review`。
@@ -667,6 +667,25 @@ v1 提供「复制为口播选题」和「下载 JSON」；v2 在口播包加「
 
 三件事都过了，再谈包骨架和 UI；任何一件不过，方案要调整（尤其是 ego 和 Windows Python）。
 
+**2026-12-17 P0 实测**
+
+- L0 采到 **215/215 条**（快照 `20261217_1024`，粉丝 22,676），经 Node 启动 `ego-browser nodejs`、把 `ROOT` 注入临时工作区完成。
+- 同一份数据生成 `平台_抖音.html` **257,864 字节**，四项自检通过。
+- 包在隔离实例里加载，导入项目后在「报告」页以 `blob:` + `sandbox="allow-scripts"` 的 iframe 打开；页面内点「生成这份报告」可重建，用时 0.2 秒。
+- 在「数据」页点「运行」走通抖音 L0：**215/215 条，108 秒**，快照 `20261217_1103`，运行记录 `succeeded` / exit 0。
+
+**2026-12-17 P1/P2/P3 实测**
+
+- 九条链路已声明；把测试工作区的 `ps=1`、详情/评论 `limit=1` 后跑了一次**缩小样本的完整周更**：九条链路依次执行，6 条成功，`youtube-peers`、`douyin-l1`、`douyin-l2` 被守卫拦下，周更正确标为 **partial**，没有把失败伪装成成功。缩小样本触发的守卫同时验证了「不覆盖固定名」的真实行为。
+- 恢复 30 位对标全量数据后，六份报告一次生成、六项自检全部通过（契约层 491 条作品 / 416 个内容）。
+- `facts.json` 导出 20 条事实（每条带样本量与口径提示）；`topics.json` 导出 19 条缺口（抖音 6 / B站 7 / YouTube 6），每条带前三证据；选题页可直接下载 `lwb.topic-handoff/1`。
+- 真实抖音 L1 守卫复测：页面显示「部分完成」并保留守卫日志，而不是「失败」。
+- 周更计划保存为「每周一 08:00」，下次 `2026-12-21 08:00`；工作台重启后计划仍在。
+- 包内置了脱敏的采集脚本、报告引擎与默认配置；新工作区自动播种，不再要求用户先有一个旧项目目录。
+- 首次使用只保留一个动作：「开始第一次复盘」→ 浏览器登录 → 采集 L0 → 自动生成「首次复盘」（账号体检，不依赖对标）。首次体检实测 0.12 秒生成；若 L0 只采到 24/215，会标为部分完成并提示重试，不会用残缺数据生成报告。
+- 「导入项目」已降级为「从旧版复盘项目迁移（高级）」，九条链路收进「采集详情（高级）」。
+- 账号复盘包 40 个测试全绿；全部能力包 1,079 个测试通过（6 个跳过）；`check-syntax` 360 个文件通过；两个 edition 的包清单都包含 `account-review`。
+
 ---
 
 ## 9. 测试
@@ -681,6 +700,8 @@ v1 提供「复制为口播选题」和「下载 JSON」；v2 在口播包加「
 | 人工验收 | 一条 L0、一份报告、一次取消、一次续跑、一次失败恢复 |
 
 引擎测试需要 Python；CI 没有则 `skip`，不阻塞其他测试。
+
+**worktree 注意**：`vendor/` 软链到主检出时，`lwb/desktop/unsigned-policy.test.mjs` 的 Windows 便携构建用例会在 worktree 里失败（同一用例在主检出通过）。原因是该用例按 worktree 路径加载主检出的 vendor，不是包代码；其余测试全绿。
 
 ---
 
@@ -757,6 +778,10 @@ lwb/packs/account-review/
   test/runs.test.mjs
   test/engine.test.mjs
 ```
+
+**当前已落地（2026-12-17）**：`lwb-pack.json`、`package.json`、`index.mjs`、`gateway.mjs`、`client.js`、`account-review-paths.mjs`、`account-review-reports.mjs`、`account-review-workspace.mjs`、`account-review-engine.mjs`、`account-review-collect.mjs`、`account-review-runs.mjs`、`account-review-weekly.mjs`、`account-review-schedule.mjs`、`engine/export_first_review.py`、`engine/export_facts.py`、`engine/export_topics.py`、`engine/template/`（脱敏的采集脚本、报告引擎与默认配置）、`test/{manifest,paths,reports,workspace,engine,collect,runs,weekly,schedule,exporters}.test.mjs`。
+
+**待落地**：AI 解读（fact sheet + 数字回查 + 只读工具）、账号档案与分桶规则的页面编辑、全量样本的 77 分钟周更实测、Windows 的 Python 运行时方案、口播包的「从复盘导入选题」端、B站穿透 TOP20、缩小样本时 `r_topics.py` 的健壮性（当前 1 位对标时会取空题材而中止选题报告；全量 30 位正常）。**产品化仍未完成**：首次使用只覆盖抖音；对标名单还没有页面编辑器；依赖 Python / ego 仍由用户机器提供。
 
 其中：
 

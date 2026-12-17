@@ -1,0 +1,51 @@
+{
+ "_说明": "ps=每位取最新几条（上限 200，默认 12，不建议加大）；only=只跑这几个 seq（调试用，空=全部）。youtube / douyin 子对象可单独覆盖，这样试跑一方不牵连其他平台。",
+ "ps": 12,
+ "only": [],
+ "youtube": {
+  "ps": 12,
+  "only": []
+ },
+ "douyin": {
+  "ps": 12,
+  "only": [],
+  "resume": true,
+  "search_gap": [
+   20000,
+   45000
+  ],
+  "search_dwell": [
+   6000,
+   14000
+  ],
+  "view_home_prob": 0.6,
+  "rest_every": 5,
+  "rest_gap": [
+   90000,
+   180000
+  ],
+  "page_gap": [
+   4000,
+   9000
+  ],
+  "scroll_times": 2,
+  "min_fans_w": 1,
+  "_douyin说明": [
+   "resume=true 断点续跑：状态为 ok 的位不再重搜，省搜索额度。要全覆盖重跑设 false",
+   "search_gap 搜索之间的间隔（毫秒）。2026-12-08 教训：1.4-2.6 秒连打约 130 次 -> 触发人机验证（verify_check）。现默认 20-45 秒",
+   "search_dwell 进搜索页后停留看结果的时间，模拟真人",
+   "view_home_prob 搜索后点进候选主页的概率（降低机器特征，同时顺手看主页）",
+   "rest_every / rest_gap 每 N 位长歇一次，长歇 1.5-3 分钟",
+   "page_gap 采集阶段博主之间的间隔",
+   "scroll_times 每位滚几屏取作品",
+   "paging_rounds 单次搜索内往下滚几轮。每轮一页 10-12 人。这是「减少搜索次数」的主要手段：靠翻页扩池，不靠换关键词重搜",
+   "pool_enough 候选池达到这么多就停止翻页（少发请求）",
+   "recent_days 补位时「最近有更新」的判据：最新作品在 N 天内。默认 30",
+   "supplement_verify_n 补位时进主页验证的候选上限（每位约 4-9 秒）"
+  ],
+  "paging_rounds": 2,
+  "pool_enough": 24,
+  "recent_days": 30,
+  "supplement_verify_n": 18
+ }
+}

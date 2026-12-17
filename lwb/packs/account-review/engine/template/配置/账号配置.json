@@ -1,0 +1,20 @@
+{
+  "_说明": "账号身份与长期目标。粉丝/获赞/作品数由采集产出，不要在这里写死。首次使用请填写这些字段，报告会用到。",
+  "nick": "",
+  "douyin": "",
+  "positioning": "",
+  "open_date": "",
+  "goal": 0,
+  "goal_months": 6,
+  "ip_pronouns": [
+    "我",
+    "我们"
+  ],
+  "bilibili": {
+    "uname": "",
+    "mid": "",
+    "level": 0,
+    "note": "B站本号。跨平台对比只用播放与互动。",
+    "creator_center": "https://member.bilibili.com/platform/upload-manager/video"
+  }
+}

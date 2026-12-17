@@ -14,11 +14,14 @@ import { dirname, resolve } from 'node:path'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const patterns = ['lwb/**/*.mjs', 'lwb/**/*.js', 'scripts/*.mjs', 'scripts/*.js']
+// The report engine ships Chart.js as a browser UMD bundle. It is a vendored
+// asset, not a Node module, so `node --check` is the wrong gate for it.
+const VENDORED_ASSET = /\/engine\/template\//u
 
 const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', ...patterns], { cwd: root, encoding: 'utf8' })
   .split('\n')
   .map(line => line.trim())
-  .filter(Boolean)
+  .filter((file) => file && !VENDORED_ASSET.test(file))
 
 if (files.length === 0) {
   console.error('check-syntax: no tracked source files found; is this a git checkout?')
