@@ -232,3 +232,13 @@
 - **YouTube**：用现有真实作品标题匹配内容页卡片，从链接取 `videoId/URL`，从卡片 aria-label 读取可见性「公开」→ `visibility=public`，`matchedBy=title`、`unverified=false`、`guardOk=true`；`classifyReceipt` 得到 `published`。没有写操作。
 - 两个平台都不改回执页/数据库，只输出 `VERIFY` 供 rechecker 使用；`auto-publish` 自动复查测试与 UI `canRecheck` 平台列表已包含这两个平台。
 - **边界**：本轮是真实页面的 driver-level 只读验证 + 分类校验，没有为视频号/YouTube 构造一条 receipt 后从 `recheckReceipt` UI 走完整链路；YouTube 目前按标题前 12 字匹配，未加窗口/多候选歧义标记，视频号列表没有稳定公开状态；两者真实提交后的复查仍待真实提交授权。
+
+
+## 视频号 / YouTube 回执端到端只读复查 · 2026-12-18 00:14
+
+`f73eeae` 的两个 `verifyOnly` 驱动，进一步通过真实 `autoPublish/recheckReceipt` 网关调用验证：在隔离 `.tooling/identity-real/home` 预置两条**合成的待核实运行**（`possibleSubmission=true`，标题取各自真实页面里已有的作品，未做真实提交），调用真的 rechecker → 驱动 guard → 真实内容页 → `classifyReceipt` → `runs.update`。
+
+- **视频号**：`recheckReceipt` 返回 `status=submitted`、`lastVerify.ok=true`、`matchedBy=标题`、`ambiguous=false`；回执保持「已提交，未公开」，没有把无法确认公开的列表卡当作已公开。列表共 200 条。
+- **YouTube**：`recheckReceipt` 返回 `status=succeeded` / `receipt.state=published`、`workId`、`visibility=public`、`lastVerify.ok=true`、`matchedBy=title`；分类为「已发布」。
+- 两条均为只读；没有上传/提交。两个待核实 seed run 是合成的（没有作为真实投稿证据），未通过浏览器点击 UI 按钮，但走的是 UI `重新查平台` 使用的同一 `recheckReceipt` RPC 与驱动。
+- **边界**：YouTube 标题匹配还没有窗口/多候选歧义保护；视频号列表没有稳定公开状态；真实提交后由平台产生的回执全链路仍未验证。

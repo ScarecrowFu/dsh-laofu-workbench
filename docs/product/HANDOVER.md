@@ -44,7 +44,7 @@
 - **切片与多候选提示（8964384）**：`parseMappingCsv` 的 `切片` 字段进入精确结果和候选；首页显示「· 切片」、确认按钮标「（切片）」；前两条候选相似度差 <0.05 时标 `candidateAmbiguous=true` 并显示「多个候选（请人工选择）」。隔离 scratch 的 2 条同标题切片映射下，UI 显示多候选提示、2 个确认按钮（其一标切片）和排除；390×844 无溢出、无 pageerror。只展示已有映射信息并防止默选，没有构建新的跨平台/一对多映射，仍不自动应用人工判断。
 - **人工判断导入（65b7255）**：账号复盘首页「导入人工判断」读取 `lwb.receipt-review-decisions/1` JSON；`importReceiptDecisions` 按当前 `内容映射.csv` 校验 platform/contentId，有效 confirmed/rejected 合并到 `state/receipt-links.json`，无效条目跳过并报告；映射仍逐字不变。gateway 测试 1 条确认+1 条排除+1 条无效→imported 2/skipped 1；隔离 scratch UI 导入 1 条确认后显示「已导入人工判断：1 条」「人工已确认」「已确认 1」，390×844 无溢出。导入只恢复状态，未应用到映射/统计。
 
-**仍未验证**：视频号 / YouTube 已通过真实只读账号探测，驱动内提交前账号守卫也已扩到六平台并通过真实只读干跑（正确账号 GUARD_OK、错误预期 GUARD_FAIL），并接入 `verifyOnly`（真实页面 driver-level 读卡：视频号保守 `submitted`，YouTube `published`）；尚未为两平台构造 receipt 从 `recheckReceipt` UI 走完整链路；抖音 / 小红书 / 快手已完成真实预演（上传+填表、停在提交前、`IDENTITY_GUARD ok:true`、`possibleSubmission=false`），但真实提交与最后时刻换号阻断、提交后全链路未验证；B站只有一次经授权的合成预演。后台可选定时复查只用种子运行验证过；普通对话工具已有真实 DeepSeek 会话（模型自主调用 list+inspect）与 studioSuggest 真实验证，但多轮/全部场景/费用未统计。视频号/YouTube `verifyOnly` 驱动已接入并真实读卡；receipt 端到端、真实提交后的全链路、M7 真实项目回写都未完成；没有执行真实公开投稿、没有扣费记录。本地预览桌面包已于 2026-12-18 00:13 用包含六平台身份守卫、三平台预演与视频号/YouTube 只读复查的最新代码再次重建（community macOS arm64，unsigned；打包验收 7 包加载/卸载/重载与升级链接通过；未重新打开窗口做 UI 冒烟）。
+**仍未验证**：视频号 / YouTube 已通过真实只读账号探测，驱动内提交前账号守卫也已扩到六平台并通过真实只读干跑（正确账号 GUARD_OK、错误预期 GUARD_FAIL），并接入 `verifyOnly`：用合成待核实 receipt 走真实 `recheckReceipt` 网关端到端（视频号保守 `submitted`，YouTube `published`；未做浏览器 UI 点击）；抖音 / 小红书 / 快手已完成真实预演（上传+填表、停在提交前、`IDENTITY_GUARD ok:true`、`possibleSubmission=false`），但真实提交与最后时刻换号阻断、提交后全链路未验证；B站只有一次经授权的合成预演。后台可选定时复查只用种子运行验证过；普通对话工具已有真实 DeepSeek 会话（模型自主调用 list+inspect）与 studioSuggest 真实验证，但多轮/全部场景/费用未统计。视频号/YouTube `verifyOnly` 与合成 receipt 的 `recheckReceipt` 端到端已通过；真实提交后的全链路、M7 真实项目回写都未完成；没有执行真实公开投稿、没有扣费记录。本地预览桌面包已于 2026-12-18 00:13 用包含六平台身份守卫、三平台预演与视频号/YouTube 只读复查的最新代码再次重建（community macOS arm64，unsigned；打包验收 7 包加载/卸载/重载与升级链接通过；未重新打开窗口做 UI 冒烟）。
 
 ## 打开正确的目录
 
@@ -87,9 +87,9 @@ git diff --cached --stat
 
 ## 下一轮的第一份工作（真实平台验证与统一入口）
 
-1. **只读账号探测（六平台已补齐）**：`ed0a128` 已验证抖音、B站、小红书、快手；2026-12-17 23:50 校准视频号 `.account-info` 与 YouTube `#entity-label-container` 后，两平台也 `verified`（YouTube 稳定 ID 来自 `/channel/UC…`）。真实昵称/账号 ID/频道 ID 只留在本机日志，不写文档。驱动内提交前守卫已扩到六平台并通过真实只读干跑 `6041471`；下一步是视频号/YouTube 的 receipt 端到端复查（`verifyOnly` 驱动已接入并做真实页面验证）。
+1. **只读账号探测（六平台已补齐）**：`ed0a128` 已验证抖音、B站、小红书、快手；2026-12-17 23:50 校准视频号 `.account-info` 与 YouTube `#entity-label-container` 后，两平台也 `verified`（YouTube 稳定 ID 来自 `/channel/UC…`）。真实昵称/账号 ID/频道 ID 只留在本机日志，不写文档。驱动内提交前守卫已扩到六平台并通过真实只读干跑 `6041471`；视频号/YouTube 的合成 receipt 端到端复查已通过；下一步真实提交后的平台回执全链路。
 2. **提交前守卫与预演**：`637a150` 的守卫已覆盖四平台；2026-12-17 23:52 在用户“只预演、不发布”的授权下，抖音（新增 no-submit 分支 `42233c3`）、小红书、快手各做一次真实预演：上传+填表后 `IDENTITY_GUARD ok:true`，`rehearsed`、`possibleSubmission=false`，均未点发布。视频号/YouTube 的驱动内守卫已扩入并通过真实只读干跑；仍需任何平台真实提交时换号的线上阻断（需另行授权真实提交）。
-3. **延迟回执只读复查的扩展**：B站/抖音/快手/小红书已接入按需、批量与默认关闭的后台可选复查。视频号/YouTube 已接入 `RECHECK_PLATFORMS` 与真实页面 `verifyOnly`（视频号读列表卡，YouTube 读频道内容页+可见性）；尚未用 receipt 从 `recheckReceipt` 端到端走查。保留 `not_found`/`rejected` 人工决定不被覆盖。真实提交后的全链路与线上账号阻断仍需用户授权后验证。
+3. **延迟回执只读复查的扩展**：B站/抖音/快手/小红书已接入按需、批量与默认关闭的后台可选复查。视频号/YouTube 已接入 `RECHECK_PLATFORMS` 与真实页面 `verifyOnly`，并用合成待核实 receipt 通过真实 `recheckReceipt` 端到端（未走浏览器 UI 点击）。保留 `not_found`/`rejected` 人工决定不被覆盖。真实提交后的全链路与线上账号阻断仍需用户授权后验证。
 4. **统一对话/动作入口**：`54c745d` 已注册三个只读/准备工具；`d8cf861` 确认工具目录注册/卸载/重载；3 个脚本化会话自动化验证 list / prepare_draft 成功建未提交草稿 / inspect。2026-12-17 23:55 真实 DeepSeek 会话在自然提示下自行调用 `auto_publish_list` 与 `auto_publish_inspect` 并作只读总结；真实 `studioSuggest` 返回 3 条结构化选题。多轮、全部场景与费用未统计；仍不要给模型直接提交、确认账号或把 unverified 改 not_found 的能力。
 5. **回执接账号复盘（M7，进行中）**：`45388b7` 在发布侧导出 `lwb.receipt-work-index/1`；`5831d70` 在账号复盘首页加只读「发布回执对账」；`212e552`/`61f5a1e`/`65b7255` 让候选可人工确认/撤销/排除、下载并导入 `lwb.receipt-review-decisions/1`，但判断只写账号复盘自己的 `state/receipt-links.json`，不写 `内容映射.csv`、不进统计。下一步做判断的应用到映射与统计、更完整的一对多、真实项目验证；保持未确认前绝不自动改映射或旧报告。真实账号复盘项目尚未拿来跑这份对账，当前只是在隔离 scratch 的 3 行映射上验证。
 
