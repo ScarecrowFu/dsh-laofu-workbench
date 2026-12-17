@@ -18,7 +18,7 @@
 6. B站、抖音、快手与小红书的待核实、已提交、审核中、已排期回执还有「重新查平台」：只读打开内容管理列表匹配原作品；不新建 run、不上传、不填表、不提交。B站读取 BV 号、作品链接和 `.pubdate.is-success` 已发布状态，可按 BV 或原 run 的标题+提交窗口匹配；抖音按原 run 标题+提交窗口读 `article.creator-work-card`，只确认列表卡片存在并升级为已提交（抖音列表没有可读的稳定公开状态，不能当已公开）；快手按原 run 标题+提交窗口读 `.video-item` 的明确 `status`/`date`，已发布升级为 `published`，待发布读到平台具体排期；小红书读取 `data-impression` 的 noteId，优先按已保存 noteId 或标题+窗口匹配，再只读切换「已发布/审核中/未通过」筛选确认状态页。没有命中、窗口不匹配、多张同名卡落在窗口内都保留待核实；其他平台目前仍走「去平台核实」+「更新回执」。
 7. 任务页「这次发布」标题旁有「复查待核实（N）」：调用 `recheckPending` 只选可复查的运行，按最新顺序每次最多 8 条，串行只读复查；单条失败不阻断其余，并发的同一 run 会被 in-flight 锁拒绝。它只更新回执，不新建 run、不上传、不提交；最近一次只读复查结果会显示在回执下方。
 8. 「导出回执台账」调用只读 `receiptWorkIndex`，下载 `lwb.receipt-work-index/1` JSON：只含 published/scheduled/reviewing/submitted 回执，带 workId、url、账号快照、内容 SHA-256、上次复查与 `readyForReview` 等字段；不包含原视频路径、完整指令或凭据。它可在账号复盘首页的「发布回执对账」里与 `内容映射.csv` 只读对照：ID 一致才叫 `exact`，其他只给 `candidate` 待人工确认；候选可确认、撤销或排除，并显示切片与多候选提示，可下载/导入 `lwb.receipt-review-decisions/1` JSON。判断只记在账号复盘状态文件，**尚未写入或合并到 `内容映射.csv`，也不会改写旧库或报告统计**。`auto_publish_list` / `auto_publish_inspect` 的运行摘要同时包含 workId 与 lastVerify。
-9. 「账号」页底部的「后台只读复查（可选）」对应 `accounts.prefs.autoRecheck`（默认 false）。开启并保存后，工作台运行期间第一次约 45 秒、之后每约 5 分钟 tick 一次，每次最多 2 条；`unverified/submitted/reviewing` 需完成超过 10 分钟，`scheduled` 需过平台目标时间 2 分钟；发布进行中或已有复查时跳过。它与「重新查平台」使用同一只读复查，不新建 run、不上传、不提交；只在工作台运行且开关开启时生效，无通知推送。
+9. 「账号」页底部的「后台只读复查（可选）」对应 `accounts.prefs.autoRecheck`（默认 false）。开启并保存后，工作台运行期间第一次约 45 秒、之后每约 5 分钟 tick 一次，每次最多 2 条；`unverified/submitted/reviewing` 需完成超过 10 分钟，`scheduled` 需过平台目标时间 2 分钟；发布进行中或已有复查时跳过。它与「重新查平台」使用同一只读复查，不新建 run、不上传、不提交；只在工作台运行且开关开启时生效，无通知推送；账号页开关下方通过 `recheckSchedulerStatus` 显示上次自动复查时间、检查数和成功数。
 
 ## 数据
 
