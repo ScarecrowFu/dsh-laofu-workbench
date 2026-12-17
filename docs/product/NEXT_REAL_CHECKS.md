@@ -7,6 +7,7 @@
 - 六平台真实只读账号探测：视频号、YouTube 校准后 `checkIdentity` 均 `verified`（此前四平台已验证）。
 - 抖音、小红书、快手真实预演：上传并填表后在提交前停下，`rehearsed`、`possibleSubmission=false`，`IDENTITY_GUARD ok:true`，没有发布。
 - 真实 DeepSeek 会话：模型自行调用 `auto_publish_list` 与 `auto_publish_inspect` 并正确总结；`studioSuggest` 返回 3 条结构化选题。
+- 视频号 / YouTube `verifyOnly`：`f73eeae` 扩到六平台并真实读卡——视频号命中列表卡片、保守 `submitted`；YouTube 命中频道内容页、读到 `public`，分类 `published`；均为 driver-level，尚未走 receipt UI 端到端。
 
 ## 仍需用户确认/操作的步骤
 
