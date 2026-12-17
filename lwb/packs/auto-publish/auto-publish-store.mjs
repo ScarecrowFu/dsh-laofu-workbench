@@ -1,33 +1,21 @@
 /**
- * Durable records this pack owns: works, accounts, preferences.
+ * Durable records this pack owns: tasks and account settings.
  *
- * Everything sits under `<pack workspace>/data`; the host already gave this pack
- * that directory and owns its lifecycle. One JSON file per work, written with
- * the SDK's atomic writer behind a SerialQueue so two saves cannot interleave.
+ * One JSON file per task; accounts are a single document. Both are written with
+ * the SDK's atomic writer behind a SerialQueue, and a task save carries the
+ * revision the page loaded so a stale tab cannot overwrite a newer edit.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, unlink } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { PLATFORM_ORDER, PLATFORMS, DEFAULT_TIMEZONE } from './auto-publish-constraints.mjs'
+import { blankTask, normalizeTask } from './auto-publish-task.mjs'
 
 const ID = /^[a-f0-9-]{36}$/u
 
-function clone(value) {
-  return value === undefined ? undefined : JSON.parse(JSON.stringify(value))
-}
-
-function nowIso() {
-  return new Date().toISOString()
-}
-
-function cleanText(value, label, max = 200) {
-  if (typeof value !== 'string') throw new Error(`${label}必须是文本。`)
-  const text = value.trim()
-  if (!text) throw new Error(`${label}不能为空。`)
-  if (text.length > max) throw new Error(`${label}不能超过 ${max} 个字符。`)
-  return text
-}
+function clone(value) { return value === undefined ? undefined : JSON.parse(JSON.stringify(value)) }
+function nowIso() { return new Date().toISOString() }
 
 /** Baseline account document. Empty on purpose: no author's playlist or course name ships here. */
 export function defaultAccounts() {
@@ -73,30 +61,17 @@ function normalizeAccounts(input) {
   return base
 }
 
-function assertWorkId(id) {
+function assertTaskId(id) {
   const value = String(id || '')
-  if (!ID.test(value)) throw new Error('作品标识无效。')
+  if (!ID.test(value)) throw new Error('任务标识无效。')
   return value
-}
-
-function normalizeWork(raw, { id, revision, createdAt, updatedAt }) {
-  const work = clone(raw)
-  delete work.notes
-  return {
-    ...work,
-    schemaVersion: 1,
-    id,
-    revision,
-    createdAt,
-    updatedAt,
-  }
 }
 
 export class AutoPublishStore {
   /** @param {string} workspacePath the pack workspace handed out by the host */
   constructor(workspacePath) {
     this.root = join(workspacePath, 'data')
-    this.worksDir = join(this.root, 'works')
+    this.tasksDir = join(this.root, 'tasks')
     this.accountsPath = join(this.root, 'accounts.json')
     this.writes = new SerialQueue()
     this.accounts = null
@@ -104,7 +79,7 @@ export class AutoPublishStore {
   }
 
   async init() {
-    await mkdir(this.worksDir, { recursive: true, mode: 0o700 })
+    await mkdir(this.tasksDir, { recursive: true, mode: 0o700 })
     await this.#loadAccounts()
     return this
   }
@@ -122,99 +97,91 @@ export class AutoPublishStore {
     if (!stored) await writeJsonAtomic(this.accountsPath, this.accounts)
   }
 
-  /* --------------------------------------------------------------- works */
+  /* ---------------------------------------------------------------- tasks */
 
-  async #readWork(id) {
-    const file = join(this.worksDir, `${assertWorkId(id)}.json`)
-    const stored = await this.#json(file, null)
+  #file(id) { return join(this.tasksDir, `${assertTaskId(id)}.json`) }
+
+  async #readTask(id) {
+    const stored = await this.#json(this.#file(id), null)
     if (!stored) return null
-    if (stored.id !== id || !Number.isInteger(stored.revision)) throw new Error('作品记录损坏。')
+    if (stored.id !== id || !Number.isInteger(stored.revision)) throw new Error('任务记录损坏。')
     return stored
   }
 
-  /** Newest first. Each summary is the whole work; the list is small by design. */
-  async listWorks() {
+  /** Newest first. The list is small by design: one video is one task. */
+  async listTasks() {
     let names
-    try { names = await readdir(this.worksDir) } catch { return [] }
+    try { names = await readdir(this.tasksDir) } catch { return [] }
     const out = []
     for (const name of names) {
       if (!name.endsWith('.json')) continue
       const id = name.slice(0, -5)
       if (!ID.test(id)) continue
-      const work = await this.#readWork(id).catch(() => null)
-      if (work) out.push(work)
+      const task = await this.#readTask(id).catch(() => null)
+      if (task) out.push(task)
     }
-    out.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+    out.sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)))
     return out
   }
 
-  async getWork(id, { refresh = false } = {}) {
-    const key = assertWorkId(id)
+  async getTask(id, { refresh = false } = {}) {
+    const key = assertTaskId(id)
     if (!refresh && this.cache.has(key)) return clone(this.cache.get(key))
-    const work = await this.#readWork(key)
-    if (!work) throw new Error('找不到这条作品。')
-    this.cache.set(key, work)
-    return clone(work)
+    const task = await this.#readTask(key)
+    if (!task) throw new Error('找不到这条发布任务。')
+    this.cache.set(key, task)
+    return clone(task)
   }
 
-  /**
-   * Persist a work that already has an id + revision (normally from the importer).
-   * A new work gets its identity here; the caller never picks the id.
-   */
-  async createWork(input) {
-    return this.writes.run('works', async () => {
+  /** A new task from a blank (or partially filled) draft. */
+  async createTask(draft = {}) {
+    return this.writes.run('tasks', async () => {
       const id = randomUUID()
       const at = nowIso()
-      const work = normalizeWork(input, { id, revision: 1, createdAt: at, updatedAt: at })
-      await writeJsonAtomic(join(this.worksDir, `${id}.json`), work)
-      this.cache.set(id, work)
-      return clone(work)
+      const base = { ...blankTask(), ...draft, id, revision: 1, createdAt: at, updatedAt: at }
+      const task = normalizeTask(base)
+      task.id = id
+      task.revision = 1
+      task.createdAt = at
+      task.updatedAt = at
+      await writeJsonAtomic(this.#file(id), task)
+      this.cache.set(id, task)
+      return clone(task)
     })
   }
 
   /**
-   * Replace a work. `expectedRevision` is the revision the page loaded; a stale
-   * page cannot silently overwrite a newer edit.
+   * Replace a task. `expectedRevision` is what the page loaded; a stale page
+   * cannot silently overwrite a newer edit.
    */
-  async saveWork(id, input, expectedRevision) {
-    const key = assertWorkId(id)
-    return this.writes.run(`work:${key}`, async () => {
-      const current = await this.#readWork(key)
-      if (!current) throw new Error('找不到这条作品。')
+  async saveTask(id, input, expectedRevision) {
+    const key = assertTaskId(id)
+    return this.writes.run(`task:${key}`, async () => {
+      const current = await this.#readTask(key)
+      if (!current) throw new Error('找不到这条发布任务。')
       const seen = expectedRevision ?? input?.revision
-      if (seen !== current.revision) throw new Error('这条作品已经改过了，刷新后再保存。')
-      const work = normalizeWork(input, {
-        id: key,
-        revision: current.revision + 1,
-        createdAt: current.createdAt,
-        updatedAt: nowIso(),
-      })
-      await writeJsonAtomic(join(this.worksDir, `${key}.json`), work)
-      this.cache.set(key, work)
-      return clone(work)
+      if (seen !== current.revision) throw new Error('这条任务已经改过了，刷新后再保存。')
+      const task = normalizeTask(input, current)
+      task.id = key
+      task.revision = current.revision + 1
+      task.createdAt = current.createdAt
+      task.updatedAt = nowIso()
+      await writeJsonAtomic(this.#file(key), task)
+      this.cache.set(key, task)
+      return clone(task)
     })
   }
 
-  async deleteWork(id) {
-    const key = assertWorkId(id)
-    return this.writes.run(`work:${key}`, async () => {
-      const { unlink } = await import('node:fs/promises')
-      await unlink(join(this.worksDir, `${key}.json`)).catch((error) => { if (error?.code !== 'ENOENT') throw error })
+  async deleteTask(id) {
+    const key = assertTaskId(id)
+    return this.writes.run(`task:${key}`, async () => {
+      await unlink(this.#file(key)).catch((error) => { if (error?.code !== 'ENOENT') throw error })
       this.cache.delete(key)
       return { id: key }
     })
   }
 
-  /** An import of the same directory should land on the same work, not a copy. */
-  async findWorkBySource(dir) {
-    const path = resolve(dir)
-    for (const work of await this.listWorks()) {
-      if (work.source?.kind === 'directory' && work.source.path && resolve(work.source.path) === path) return work
-    }
-    return null
-  }
-
-  /* ------------------------------------------------------------ accounts */
+  /* ------------------------------------------------------------- accounts */
 
   getAccounts() {
     return clone(this.accounts || defaultAccounts())
@@ -245,7 +212,6 @@ export class AutoPublishStore {
     kuaishou: { collection: 'ksCollections' },
   }
 
-  /** What the 作品 page offers in a dropdown, per platform. */
   optionsFor(platform) {
     if (!PLATFORMS[platform]) throw new Error('平台无效。')
     const accounts = this.getAccounts()
@@ -265,6 +231,4 @@ export function insideWorkspace(root, ...segments) {
   return target
 }
 
-export function newWorkId() {
-  return randomUUID()
-}
+export function newTaskId() { return randomUUID() }

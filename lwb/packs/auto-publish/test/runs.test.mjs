@@ -6,6 +6,37 @@ import test from 'node:test'
 import { AutoPublishRunStore, PublishEngine, parseLine, readProtocol } from '../auto-publish-runs.mjs'
 import { buildDriverInput, withInput, rehearsalSupported, jsLiteral } from '../auto-publish-drivers.mjs'
 import { defaultAccounts } from '../auto-publish-store.mjs'
+import { blankTask, contractOf, normalizeTask } from '../auto-publish-task.mjs'
+
+function makeTask(overrides = {}) {
+  const base = normalizeTask({
+    ...blankTask(),
+    video: { path: '/v.mp4', bytes: 100, name: 'v.mp4' },
+    copy: {
+      title: '测试标题？',
+      description: '一段正文。',
+      tags: ['AI', '科技'],
+      hashtags: ['#AI', '#科技'],
+    },
+    covers: { '16:9': '/c169.png', '4:3': '/c43.png', '3:4': '/c34.png' },
+    platforms: {
+      youtube: { playlist: '列表', channelUrl: 'https://studio.youtube.com/channel/UC1', visibility: 'private' },
+      douyin: { hashtags: ['#AI', '#科技', '#视频', '#知识', '#干货'], collection: '合集' },
+      bilibili: { tags: ['AI'], zone: '人工智能', season: '合集' },
+      wechat: { hashtags: ['#AI'], shortTitle: '一句短标题啊', album: '合集' },
+      xiaohongshu: { hashtags: ['#AI'], collection: '合集' },
+      kuaishou: { hashtags: ['#AI'], collection: '合集' },
+    },
+  })
+  base.id = '11111111-1111-4111-8111-111111111111'
+  base.revision = 1
+  return Object.assign(base, overrides)
+}
+
+/** The engine takes the flat contract (what the rules and drivers read). */
+function contractOfTask(overrides = {}) {
+  return contractOf(makeTask(overrides))
+}
 
 function makeWork(overrides = {}) {
   return {
@@ -105,7 +136,7 @@ async function engineWith(t, spawn, { maxRounds = 3 } = {}) {
   const work = makeWork()
   const engine = new PublishEngine({
     runs,
-    loadWork: async () => work,
+    loadTask: async () => (work.id ? contractOf(work) : work),
     loadAccounts: () => defaultAccounts(),
     sourceFor: async () => 'const INPUT = __INPUT__;\n/*fake driver*/',
     spawn,
@@ -131,7 +162,7 @@ test('a timed-out round becomes a checkpoint and the next round finishes the run
     return { code: 0, output: lines.join('\n'), timedOut: false }
   }
   const { engine, runs } = await engineWith(t, spawn)
-  const { run, driving } = await engine.start({ work: makeWork(), platform: 'douyin' })
+  const { run, driving } = await engine.start({ task: contractOfTask(), platform: 'douyin' })
   const finished = await driving
   assert.equal(calls, 2)
   assert.equal(finished.status, 'succeeded')
@@ -152,7 +183,7 @@ test('FAILED_AT ends the run as failed and records the stage', async (t) => {
     return { code: 0, output: lines.join('\n'), timedOut: false }
   }
   const { engine } = await engineWith(t, spawn)
-  const { driving } = await engine.start({ work: makeWork(), platform: 'douyin' })
+  const { driving } = await engine.start({ task: contractOfTask(), platform: 'douyin' })
   const finished = await driving
   assert.equal(finished.status, 'failed')
   assert.equal(finished.failure.at, 'covers')
@@ -166,7 +197,7 @@ test('NEED_LOGIN ends the run and says what to do next', async (t) => {
     return { code: 0, output: 'NEED_LOGIN 这个 space 没有登录态', timedOut: false }
   }
   const { engine } = await engineWith(t, spawn)
-  const { driving } = await engine.start({ work: makeWork(), platform: 'douyin' })
+  const { driving } = await engine.start({ task: contractOfTask(), platform: 'douyin' })
   const finished = await driving
   assert.equal(finished.status, 'failed')
   assert.equal(finished.failure.code, 'NEED_LOGIN')
@@ -176,7 +207,7 @@ test('NEED_LOGIN ends the run and says what to do next', async (t) => {
 test('a clean exit with no DONE or FAILED_AT is not treated as success', async (t) => {
   const spawn = async () => ({ code: 0, output: 'STAGE submit', timedOut: false })
   const { engine } = await engineWith(t, spawn)
-  const { driving } = await engine.start({ work: makeWork(), platform: 'douyin' })
+  const { driving } = await engine.start({ task: contractOfTask(), platform: 'douyin' })
   const finished = await driving
   assert.equal(finished.status, 'failed')
   assert.equal(finished.failure.code, 'NO_VERDICT')
@@ -186,7 +217,7 @@ test('the loop stops at maxRounds with a resumable failure instead of spinning',
   let calls = 0
   const spawn = async () => { calls += 1; return { code: null, output: 'STAGE upload_video', timedOut: true } }
   const { engine } = await engineWith(t, spawn, { maxRounds: 2 })
-  const { driving } = await engine.start({ work: makeWork(), platform: 'douyin' })
+  const { driving } = await engine.start({ task: contractOfTask(), platform: 'douyin' })
   const finished = await driving
   assert.equal(calls, 2)
   assert.equal(finished.status, 'failed')
@@ -197,12 +228,12 @@ test('preflight refuses a work that still has a blocker', async (t) => {
   const work = makeWork()
   work.title = '这'.repeat(40)
   const { engine } = await engineWith(t, async () => ({ code: 0, output: 'DONE {}', timedOut: false }))
-  await assert.rejects(() => engine.start({ work, platform: 'douyin' }), /阻塞/u)
+  await assert.rejects(() => engine.start({ task: contractOf(work), platform: 'douyin' }), /阻塞/u)
 })
 
 test('preflight refuses rehearsal on a platform whose driver has no no-submit switch', async (t) => {
   const { engine } = await engineWith(t, async () => ({ code: 0, output: 'DONE {}', timedOut: false }))
-  await assert.rejects(() => engine.start({ work: makeWork(), platform: 'douyin', mode: 'rehearsal' }), /预演/u)
+  await assert.rejects(() => engine.start({ task: contractOfTask(), platform: 'douyin', mode: 'rehearsal' }), /预演/u)
 })
 
 test('only one run may be in flight for the same platform', async (t) => {
@@ -214,8 +245,8 @@ test('only one run may be in flight for the same platform', async (t) => {
     return { code: 0, output: 'DONE {"videoId":"x"}', timedOut: false }
   }
   const { engine } = await engineWith(t, spawn)
-  const first = await engine.start({ work: makeWork(), platform: 'douyin' })
-  await assert.rejects(() => engine.start({ work: makeWork(), platform: 'douyin' }), /在跑|还有一条/u)
+  const first = await engine.start({ task: contractOfTask(), platform: 'douyin' })
+  await assert.rejects(() => engine.start({ task: contractOfTask(), platform: 'douyin' }), /在跑|还有一条/u)
   release()
   await first.driving
 })
@@ -226,7 +257,7 @@ test('cancelling aborts the round and records the run as cancelled', async (t) =
     signal.addEventListener('abort', () => resolve({ code: null, output: 'STAGE upload_video', timedOut: false }), { once: true })
   })
   const { engine } = await engineWith(t, spawn)
-  const { run, driving } = await engine.start({ work: makeWork(), platform: 'douyin' })
+  const { run, driving } = await engine.start({ task: contractOfTask(), platform: 'douyin' })
   engine.cancel(run.id)
   const finished = await driving
   assert.equal(finished.status, 'cancelled')

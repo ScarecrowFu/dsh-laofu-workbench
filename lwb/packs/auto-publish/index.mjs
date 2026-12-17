@@ -4,6 +4,8 @@ import AutoPublishGateway from './gateway.mjs'
 import { AutoPublishStore } from './auto-publish-store.mjs'
 import { AutoPublishRunStore, PublishEngine } from './auto-publish-runs.mjs'
 import { readDriverSource } from './auto-publish-drivers.mjs'
+import { createAdapter } from './auto-publish-adapt.mjs'
+import { contractOf } from './auto-publish-task.mjs'
 import { runEgoRound, EgoUnavailableError } from './auto-publish-browser.mjs'
 
 export const inject = ['lwbPackRegistry', 'lwbPackServices']
@@ -11,10 +13,9 @@ export const inject = ['lwbPackRegistry', 'lwbPackServices']
 /**
  * Host entry for the multi-platform publishing pack.
  *
- * The browser work is driven by ego lite — the browser the original scripts
- * already run on. No agent is involved in a publish: the six driver bodies are
- * deterministic, and everything that varies (which title, which cover, which
- * time) is in the work record before the run starts.
+ * A task is one video going out once. The six drivers do the clicking, the
+ * adapter turns one piece of copy into six compliant ones, and no agent is
+ * needed to sit in the middle of a twenty-minute upload.
  */
 export async function apply(ctx, config = {}) {
   if (config.clientOnly) return
@@ -28,7 +29,8 @@ export async function apply(ctx, config = {}) {
 
   const engine = new PublishEngine({
     runs,
-    loadWork: (id) => store.getWork(id),
+    // The rules and the drivers read the flat contract; the task is the user's view.
+    loadTask: async (id) => contractOf(await store.getTask(id)),
     loadAccounts: () => store.getAccounts(),
     sourceFor: readDriverSource,
     spawn: async ({ script, signal, timeoutMs, onLine }) => {
@@ -44,6 +46,7 @@ export async function apply(ctx, config = {}) {
   ctx.provide('autoPublishStore', store)
   ctx.provide('autoPublishRuns', runs)
   ctx.provide('autoPublishEngine', engine)
+  ctx.provide('autoPublishAdapter', createAdapter({ ctx, packId: manifest.id }))
   ctx.plugin(AutoPublishGateway)
   ctx.effect(() => registerLwbPack(ctx, manifest), 'auto-publish: register capability pack')
 }

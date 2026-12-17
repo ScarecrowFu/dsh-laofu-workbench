@@ -103,7 +103,7 @@ export class AutoPublishRunStore {
 
   #file(id) { return join(this.root, `${id}.json`) }
 
-  async list({ workId, platform, limit = 50 } = {}) {
+  async list({ taskId, platform, limit = 50 } = {}) {
     let names = []
     try { names = await readdir(this.root) } catch { return [] }
     const out = []
@@ -111,7 +111,7 @@ export class AutoPublishRunStore {
       if (!name.endsWith('.json')) continue
       const run = await this.get(name.slice(0, -5), { refresh: true }).catch(() => null)
       if (!run) continue
-      if (workId && run.workId !== workId) continue
+      if (taskId && run.taskId !== taskId) continue
       if (platform && run.platform !== platform) continue
       out.push(run)
     }
@@ -129,8 +129,8 @@ export class AutoPublishRunStore {
   async create(run) {
     const record = {
       id: run.id || randomUUID(),
-      workId: run.workId,
-      workRevision: run.workRevision,
+      taskId: run.taskId,
+      taskRevision: run.taskRevision,
       platform: run.platform,
       mode: run.mode,
       scheduledFor: run.scheduledFor || null,
@@ -188,7 +188,7 @@ export class PublishEngine {
   /**
    * @param {object} deps
    * @param {AutoPublishRunStore} deps.runs
-   * @param {() => object} deps.loadWork             (workId) => work
+   * @param {() => object} deps.loadTask             (taskId) => work
    * @param {() => object} deps.loadAccounts         () => accounts doc
    * @param {(platform:string) => Promise<string>} deps.sourceFor  driver body
    * @param {(args:{script:string, signal:AbortSignal, onLine:(line:string)=>void}) => Promise<{code:number|null, output:string, timedOut?:boolean}>} deps.spawn
@@ -197,9 +197,9 @@ export class PublishEngine {
    * @param {number} [deps.maxRounds]
    * @param {number} [deps.roundMs]
    */
-  constructor({ runs, loadWork, loadAccounts, sourceFor, spawn, now = () => new Date(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), maxRounds = 6, roundMs = DEFAULT_ROUND_MS }) {
+  constructor({ runs, loadTask, loadAccounts, sourceFor, spawn, now = () => new Date(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), maxRounds = 6, roundMs = DEFAULT_ROUND_MS }) {
     this.runs = runs
-    this.loadWork = loadWork
+    this.loadTask = loadTask
     this.loadAccounts = loadAccounts
     this.sourceFor = sourceFor
     this.spawn = spawn
@@ -229,11 +229,11 @@ export class PublishEngine {
    * Create a run and start driving it. Returns the queued record; the caller
    * tracks the promise in the pack lifecycle (`scope.background`).
    */
-  async start({ work, platform, mode = 'now', scheduledFor = null }) {
-    await this.preflight({ work, platform, mode })
+  async start({ task, platform, mode = 'now', scheduledFor = null }) {
+    await this.preflight({ work: task, platform, mode })
     const run = await this.runs.create({
-      workId: work.id,
-      workRevision: work.revision,
+      taskId: task.id,
+      taskRevision: task.revision,
       platform,
       mode,
       scheduledFor,
@@ -246,8 +246,8 @@ export class PublishEngine {
     const run = await this.runs.get(runId, { refresh: true })
     if (!ACTIVE.has(run.status) && run.status !== 'failed') throw new Error('这条记录不能再续跑了。')
     if (this.platforms.has(run.platform)) throw new Error('这个平台已经有一条在跑。')
-    const work = await this.loadWork(run.workId)
-    await this.preflight({ work, platform: run.platform, mode: run.mode })
+    const task = await this.loadTask(run.taskId)
+    await this.preflight({ work: task, platform: run.platform, mode: run.mode })
     await this.runs.update(runId, { status: 'queued', failure: null, finishedAt: null })
     return this.drive(runId)
   }
@@ -277,7 +277,7 @@ export class PublishEngine {
       await this.runs.update(runId, { status: 'running', startedAt: run.startedAt || nowIso() })
       while (true) {
         if (controller.signal.aborted) { run = await this.runs.update(runId, { status: 'cancelled', finishedAt: nowIso() }); break }
-        const work = await this.loadWork(run.workId)
+        const task = await this.loadTask(run.taskId)
         const accounts = this.loadAccounts()
         if (run.round.n >= this.maxRounds) {
           run = await this.runs.update(runId, {
@@ -288,7 +288,7 @@ export class PublishEngine {
         }
         rounds += 1
         const source = await this.sourceFor(run.platform)
-        const input = buildDriverInput({ work, platform: run.platform, accounts, spaceId: run.round.spaceId, rehearsal: run.mode === 'rehearsal' })
+        const input = buildDriverInput({ work: task, platform: run.platform, accounts, spaceId: run.round.spaceId, rehearsal: run.mode === 'rehearsal' })
         const script = withInput(source, input)
 
         run = await this.runs.update(runId, (current) => ({
