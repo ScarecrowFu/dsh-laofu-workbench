@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { buildReport, exportDerived } from './account-review-engine.mjs'
 import { projectRoot } from './account-review-paths.mjs'
 import { archiveReports, listReportHistory, readReport } from './account-review-reports.mjs'
+import { buildReceiptCrossCheck, parseMappingCsv } from './account-review-receipts.mjs'
 
 /**
  * The browser's way into the pack.
@@ -138,6 +139,28 @@ export class AccountReviewGateway extends LwbPackGateway {
   dependencies() {
     return this.ctx.accountReviewScope.request(() => this.ctx.accountReviewWorkspace.dependencies())
   }
+
+  /** Read-only cross-check of auto-publish receipts against 内容映射.csv. */
+  receiptCrossCheck(request) {
+    return this.ctx.accountReviewScope.request(async () => {
+      const receipts = Array.isArray(request?.receipts) ? request.receipts : []
+      const file = join(projectRoot(this.ctx.accountReviewWorkspace.workspacePath), '数据', '契约', '内容映射.csv')
+      let csv
+      try {
+        csv = await readFile(file, 'utf8')
+      } catch (error) {
+        if (error?.code === 'ENOENT') {
+          return {
+            schema: 'lwb.receipt-review-crosscheck/1', available: false,
+            reason: '还没有 数据/契约/内容映射.csv；请先在「报告」里生成一次报告，再做回执对账。',
+            mappingRows: 0, counts: { receipts: Array.isArray(receipts) ? receipts.length : 0, exact: 0, candidates: 0, unmatched: 0, unsupported: 0 }, results: [],
+          }
+        }
+        throw error
+      }
+      return buildReceiptCrossCheck({ mapping: parseMappingCsv(csv), receipts, now: Date.now() })
+    })
+  }
 }
 
 const remotes = declareRemotes(AccountReviewGateway.prototype, [
@@ -145,7 +168,7 @@ const remotes = declareRemotes(AccountReviewGateway.prototype, [
   'facts', 'topics',
   'startCollect', 'runStatus', 'runs', 'cancelRun',
   'startWeekly', 'weeklyStatus', 'weeklyRuns', 'cancelWeekly', 'reportHistory',
-  'schedule', 'saveSchedule',
+  'schedule', 'saveSchedule', 'receiptCrossCheck',
   'importProject', 'dependencies',
 ])
 

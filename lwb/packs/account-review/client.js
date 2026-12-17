@@ -271,6 +271,59 @@ window.__ModuleLoader__.load({
           h('p', { style: { margin: 0 } }, error)) : null);
     }
 
+    function ReceiptCrossCheck({ api }) {
+      const auto = React.useMemo(() => ui.api('autoPublish', '多平台自动发布尚未加载，无法对账。'), []);
+      const [busy, setBusy] = React.useState(false);
+      const [result, setResult] = React.useState(null);
+      const [error, setError] = React.useState('');
+      const labels = { exact: 'ID 精确匹配', candidate: '标题/时间候选（待确认）', unmatched: '未对上', unsupported: '该平台不参与复盘' };
+      const run = async () => {
+        setBusy(true); setError('');
+        try {
+          const index = await auto('receiptWorkIndex');
+          setResult(await api('receiptCrossCheck', { receipts: index.rows || [] }));
+        } catch (cause) { setError(cause?.message || '对账失败。'); }
+        setBusy(false);
+      };
+      let body = null;
+      if (result?.available === false) body = h('p', { className: 'ar-note', style: { marginTop: 10 } }, result.reason);
+      else if (result?.available === true) {
+        const counts = result.counts || {};
+        const rows = result.results.slice(0, 24).map((row) => {
+          const reviewCell = row.contentId
+            ? h('span', null, h('b', null, row.contentId), row.matchedTitle ? h('div', { className: 'ar-muted' }, row.matchedTitle) : null)
+            : h('span', { className: 'ar-muted' }, '—');
+          return h('tr', { key: row.runId || `${row.platform}-${row.title}` },
+            h('td', null, row.platformName || row.platform),
+            h('td', null, h('b', null, row.title || '（无标题）'),
+              h('div', { className: 'ar-muted' }, `${row.state || ''}${row.workId ? ' · ' + row.workId : ' · 无作品 ID'}`)),
+            h('td', null, h('b', null, labels[row.status] || row.status),
+              row.note ? h('div', { className: 'ar-muted' }, row.note) : null),
+            h('td', null, reviewCell,
+              row.status === 'candidate'
+                ? h('div', { className: 'ar-muted' }, `相似度 ${row.similarity}${row.timeDeltaDays === null ? '' : ` · 时间差 ${row.timeDeltaDays} 天`}`)
+                : null));
+        });
+        body = h('div', null,
+          h('p', { className: 'ar-note', style: { marginTop: 10 } },
+            `回执 ${counts.receipts} 条：精确 ${counts.exact} · 候选 ${counts.candidates} · 未对上 ${counts.unmatched} · 不参与 ${counts.unsupported}；复盘映射 ${result.mappingRows} 行。`),
+          result.results.length
+            ? h('div', { style: { overflowX: 'auto', marginTop: 10 } },
+              h('table', { className: 'ar-table' },
+                h('thead', null, h('tr', null, ['平台', '回执', '对账结果', '复盘内容'].map(name => h('th', { key: name }, name)))),
+                h('tbody', null, rows)))
+            : null,
+          h('p', { className: 'ar-note' }, result.note));
+      }
+      return h('div', { className: 'ar-card' },
+        h('h3', null, '发布回执对账'),
+        h('p', { className: 'ar-muted' }, '把「多平台自动发布」已确认的回执和这里的「内容映射」只读对照：有平台作品 ID 的按 ID 精确匹配；没有 ID 的只给标题/时间候选，必须由人确认。不会改写内容映射、旧库或报告。'),
+        h('div', { className: 'ar-actions', style: { marginTop: 12 } },
+          h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void run() }, busy ? '正在对账…' : '开始只读对账')),
+        error ? h('p', { className: 'ar-error', role: 'alert', style: { marginTop: 10 } }, error) : null,
+        body);
+    }
+
     function Home({ openPackMenu }) {
       const api = useApi();
       const data = useAsync(() => api('status'), []);
@@ -334,7 +387,8 @@ window.__ModuleLoader__.load({
             h('ul', { className: 'ar-list' },
               warnings.slice(0, 4).map((item, index) => h('li', { key: `${item.chain.id}-${index}` },
                 h('span', null, h('b', null, item.chain.label), h('span', { className: 'ar-muted' }, ` · ${item.text}`))))))
-          : null);
+          : null,
+        h(ReceiptCrossCheck, { api }));
     }
 
     function Data({ openPackMenu }) {
