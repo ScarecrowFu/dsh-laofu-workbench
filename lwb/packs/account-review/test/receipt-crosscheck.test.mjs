@@ -195,3 +195,25 @@ test('slice rows are surfaced and equally close candidates are flagged ambiguous
   assert.equal(dy.candidates.length, 2)
   assert.match(dy.note, /多个候选/u)
 })
+
+test('evidence CSV mirrors the read-only result with human decisions and no file paths', () => {
+  const mapping = parseMappingCsv(mappingCsv)
+  const receipts = [
+    { runId: 'r-bili', platform: 'bilibili', title: 'B站标题', state: 'published', workId: 'BV1exact' },
+    { runId: 'r-dy', platform: 'douyin', title: '抖音标题 实测', state: 'submitted', observedAt: '2026-12-16T11:45:00.000Z' },
+  ]
+  const result = buildReceiptCrossCheck({
+    mapping, receipts, now: Date.parse('2026-12-17T15:00:00.000Z'),
+    decisions: { 'r-dy': { platform: 'douyin', contentId: 'C2', confirmedAt: '2026-12-17T15:20:00.000Z' } },
+  })
+  const lines = result.evidenceCsv.replace(/^\ufeff/u, '').trimEnd().split('\n')
+  assert.equal(lines[0].split(',').length, 13)
+  assert.match(lines[0], /回执运行ID.*人工判断/u)
+  const exact = lines.find(line => line.startsWith('r-bili,'))
+  const confirmed = lines.find(line => line.startsWith('r-dy,'))
+  assert.match(exact, /,exact,C1,/u)
+  assert.match(confirmed, /,candidate,C2,/u)
+  assert.match(confirmed, /,人工已确认,2026-12-17T15:20:00\.000Z$/u)
+  assert.equal(result.evidenceCsv.includes('原视频'), false)
+  assert.equal(result.evidenceCsv.includes('sha256'), false)
+})

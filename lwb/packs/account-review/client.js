@@ -299,6 +299,13 @@ window.__ModuleLoader__.load({
         ...(clear ? { clear: true } : {}),
       });
       const rejectCandidate = (row) => act({ runId: row.runId, platform: row.platform, action: 'reject' });
+      const downloadEvidence = () => {
+        const blob = new Blob([result.evidenceCsv || ''], { type: 'text/csv;charset=utf-8' });
+        const href = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = href; anchor.download = 'lwb-receipt-review-evidence.csv'; anchor.click();
+        setTimeout(() => URL.revokeObjectURL(href), 5_000);
+      };
       const importDecisions = async (event) => {
         const file = event.target.files?.[0];
         event.target.value = '';
@@ -387,6 +394,7 @@ window.__ModuleLoader__.load({
         h('p', { className: 'ar-muted' }, '把「多平台自动发布」已确认的回执和这里的「内容映射」只读对照：有平台作品 ID 的按 ID 精确匹配；没有 ID 的只给标题/时间候选，若多条相似会标「多个候选」并列出切片，需人工选择。确认候选只记录在账号复盘自己的状态里，不改内容映射、旧库或报告；候选也不会自动变成 exact。'),
         h('div', { className: 'ar-actions', style: { marginTop: 12 } },
           h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void run() }, busy ? '正在对账…' : '开始只读对账'),
+          result?.available === true ? h('button', { type: 'button', className: 'ar-button', onClick: downloadEvidence }, '下载对账对照 CSV') : null,
           (result?.counts?.confirmed || 0) + (result?.counts?.rejected || 0) > 0
             ? h('button', { type: 'button', className: 'ar-button', onClick: downloadDecisions }, '下载人工判断')
             : null,

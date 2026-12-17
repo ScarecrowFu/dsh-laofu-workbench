@@ -142,6 +142,25 @@ function candidateFor(receipt, rows) {
   return scored.slice(0, 3)
 }
 
+function csvCell(value) {
+  const raw = String(value == null ? '' : value)
+  return /[",\n\r]/u.test(raw) ? `"${raw.replaceAll('"', '""')}"` : raw
+}
+
+/** Spreadsheet-friendly view of the same read-only results; never a write path. */
+export function receiptEvidenceCsv(result) {
+  const headers = ['回执运行ID', '平台', '回执标题', '回执状态', '作品ID', '对账状态', '复盘内容ID', '复盘标题', '匹配方式', '相似度', '时间差天数', '人工判断', '确认时间']
+  const rows = (result?.results || []).map(row => [
+    row.runId || '', row.platform || '', row.title || '', row.state || '', row.workId || '',
+    row.status || '', row.humanConfirmed ? (row.confirmedContentId || row.contentId || '') : (row.contentId || ''),
+    row.humanConfirmed ? (row.confirmedTitle || row.matchedTitle || '') : (row.matchedTitle || ''),
+    row.matchMethod || '', row.similarity ?? '', row.timeDeltaDays ?? '',
+    row.humanConfirmed ? '人工已确认' : row.humanRejected ? '人工已排除' : (row.status === 'candidate' ? '待确认' : ''),
+    row.confirmedAt || '',
+  ])
+  return '\ufeff' + [headers, ...rows].map(cells => cells.map(csvCell).join(',')).join('\n') + '\n'
+}
+
 /** Pure cross-check: inputs in, suggestions out. No file or state writes. */
 export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions = {}, now = Date.now() } = {}) {
   const safeReceipts = (Array.isArray(receipts) ? receipts : []).slice(0, MAX_RECEIPTS)
@@ -176,6 +195,7 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions 
       results.push({ ...base, status: 'exact', contentId: exact.contentId, matchedWorkId: exact.workId,
         matchedTitle: exact.title, matchMethod: 'workId', similarity: 1, timeDeltaDays: null,
         candidates: [], slice: exact.slice || null, humanConfirmed, humanRejected: false, confirmedAt: humanConfirmed ? decision.confirmedAt || null : null,
+        confirmedTitle: humanConfirmed ? exact.title : null,
         note: '平台作品 ID 与复盘映射完全一致；仍只读对照，不改写映射或统计。' + (exact.slice === '是' ? ' 复盘将这条作品标为切片。' : '') })
       continue
     }
@@ -197,6 +217,7 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions 
         candidateAmbiguous, confidence: strong ? 'high' : 'low', humanConfirmed, humanRejected,
         confirmedAt: humanConfirmed ? decision.confirmedAt || null : null,
         confirmedContentId: humanConfirmed ? decision.contentId : null,
+        confirmedTitle: humanConfirmed ? (candidates.find(item => item.contentId === decision.contentId)?.title || null) : null,
         note: `${candidateAmbiguous ? '多个候选相似度接近，请人工逐一确认，不要自动采用第一条。' : `${strong ? '较高相似' : '低置信'}候选，必须人工确认。`}${top.slice === '是' ? ' 首个候选在复盘里标为切片。' : ''}${base.workId ? '回执作品 ID 未出现在复盘映射中，可能尚未重新采集。' : '该平台回执没有作品 ID。'}` })
     } else {
       counts.unmatched += 1
@@ -206,9 +227,11 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions 
         note: base.workId ? '回执作品 ID 不在复盘映射中，也没有可用的标题/时间候选；可能尚未重新采集。' : '没有找到标题/时间候选。' })
     }
   }
-  return {
+  const result = {
     schema: CROSSCHECK_SCHEMA, generatedAt: new Date(now).toISOString(), available: true,
     mappingRows: rows.length, counts, results,
     note: 'exact 只在平台作品 ID 一致时成立；candidate 是标题/时间候选项。人工确认只记录在账号复盘自己的状态文件里，仍不改写内容映射.csv、旧库或报告。',
   }
+  result.evidenceCsv = receiptEvidenceCsv(result)
+  return result
 }
