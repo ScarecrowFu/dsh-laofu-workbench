@@ -11,6 +11,7 @@ import { join, resolve, sep } from 'node:path'
 import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { PLATFORM_ORDER, PLATFORMS, DEFAULT_TIMEZONE } from './auto-publish-constraints.mjs'
 import { blankTask, normalizeTask } from './auto-publish-task.mjs'
+import { removeTaskAssets } from './auto-publish-assets.mjs'
 
 const ID = /^[a-f0-9-]{36}$/u
 
@@ -139,10 +140,16 @@ export class AutoPublishStore {
     return clone(task)
   }
 
-  /** A new task from a blank (or partially filled) draft. */
-  async createTask(draft = {}) {
+  /**
+   * A new task from a blank (or partially filled) draft.
+   *
+   * `options.id` lets a caller reserve a task id before writing the task so
+   * handoff media can be frozen under `data/assets/<taskId>/` first. Without
+   * it the store picks a fresh UUID as before.
+   */
+  async createTask(draft = {}, options = {}) {
     return this.writes.run('tasks', async () => {
-      const id = randomUUID()
+      const id = options?.id === undefined ? randomUUID() : assertTaskId(options.id)
       const at = nowIso()
       const base = { ...blankTask(), ...draft, id, revision: 1, createdAt: at, updatedAt: at }
       const task = normalizeTask(base)
@@ -190,6 +197,9 @@ export class AutoPublishStore {
     const key = assertTaskId(id)
     return this.writes.run(`task:${key}`, async () => {
       await unlink(this.#file(key)).catch((error) => { if (error?.code !== 'ENOENT') throw error })
+      // The frozen handoff copies belong to this task alone: deleting the
+      // task deletes them too, so a removed video does not stay on disk.
+      await removeTaskAssets(this.root, key)
       this.cache.delete(key)
       return { id: key }
     })

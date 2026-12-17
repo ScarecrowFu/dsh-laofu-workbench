@@ -1,9 +1,10 @@
 import { basename } from 'node:path'
-import { stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { blankTask } from './auto-publish-task.mjs'
 import { PLATFORM_ORDER, PLATFORMS } from './auto-publish-constraints.mjs'
 import { adaptByRules, mergeAdaptation } from './auto-publish-adapt.mjs'
 import { parseDistributionIntent, distributionPlan } from './auto-publish-intent.mjs'
+import { freezeTaskAssets, removeTaskAssets } from './auto-publish-assets.mjs'
 
 export { distributionPlan }
 
@@ -32,63 +33,77 @@ export function publishingStudio(store, runs) {
       prepare: {
         accepts: ['video'], label: '准备发布',
         async receive(ctx, video, instruction) {
-          const info = await stat(video.path)
-          if (!info.isFile() || !info.size) throw new Error('成片已丢失，请回到来源检查。')
-          let draft = blankTask()
-          draft.video = { path: video.path, name: basename(video.path), bytes: info.size }
-          draft.copy = { ...draft.copy, title: video.title, description: video.description ?? '', tags: video.tags ?? [] }
-          Object.assign(draft.covers, video.covers)
-          draft.instruction = instruction
-          const accounts = store.getAccounts()
-          const intent = parseDistributionIntent(instruction, {
-            now: new Date(), timezone: accounts.prefs?.timezone || undefined,
-          })
-          for (const [id, plan] of Object.entries(intent.platforms || {})) {
-            if (!draft.platforms[id]) continue
-            Object.assign(draft.platforms[id], {
-              enabled: plan.enabled === true,
-              schedule: plan.schedule || null,
-              scheduleUnresolved: Boolean(plan.scheduleUnresolved),
+          // Reserve the id first: the accepted video and covers are frozen
+          // under data/assets/<taskId>/ before the task record exists, and
+          // task.video.path / task.covers then point at those copies. Editing
+          // or deleting the studio's source afterwards cannot change what
+          // confirmation hashes or a driver uploads.
+          const taskId = randomUUID()
+          const frozen = await freezeTaskAssets({ dataRoot: store.root, taskId, video, covers: video?.covers })
+          let task = null
+          try {
+            let draft = blankTask()
+            draft.video = { path: frozen.video.path, name: basename(video.path), bytes: frozen.video.bytes }
+            draft.copy = { ...draft.copy, title: video.title, description: video.description ?? '', tags: video.tags ?? [] }
+            Object.assign(draft.covers, frozen.covers)
+            draft.sourceAssets = frozen.sourceAssets
+            draft.coversDerived = frozen.coversDerived
+            draft.instruction = instruction
+            const accounts = store.getAccounts()
+            const intent = parseDistributionIntent(instruction, {
+              now: new Date(), timezone: accounts.prefs?.timezone || undefined,
             })
-          }
-          draft.intake = {
-            unresolved: intent.unresolved || [],
-            notes: intent.notes || [],
-            negations: intent.negations || {},
-          }
-          let patch = adaptByRules(draft, accounts)
-          draft = mergeAdaptation(draft, patch)
-          const notes = JSON.parse(JSON.stringify(patch.notes || {}))
-          // “这次不带货/不挂课” applies to this task only. Clear after the
-          // account defaults were applied, never by rewriting the account.
-          if (intent.negations?.goods === true) {
-            draft.platforms.bilibili.goods = ''
-            notes.bilibili = [...(notes.bilibili || []), '按本次指令不带货，未沿用账号默认商品']
-          }
-          if (intent.negations?.course === true) {
-            draft.platforms.wechat.linkCourse = ''
-            notes.wechat = [...(notes.wechat || []), '按本次指令不挂课程，未沿用账号默认课程']
-          }
-          if (intent.negations?.original === true) {
-            for (const platform of ['wechat', 'xiaohongshu']) {
-              draft.platforms[platform].declareOriginal = false
-              notes[platform] = [...(notes[platform] || []), '按本次指令不声明原创']
+            for (const [id, plan] of Object.entries(intent.platforms || {})) {
+              if (!draft.platforms[id]) continue
+              Object.assign(draft.platforms[id], {
+                enabled: plan.enabled === true,
+                schedule: plan.schedule || null,
+                scheduleUnresolved: Boolean(plan.scheduleUnresolved),
+              })
             }
-          }
-          draft.adapt = { source: 'rules', at: new Date().toISOString(), notes }
-          let task = await store.createTask(draft)
-          // createTask fills empty fields from account defaults. Apply this
-          // request's one-off refusals after that fill and only to this task.
-          const cleared = intent.negations?.goods === true || intent.negations?.course === true || intent.negations?.original === true
-          if (cleared) {
-            const platforms = JSON.parse(JSON.stringify(task.platforms))
-            if (intent.negations.goods === true) platforms.bilibili.goods = ''
-            if (intent.negations.course === true) platforms.wechat.linkCourse = ''
-            if (intent.negations.original === true) {
-              platforms.wechat.declareOriginal = false
-              platforms.xiaohongshu.declareOriginal = false
+            draft.intake = {
+              unresolved: intent.unresolved || [],
+              notes: intent.notes || [],
+              negations: intent.negations || {},
             }
-            task = await store.saveTask(task.id, { ...task, platforms }, task.revision)
+            let patch = adaptByRules(draft, accounts)
+            draft = mergeAdaptation(draft, patch)
+            const notes = JSON.parse(JSON.stringify(patch.notes || {}))
+            // “这次不带货/不挂课” applies to this task only. Clear after the
+            // account defaults were applied, never by rewriting the account.
+            if (intent.negations?.goods === true) {
+              draft.platforms.bilibili.goods = ''
+              notes.bilibili = [...(notes.bilibili || []), '按本次指令不带货，未沿用账号默认商品']
+            }
+            if (intent.negations?.course === true) {
+              draft.platforms.wechat.linkCourse = ''
+              notes.wechat = [...(notes.wechat || []), '按本次指令不挂课程，未沿用账号默认课程']
+            }
+            if (intent.negations?.original === true) {
+              for (const platform of ['wechat', 'xiaohongshu']) {
+                draft.platforms[platform].declareOriginal = false
+                notes[platform] = [...(notes[platform] || []), '按本次指令不声明原创']
+              }
+            }
+            draft.adapt = { source: 'rules', at: new Date().toISOString(), notes }
+            task = await store.createTask(draft, { id: taskId })
+            // createTask fills empty fields from account defaults. Apply this
+            // request's one-off refusals after that fill and only to this task.
+            const cleared = intent.negations?.goods === true || intent.negations?.course === true || intent.negations?.original === true
+            if (cleared) {
+              const platforms = JSON.parse(JSON.stringify(task.platforms))
+              if (intent.negations.goods === true) platforms.bilibili.goods = ''
+              if (intent.negations.course === true) platforms.wechat.linkCourse = ''
+              if (intent.negations.original === true) {
+                platforms.wechat.declareOriginal = false
+                platforms.xiaohongshu.declareOriginal = false
+              }
+              task = await store.saveTask(task.id, { ...task, platforms }, task.revision)
+            }
+          } catch (error) {
+            // The task was never written: do not leave its frozen copies behind.
+            if (!task) await removeTaskAssets(store.root, taskId).catch(() => {})
+            throw error
           }
           return { id: task.id, title: task.copy.title, menu: 'publish' }
         },

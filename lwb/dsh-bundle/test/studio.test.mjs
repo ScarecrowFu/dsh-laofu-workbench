@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { Studio } from '../studio.mjs'
@@ -64,11 +64,15 @@ test('measurement snapshot crosses into film without mixing followups, only veri
   await film.updateDelivery(id, { revision: episode.revision, pass: true, sha256: createHash('sha256').update('fixture').digest('hex') })
   const result = await studio.change(request)
   const task = await publishing.getTask(result.id)
-  assert.equal(task.video.path, file)
+  assert.equal(task.sourceAssets.video.sourcePath, file)
+  assert.notEqual(task.video.path, file, 'handoff freezes the accepted video into the task workspace')
+  assert.equal(task.sourceAssets.video.frozenPath, task.video.path)
+  assert.equal(await readFile(task.video.path, 'utf8'), 'fixture')
   assert.equal(task.platforms.douyin.schedule.time, '19:45')
   assert.equal(task.platforms.bilibili.enabled, true)
   assert.equal(task.platforms.youtube.enabled, false)
   await writeFile(file, 'replacement')
+  assert.equal(await readFile(task.video.path, 'utf8'), 'fixture', 'editing the source cannot change the frozen task copy')
   await assert.rejects(studio.change({ ...request, revision: 2 }), /变化/)
 })
 

@@ -12,6 +12,9 @@
     "./lwb-pack.json": "./lwb-pack.json",
     "./package.json": "./package.json"
   },
+  "dependencies": {
+    "sharp": "^0.35.5"
+  },
   "peerDependencies": {
     "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",

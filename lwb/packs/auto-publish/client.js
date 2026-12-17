@@ -673,7 +673,9 @@ window.__ModuleLoader__.load({
           h('input', {
             className: 'ap-input', value: draft.covers?.[ratio] || '', placeholder: `/Users/…/封面-${ratio.replace(':', '比')}.png`,
             onChange: (event) => patch({ covers: { ...draft.covers, [ratio]: event.target.value } }),
-          })))));
+          }),
+          draft.coversDerived?.[ratio] ? h('span', { className: 'ap-faint' },
+            `派生自 ${draft.coversDerived[ratio].sourceRatio} 封面 · 源 SHA-256 ${String(draft.coversDerived[ratio].sourceSha256 || '').slice(0, 12)}…`) : null))));
 
       const stepPlatforms = h(Step, {
         key: 'platforms', index: '4', title: '平台与时间', hint: `${enabled.length} 个平台`,

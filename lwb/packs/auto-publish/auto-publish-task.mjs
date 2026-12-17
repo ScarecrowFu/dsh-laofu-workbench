@@ -84,6 +84,86 @@ function intakeOf(value, previous = null) {
   return { unresolved, notes, negations }
 }
 
+const ASSET_COVER_RATIOS = ['16:9', '4:3', '3:4', '9:16']
+const DERIVED_COVER_RATIOS = ['4:3', '3:4']
+const SHA256 = /^[a-f0-9]{64}$/u
+
+function shaOf(value) {
+  const sha = text(value, 64).trim().toLowerCase()
+  return SHA256.test(sha) ? sha : ''
+}
+
+function sourceAssetEntry(value, withName = false) {
+  if (!value || typeof value !== 'object') return null
+  const sourcePath = text(value.sourcePath, 2000).trim()
+  const frozenPath = text(value.frozenPath, 2000).trim()
+  if (!sourcePath || !frozenPath) return null
+  const sha256 = shaOf(value.sha256)
+  return {
+    sourcePath,
+    frozenPath,
+    bytes: Number.isFinite(value.bytes) ? Math.max(0, Math.trunc(value.bytes)) : 0,
+    ...(sha256 ? { sha256 } : {}),
+    ...(withName ? { name: text(value.name, 200).trim() } : {}),
+  }
+}
+
+/**
+ * Provenance for frozen handoff copies. An entry is kept only while the task
+ * still points at the frozen file; replacing a video or cover in the form
+ * drops the stale claim instead of pretending the new file was frozen.
+ */
+function sourceAssetsOf(input, previous, task) {
+  const raw = input === undefined ? previous : input
+  if (!raw || typeof raw !== 'object') return null
+  const video = sourceAssetEntry(raw.video, true)
+  const covers = {}
+  for (const ratio of ASSET_COVER_RATIOS) {
+    const entry = sourceAssetEntry(raw.covers?.[ratio])
+    if (!entry || task.covers[ratio] !== entry.frozenPath) continue
+    covers[ratio] = entry
+  }
+  const keptVideo = video && task.video.path === video.frozenPath ? video : null
+  if (!keptVideo && !Object.keys(covers).length) return null
+  return {
+    schema: 1,
+    frozenAt: text(raw.frozenAt, 40).trim() || null,
+    video: keptVideo,
+    covers,
+  }
+}
+
+function coversDerivedOf(input, previous, task) {
+  const raw = input === undefined ? previous : input
+  if (!raw || typeof raw !== 'object') return {}
+  const out = {}
+  for (const ratio of DERIVED_COVER_RATIOS) {
+    const entry = raw[ratio]
+    if (!entry || typeof entry !== 'object') continue
+    const path = text(entry.path, 2000).trim()
+    if (!path || task.covers[ratio] !== path) continue
+    const sourceRatio = ASSET_COVER_RATIOS.includes(entry.sourceRatio) && entry.sourceRatio !== ratio ? entry.sourceRatio : ''
+    const sha256 = shaOf(entry.sha256)
+    const sourceSha256 = shaOf(entry.sourceSha256)
+    if (!sourceRatio || !sha256 || !sourceSha256) continue
+    out[ratio] = {
+      path,
+      sha256,
+      bytes: Number.isFinite(entry.bytes) ? Math.max(0, Math.trunc(entry.bytes)) : 0,
+      width: Number.isFinite(entry.width) ? Math.max(0, Math.trunc(entry.width)) : 0,
+      height: Number.isFinite(entry.height) ? Math.max(0, Math.trunc(entry.height)) : 0,
+      format: entry.format === 'png' ? 'png' : 'jpeg',
+      sourceRatio,
+      sourcePath: text(entry.sourcePath, 2000).trim(),
+      sourceOriginalPath: text(entry.sourceOriginalPath, 2000).trim(),
+      sourceSha256,
+      derivedAt: text(entry.derivedAt, 40).trim(),
+      method: text(entry.method, 80).trim() || 'sharp-cover-centre',
+    }
+  }
+  return out
+}
+
 /** A blank task: nothing filled, every platform on, nothing scheduled. */
 export function blankTask(now = new Date()) {
   const at = now.toISOString()
@@ -98,6 +178,8 @@ export function blankTask(now = new Date()) {
     video: { path: '', bytes: 0, name: '' },
     copy: { title: '', description: '', tags: [], hashtags: [] },
     covers: { '16:9': '', '4:3': '', '3:4': '' },
+    sourceAssets: null,
+    coversDerived: {},
     platforms: Object.fromEntries(PLATFORM_ORDER.map((platform) => [platform, { enabled: true, ...platformDefaults(platform) }])),
     adapt: { at: null, source: null, notes: {} },
     publish: { confirmEachTime: true },
@@ -140,6 +222,8 @@ const task = {
     const file = text(input.covers?.[ratio] ?? base.covers[ratio], 2000).trim()
     if (file) task.covers[ratio] = file
   }
+  task.sourceAssets = sourceAssetsOf(input.sourceAssets, previous?.sourceAssets ?? null, task)
+  task.coversDerived = coversDerivedOf(input.coversDerived, previous?.coversDerived ?? null, task)
 
   for (const platform of PLATFORM_ORDER) {
     const rule = PLATFORMS[platform]
