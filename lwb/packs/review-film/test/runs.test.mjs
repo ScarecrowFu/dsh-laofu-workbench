@@ -9,7 +9,12 @@ async function wait(runs, id, timeout = 2000) {
   const deadline = Date.now() + timeout
   for (;;) {
     const run = runs.get(id)
-    if (run && !['queued', 'running', 'cancelling'].includes(run.status)) return run
+    if (run && !['queued', 'running', 'cancelling'].includes(run.status)) {
+      // The terminal status is published before the last record write lands;
+      // give it a beat so a test's cleanup does not race the write.
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      return run
+    }
     if (Date.now() > deadline) throw new Error(`run ${id} did not settle: ${JSON.stringify(run)}`)
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
