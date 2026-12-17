@@ -736,6 +736,11 @@ cd ../.worktrees/auto-publish && npm run prepare:packs
 - `ai-arena/test/client-bundle-fresh.test.mjs` 在 worktree 里会红：esbuild 把 `node_modules`
   的真实路径写进产物注释，worktree 里它是软链，重建结果与提交的 `client.js` 不同。
   主仓库不受影响；跑全量前先知道这条，别去重跑 `arena:build` 污染分支。
+- `lwb/desktop/unsigned-policy.test.mjs` 的一条在 worktree 里会红：unsigned-loader 用
+  `LWB_DESKTOP_UNSIGNED_DSH_ROOT` 拼的 URL 去比 `import.meta.url`，而 symlink 的 vendor
+  被 Node 解析成主仓库真实路径，匹配不上 → 适配没生效 → 走 unsigned 分支时仍去要求 policy 源站。
+  主仓库里 vendor 是真目录，所以是绿的。解决要么给 worktree 复制一份 vendor（4.9GB），
+  要么设 `LWB_DESKTOP_UNSIGNED_DSH_ROOT` 为真实路径；本条与 auto-publish 无关。
 
 ## 12. 不在本期范围
 
