@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "account-review",
+  "packageName": "@scitiger-ai/lwb-account-review",
+  "name": "账号复盘",
+  "version": "0.1.0",
+  "description": "把抖音、B站与对标账号的数据采回来，用可追溯的口径生成诊断与周更报告，再把缺口收敛成下一条要拍的选题。",
+  "market": {
+    "category": "账号分析",
+    "order": 40,
+    "tags": ["账号复盘", "抖音", "对标", "选题", "周报"],
+    "workflow": ["接入账号", "采集数据", "生成诊断", "找缺口", "产出选题"],
+    "icon": "盘",
+    "introduction": "面向创作者自己的账号复盘：采集本号与对标数据，生成平台诊断、周更复盘与对标选题报告。报告里的数字来自契约层与固定快照，能回答「哪次采集、样本多少、有没有缺口」，而不是一张好看的看板。",
+    "workflowHint": "先导入或采集数据，再在「报告」里读诊断，最后到「选题」里挑下一条；AI 只做解释与扩写，不做统计。",
+    "gettingStarted": [
+      "先在「设置」检查 Python 与 ego-browser；采集需要已登录的浏览器。",
+      "在「数据」导入现有复盘项目，或等采集链路接入后直接采集。",
+      "在「报告」打开平台诊断；报告会标注基于哪次快照、是否通过自检。",
+      "在「选题」把缺口变成下一条内容；没有口播包时先复制或导出 JSON。"
+    ],
+    "features": [
+      { "menuId": "home", "title": "复盘", "description": "本期账号状态、三条结论、下一步动作与数据新鲜度。", "icon": "history" },
+      { "menuId": "data", "title": "数据", "description": "导入现有项目、查看九条采集链路与数据健康。", "icon": "signal" },
+      { "menuId": "reports", "title": "报告", "description": "阅读平台诊断、周更复盘与对标选题，保留下载与历史。", "icon": "book" },
+      { "menuId": "topics", "title": "选题", "description": "把对标缺口收敛成带证据的选题，并交给口播包。", "icon": "idea" },
+      { "menuId": "settings", "title": "设置", "description": "账号档案、分析口径、依赖检查与数据保留。", "icon": "settings" }
+    ]
+  },
+  "menus": [
+    { "id": "home", "label": "复盘", "glyph": "盘", "tone": "blue" },
+    { "id": "data", "label": "数据", "glyph": "采", "tone": "green" },
+    { "id": "reports", "label": "报告", "glyph": "报", "tone": "violet" },
+    { "id": "topics", "label": "选题", "glyph": "题", "tone": "orange" },
+    { "id": "settings", "label": "设置", "glyph": "设", "tone": "pink" }
+  ]
+}
