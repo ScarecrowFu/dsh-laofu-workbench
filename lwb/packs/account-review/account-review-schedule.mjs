@@ -86,15 +86,21 @@ export class AccountReviewSchedule {
     const now = this.now()
     const due = new Date(config.nextAt)
     if (Number.isNaN(due.getTime()) || now.getTime() < due.getTime()) return { ran: false, reason: 'not-due' }
+    const late = now.getTime() - due.getTime()
+    if (late > MISSED_GRACE_MS) {
+      let next = nextOccurrence(config, now)
+      if (!next) next = new Date(now.getTime() + 7 * 86400000)
+      this.config = { ...config, nextAt: next.toISOString(), lastRunAt: now.toISOString() }
+      await writeJsonAtomic(this.file, this.config)
+      return { ran: false, reason: 'missed' }
+    }
+    if (this.weekly.active) return { ran: false, reason: 'busy' }
+    if (this.weekly.runs?.activeRun) return { ran: false, reason: 'busy' }
     let next = nextOccurrence(config, now)
     if (!next) next = new Date(now.getTime() + 7 * 86400000)
-    const late = now.getTime() - due.getTime()
     this.config = { ...config, nextAt: next.toISOString(), lastRunAt: now.toISOString() }
     await writeJsonAtomic(this.file, this.config)
-    if (late > MISSED_GRACE_MS) return { ran: false, reason: 'missed' }
-    if (this.weekly.active) return { ran: false, reason: 'busy' }
     try {
-      if (this.weekly.runs?.activeRun) return { ran: false, reason: 'busy' }
       const record = await this.weekly.start()
       return { ran: true, weeklyId: record.id }
     } catch (error) {

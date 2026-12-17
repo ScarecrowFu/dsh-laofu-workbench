@@ -450,6 +450,19 @@ window.__ModuleLoader__.load({
           weekly.report?.output
             ? h('details', null, h('summary', { className: 'ar-muted' }, '查看报告生成日志'), h('pre', { className: 'ar-log' }, weekly.report.output))
             : null) : null,
+        status.weeklyRecent?.length
+          ? h('div', { className: 'ar-card' },
+            h('h3', null, '最近周更'),
+            h('ul', { className: 'ar-list' },
+              status.weeklyRecent.map((item) => {
+                const done = item.phases.reduce((sum, phase) => sum + phase.chains.filter((chain) => chain.status === 'succeeded').length, 0);
+                const total = item.phases.reduce((sum, phase) => sum + phase.chains.length, 0);
+                return h('li', { key: item.id },
+                  h('span', null,
+                    h('b', null, WEEKLY_STATUS[item.status] || item.status),
+                    h('span', { className: 'ar-muted' }, ` · ${stampText(item.startedAt)} · ${done}/${total} 条链路`)),
+                  h(StatusTag, { ok: item.status === 'succeeded', warn: item.status === 'partial' }, item.status === 'partial' ? '部分成功' : WEEKLY_STATUS[item.status] || item.status));
+              }))) : null,
         run ? h('div', { className: 'ar-card' },
           h('div', { className: 'ar-head' },
             h('div', null,

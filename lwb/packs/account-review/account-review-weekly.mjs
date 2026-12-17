@@ -47,7 +47,13 @@ export class AccountReviewWeekly {
     for (const name of names.filter((entry) => entry.endsWith('.json'))) {
       try {
         const record = JSON.parse(await readFile(join(this.dir, name), 'utf8'))
-        if (record?.id) this.records.set(record.id, record)
+        if (!record?.id) continue
+        if (record.status === 'running') {
+          record.status = 'interrupted'
+          record.endedAt = this.now().toISOString()
+          await this.save(record)
+        }
+        this.records.set(record.id, record)
       } catch { /* ignore a corrupt record */ }
     }
     return this

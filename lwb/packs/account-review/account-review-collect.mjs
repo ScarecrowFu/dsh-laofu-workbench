@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { projectRoot } from './account-review-paths.mjs'
@@ -20,12 +20,19 @@ export const CHAINS = Object.freeze({
   'youtube-peers': { label: 'YouTube 对标', script: 'skills/youtube-peers/l0_peers.js', state: '数据/youtube-对标/采集状态.json', timeoutMs: 40 * 60_000 },
 })
 
-/** Read the state file a chain writes. Missing or unreadable is null, not an error. */
-export async function readChainState(workspacePath, chainId) {
+/**
+ * Read the state file a chain writes. Missing or unreadable is null, not an
+ * error. `sinceMs` rejects a state file left over from an earlier run, so a
+ * stale guard cannot turn today's failure into a "partial".
+ */
+export async function readChainState(workspacePath, chainId, options = {}) {
   const spec = CHAINS[chainId]
   if (!spec) return null
+  const file = join(projectRoot(workspacePath), spec.state)
   try {
-    return JSON.parse(await readFile(join(projectRoot(workspacePath), spec.state), 'utf8'))
+    const info = await stat(file)
+    if (options.sinceMs && info.mtimeMs < options.sinceMs) return null
+    return JSON.parse(await readFile(file, 'utf8'))
   } catch {
     return null
   }

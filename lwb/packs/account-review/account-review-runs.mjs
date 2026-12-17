@@ -85,6 +85,9 @@ export class AccountReviewRuns {
 
   public(record) {
     if (!record) return null
+    const seconds = record.endedAt && record.startedAt
+      ? Math.max(0, Math.round((Date.parse(record.endedAt) - Date.parse(record.startedAt)) / 1000))
+      : null
     return {
       id: record.id,
       chain: record.chain,
@@ -92,6 +95,7 @@ export class AccountReviewRuns {
       status: record.status,
       startedAt: record.startedAt,
       endedAt: record.endedAt,
+      seconds,
       exitCode: record.exitCode,
       error: record.error,
       outputTail: tail(record.output),
@@ -156,18 +160,19 @@ export class AccountReviewRuns {
       record.output = result.output || record.output
       if (result.timedOut) record.error = '采集超时。'
       else if (result.error) record.error = String(result.error).slice(0, 1_000)
-      record.status = result.cancelled ? 'cancelled' : result.ok ? 'succeeded' : 'failed'
-      if (result.ok && !result.cancelled) {
-        // A zero exit code is not the whole truth: a guard that kept the old
-        // fixed-name file still leaves exit 2, but a partial run may exit 0
-        // while writing a state file that says it was guarded. Trust the file.
-        const state = await readChainState(this.workspacePath, record.chain)
-        record.warnings = Array.isArray(state?.警告) ? state.警告 : []
-        record.guarded = state?.被守卫拦下 === true
-        if (record.guarded) {
-          record.status = 'partial'
-          record.error = '本次条数异常，被守卫拦下；固定名文件保留旧数据，快照已留档。'
-        }
+      // A non-zero exit is not automatically a failure: the collector exits 2
+      // when a guard kept the old fixed-name file. Read the state file it just
+      // wrote (not one left from an earlier run) and call that `partial`.
+      const state = await readChainState(this.workspacePath, record.chain, {
+        sinceMs: Date.parse(record.startedAt),
+      })
+      record.warnings = Array.isArray(state?.警告) ? state.警告 : []
+      record.guarded = state?.被守卫拦下 === true
+      if (record.guarded) {
+        record.status = 'partial'
+        record.error = '本次条数异常，被守卫拦下；固定名文件保留旧数据，快照已留档。'
+      } else {
+        record.status = result.cancelled ? 'cancelled' : result.ok ? 'succeeded' : 'failed'
       }
     } catch (error) {
       record.status = this.controller.signal.aborted ? 'cancelled' : 'failed'
