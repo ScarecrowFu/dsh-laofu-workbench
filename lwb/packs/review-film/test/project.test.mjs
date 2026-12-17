@@ -23,7 +23,7 @@ test('creating episodes numbers them and writes the five files', async (t) => {
   assert.equal(first.revision, 0)
   const second = await store.create('')
   assert.equal(second.number, 'EP2')
-  assert.match(second.title, /EP2/u)
+  assert.equal(second.title, '未命名视频')
   const project = await store.readProject(first.id)
   assert.equal(project.script, '### 开场\n\n')
   assert.deepEqual(project.assets, {})

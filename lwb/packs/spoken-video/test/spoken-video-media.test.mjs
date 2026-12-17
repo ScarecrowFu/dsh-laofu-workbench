@@ -111,14 +111,14 @@ async function projectWithApprovedScript(currentAgent, store) {
   return store.approveScript(currentAgent, { projectId: project.id })
 }
 
-async function projectWithSavedScript(currentAgent, store) {
+async function projectWithSavedScript(currentAgent, store, body = '这是已保存的口播稿，用于验证自动媒体产物。') {
   let project = await store.create(currentAgent, { title: '自动媒体产物' })
   project = (await store.commit(currentAgent, { projectId: project.id, expectedRevision: project.revision, stage: 'topic', payload: { title: '自动媒体产物' }, idempotencyKey: 'media-saved-topic-0001' })).project
-  return (await store.commit(currentAgent, { projectId: project.id, expectedRevision: project.revision, stage: 'script', payload: { body: '这是已保存的口播稿，用于验证自动媒体产物。' }, idempotencyKey: 'media-saved-script-0001' })).project
+  return (await store.commit(currentAgent, { projectId: project.id, expectedRevision: project.revision, stage: 'script', payload: { body }, idempotencyKey: 'media-saved-script-0001' })).project
 }
 
-async function projectWithApprovedSavedScript(currentAgent, store) {
-  const project = await projectWithSavedScript(currentAgent, store)
+async function projectWithApprovedSavedScript(currentAgent, store, body) {
+  const project = await projectWithSavedScript(currentAgent, store, body)
   return store.approveScript(currentAgent, { projectId: project.id })
 }
 
@@ -1576,7 +1576,7 @@ test('runs the DSH Remotion creator, deterministic QC, and independent reviewer 
   const cwd = await workspace(t)
   const store = new SpokenVideoProjectStore()
   const currentAgent = agent(cwd)
-  let project = await projectWithApprovedSavedScript(currentAgent, store)
+  let project = await projectWithApprovedSavedScript(currentAgent, store, '成片渲染测试')
   const projectRoot = join(cwd, 'data', 'projects', project.id)
   const audioDirectory = join(projectRoot, 'media', 'voiceovers')
   const audioFile = join(audioDirectory, 'remotion.wav')
@@ -1588,7 +1588,7 @@ test('runs the DSH Remotion creator, deterministic QC, and independent reviewer 
   })).project
   project = (await store.commitProduced(currentAgent, {
     projectId: project.id, expectedRevision: project.revision, stage: 'subtitles', idempotencyKey: 'media-remotion-subtitles-0001', source: 'spoken-video/asr',
-    payload: { mode: 'asr', sourceAudioFile: 'media/voiceovers/remotion.wav', srtFile: 'media/subtitles/remotion.srt', srt: '1\n00:00:00,000 --> 00:00:01,000\nRemotion 渲染测试。' },
+    payload: { mode: 'asr', sourceAudioFile: 'media/voiceovers/remotion.wav', srtFile: 'media/subtitles/remotion.srt', srt: '1\n00:00:00,000 --> 00:00:01,000\n成片渲染测试' },
   })).project
   const host = new SpokenVideoMediaHost({
     projectsStore: store,
@@ -1619,9 +1619,9 @@ test('runs the DSH Remotion creator, deterministic QC, and independent reviewer 
   assert.equal(rendered.artifacts.video.data.backgroundMusic.name, '测试背景音乐.wav')
   assert.equal(rendered.artifacts.video.data.bgmVolume, 0.16)
   assert.equal(rendered.artifacts.qc.data.passed, true)
-  assert.equal(rendered.artifacts.qc.data.technical.subtitles.maxTextChars, 14)
-  assert.equal(rendered.artifacts.qc.data.technical.subtitles.displayLimit, 56)
-  assert.equal(rendered.artifacts.qc.data.technical.subtitles.longCueCount, 0)
+  assert.equal(rendered.artifacts.qc.data.technical.subtitles.maxChars, 6)
+  assert.equal(rendered.artifacts.qc.data.technical.subtitles.displayLimit, 34)
+  assert.equal(rendered.artifacts.qc.data.technical.subtitles.longCues, 0)
   assert.equal(rendered.artifacts.qc.data.review.score, 88)
   const [operation] = await host.operations(currentAgent, { projectId: project.id })
   assert.equal(operation.phase, 'completed')
@@ -1641,7 +1641,7 @@ test('rejects overlong subtitles during deterministic QC before independent revi
   const cwd = await workspace(t)
   const store = new SpokenVideoProjectStore()
   const currentAgent = agent(cwd)
-  let project = await projectWithApprovedSavedScript(currentAgent, store)
+  let project = await projectWithApprovedSavedScript(currentAgent, store, '这是一条需要在技术质检阶段被拦截的超长字幕'.repeat(3))
   const projectRoot = join(cwd, 'data', 'projects', project.id)
   const audioDirectory = join(projectRoot, 'media', 'voiceovers')
   const audioFile = join(audioDirectory, 'long-subtitle.wav')
@@ -1664,9 +1664,12 @@ test('rejects overlong subtitles during deterministic QC before independent revi
   const started = await host.startVideoRender(currentAgent, { projectId: project.id, expectedRevision: project.revision, orientation: 'portrait', renderer: 'remotion' })
   const finished = await waitForOperation(host, currentAgent, project.id, started.id)
   assert.equal(finished.status, 'failed')
-  assert.match(finished.error, /超过 34 字|超过 18 字/u)
-  assert.equal(finished.pipeline.technical.subtitles.longCueCount, 1)
-  assert.equal(finished.pipeline.technical.subtitles.maxTextChars > 44, true)
+  // Segmentation now splits this into short cues before QC. They still
+  // cannot fit into a single second of audio.
+  assert.match(finished.error, /阅读速度超过 12 字/u)
+  assert.equal(finished.pipeline.technical.subtitles.longCues, 0)
+  assert.ok(finished.pipeline.technical.subtitles.maxChars <= 34)
+  assert.ok(finished.pipeline.technical.subtitles.slowCues > 0)
   assert.equal(reviewerCalled, false)
   const detail = await store.get(currentAgent, { projectId: project.id })
   assert.equal(detail.artifacts.video, undefined)

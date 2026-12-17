@@ -38,6 +38,9 @@ test('an explicit browser executable is passed through untouched', async () => {
 })
 
 test('an installed headless shell is reused without a download', async (t) => {
+  const override = process.env.LWB_REMOTION_BROWSER_EXECUTABLE
+  delete process.env.LWB_REMOTION_BROWSER_EXECUTABLE
+  t.after(() => { if (override !== undefined) process.env.LWB_REMOTION_BROWSER_EXECUTABLE = override })
   const name = platform()
   if (!name) return t.skip('this host has no Remotion browser download')
   const root = join(APP_NODE_MODULES, '.remotion')
