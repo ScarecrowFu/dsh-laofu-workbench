@@ -26,6 +26,18 @@ import { verifyFinal } from './engine/verify.mjs'
 import { buildVoiceTimeline, parseWav } from './engine/timeline.mjs'
 import { buildCovers as runCovers, readCover as runReadCover } from './engine/cover.mjs'
 import { archiveEpisode as runArchive, checkArchive as runCheckArchive } from './engine/archive.mjs'
+import {
+  RECORD_LIMITS,
+  RecordingError,
+  adoptRecording,
+  appendRecording,
+  findChromeExecutable,
+  normalizeRecordingRequest,
+  readRecordings,
+  recordPage,
+  recordingFileName,
+  uniqueRecordingName,
+} from './engine/record.mjs'
 
 const UPLOAD_CHUNK_LIMIT = 8 * 1024 * 1024
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
@@ -85,6 +97,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
         delivery: entry?.delivery ?? null,
         proposal: await this.store.readProposal(request.id),
         suggestion: await this.store.readSuggestion(request.id),
+        recordings: await readRecordings(this.store.episodeDir(request.id)),
         plan: await this.planFor(request.id),
       }
     })
@@ -180,6 +193,165 @@ export class ReviewFilmGateway extends LwbPackGateway {
         signal: this.scope.signal,
       })
       return { media, errors }
+    })
+  }
+
+  /**
+   * Which browser automatic page recording would use, if any.
+   *
+   * The host's `scope.browser.status()` is the first answer (it is the same
+   * browser the pack may drive on the owner's behalf); a local Chrome search is
+   * only the fallback so a host without that seam can still record.
+   */
+  recordingEnvironment() {
+    return this.scope.request(async () => {
+      const browser = await this.recordingBrowser()
+      return {
+        available: Boolean(browser.executable),
+        name: browser.name ?? null,
+        source: browser.source,
+        mode: 'cdp-viewport',
+        maxSeconds: RECORD_LIMITS.maxSeconds,
+        maxFps: RECORD_LIMITS.maxFps,
+        defaultSeconds: RECORD_LIMITS.defaultSeconds,
+        defaultFps: RECORD_LIMITS.defaultFps,
+        reason: browser.executable ? null : browser.reason,
+      }
+    })
+  }
+
+  async recordingBrowser() {
+    const status = await this.scope.browser?.status?.().catch(() => null)
+    const chromium = status?.chromium
+    if (chromium?.available && typeof chromium.executable === 'string' && chromium.executable) {
+      return { executable: chromium.executable, name: chromium.name || 'Chrome', source: 'scope.browser' }
+    }
+    const local = findChromeExecutable()
+    if (local) return { executable: local, name: 'Chrome', source: 'local' }
+    return {
+      executable: null,
+      name: null,
+      source: 'none',
+      reason: '没有找到 Chrome/Chromium，自动录屏不可用。安装 Chrome，或用 LWB_CHROME_PATH 指定可执行文件。',
+    }
+  }
+
+  /**
+   * Record a loopback page's viewport and register it as this episode's asset.
+   *
+   * Validation happens before a run is created, so a remote URL or a bad
+   * duration is a plain, immediate error rather than a failed job. The capture
+   * itself is a background run: progress is visible, `cancelRun` aborts the
+   * browser and leaves no media or ledger entry behind.
+   */
+  async startRecording(request) {
+    const spec = normalizeRecordingRequest(request ?? {})
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      if (this.runs.active(id)) throw new AssetError('这一期已经有任务在跑。', 'RUN_BUSY')
+      const project = await this.store.readProject(id)
+      const browser = await this.recordingBrowser()
+      if (!browser.executable) throw new RecordingError(browser.reason, 'RECORD_NO_BROWSER')
+      const baseRevision = project.episode.revision
+      return this.runs.start('record', id, ({ signal, progress }) => this.recordProject(id, spec, {
+        signal, progress, chromePath: browser.executable, baseRevision,
+      }))
+    })
+  }
+
+  /** The operation behind `startRecording`: capture → register → analyze → ledger. */
+  async recordProject(id, spec, { signal, progress, chromePath, baseRevision }) {
+    progress({ phase: 'record', label: '打开本机页面并录制' })
+    const workDir = join(this.store.episodeDir(id), 'build', 'recordings', randomUUID())
+    let recorded
+    try {
+      recorded = await recordPage({ ...spec, workDir, chromePath, signal, onProgress: (update) => progress(update) })
+    } catch (error) {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {})
+      throw error
+    }
+    progress({ phase: 'register', label: '登记为素材并分析' })
+    const fresh = await this.store.readProject(id)
+    if (Number(fresh.episode.revision) !== Number(baseRevision)) {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {})
+      throw new AssetError('录制期间这一期被修改了，这次录屏没有登记；请重新开始。', 'RECORD_STALE')
+    }
+    const mediaDir = join(fresh.dir, 'media')
+    const name = await uniqueRecordingName(mediaDir, recordingFileName(new Date(recorded.endedAt)))
+    let targetRel
+    try {
+      targetRel = await adoptRecording(recorded.file, mediaDir, name)
+    } catch (error) {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {})
+      throw new AssetError(`录屏已生成，但移入素材目录失败：${error?.message ?? error}`, 'RECORD_MOVE')
+    }
+    const alias = aliasForPath(targetRel, new Set(Object.keys(fresh.assets ?? {})))
+    const stamp = new Date(recorded.endedAt)
+    const title = spec.title || `自动录屏 ${String(stamp.getMonth() + 1).padStart(2, '0')}-${String(stamp.getDate()).padStart(2, '0')} ${String(stamp.getHours()).padStart(2, '0')}:${String(stamp.getMinutes()).padStart(2, '0')}`
+    const origin = {
+      kind: 'page-recording',
+      mode: recorded.mode,
+      url: recorded.url,
+      recordedAt: recorded.endedAt,
+      duration: recorded.duration,
+      requestedSeconds: spec.seconds,
+      fps: recorded.fps,
+      width: recorded.width,
+      height: recorded.height,
+      frames: recorded.frames,
+      sha256: recorded.sha256,
+      browser: recorded.browser,
+    }
+    const assets = { ...(fresh.assets ?? {}), [alias]: { file: targetRel, title, marks: {}, origin } }
+    try {
+      await this.store.saveAssets(id, JSON.stringify(assets, null, 2), baseRevision)
+    } catch (error) {
+      await rm(join(fresh.dir, targetRel), { force: true }).catch(() => {})
+      await rm(workDir, { recursive: true, force: true }).catch(() => {})
+      if (error?.code === 'REVISION_CONFLICT') {
+        throw new AssetError('录制期间这一期被修改了，这次录屏没有登记；请重新开始。', 'RECORD_STALE')
+      }
+      throw error
+    }
+    let analyzed
+    try {
+      analyzed = await this.analyzeEpisode({ id })
+    } catch (error) {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {})
+      throw new AssetError(`录屏已保存为素材，但分析失败：${error?.message ?? error}`, 'RECORD_ANALYZE')
+    }
+    await rm(workDir, { recursive: true, force: true }).catch(() => {})
+    const info = analyzed.media?.[alias] ?? null
+    const record = {
+      id: recorded.id,
+      alias,
+      file: targetRel,
+      title,
+      url: recorded.url,
+      mode: recorded.mode,
+      width: recorded.width,
+      height: recorded.height,
+      fps: recorded.fps,
+      frames: recorded.frames,
+      requestedSeconds: spec.seconds,
+      duration: recorded.duration,
+      bytes: recorded.bytes,
+      sha256: recorded.sha256,
+      browser: recorded.browser,
+      startedAt: recorded.startedAt,
+      endedAt: recorded.endedAt,
+      autoMarks: Object.keys(info?.autoMarks ?? {}).length,
+      ...(info?.error ? { analyzeError: info.error } : {}),
+    }
+    await appendRecording(fresh.dir, record)
+    return { recording: record, alias, autoMarks: record.autoMarks, analysisError: info?.error ?? null }
+  }
+
+  listRecordings(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      return { recordings: await readRecordings(this.store.episodeDir(request?.id)) }
     })
   }
 
@@ -900,6 +1072,9 @@ const remotes = declareRemotes(ReviewFilmGateway.prototype, [
   'saveNumbers',
   'analyzeEpisode',
   'episodeMedia',
+  'recordingEnvironment',
+  'startRecording',
+  'listRecordings',
   'beginUpload',
   'putUpload',
   'finishUpload',

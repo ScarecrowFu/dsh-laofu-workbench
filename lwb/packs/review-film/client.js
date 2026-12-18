@@ -89,9 +89,11 @@ window.__ModuleLoader__.load({
       .rf-inline { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
       .rf-field { display:grid; gap:5px; }
       .rf-field label { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); }
+      .rf-rec-form { display:grid; gap:10px; grid-template-columns:minmax(220px,2fr) repeat(3,minmax(90px,1fr)); }
       .rf-lib { display:grid; gap:10px; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); }
       .rf-lib-item { display:grid; gap:6px; padding:12px; border:1px solid var(--lwb-line); border-radius:9px; background:var(--lwb-surface); }
       @media (max-width:1100px) { .rf-layout, .rf-split { grid-template-columns:1fr; } }
+      @media (max-width:700px) { .rf-rec-form { grid-template-columns:1fr 1fr; } }
     `;
 
     function useApi() {
@@ -356,7 +358,62 @@ window.__ModuleLoader__.load({
       return btoa(binary);
     }
 
-    function EvidenceTab({ detail, plan, busy, media, mediaError, analyzing, uploading, onSave, onAnalyze, onUpload, onSaveNumbers }) {
+    function RecordingPanel({ recordings, env, run, busy, onRecord, onCancel }) {
+      const [url, setUrl] = React.useState('');
+      const [seconds, setSeconds] = React.useState((env && env.defaultSeconds) || 8);
+      const [fps, setFps] = React.useState((env && env.defaultFps) || 10);
+      const [title, setTitle] = React.useState('');
+      const active = Boolean(run && ['queued', 'running', 'cancelling'].includes(run.status));
+      const available = Boolean(env && env.available);
+      const canStart = available && !busy && !active && url.trim().length > 0;
+      const rows = Array.isArray(recordings) ? recordings : [];
+      const last = run && run.progress && run.progress.length ? run.progress[run.progress.length - 1] : null;
+      let phaseText = '';
+      if (active) {
+        phaseText = run.phase || '录制中';
+        if (last && last.captured) phaseText += ` · 已抓 ${last.captured} 帧`;
+        else if (last && last.frame) phaseText += ` · ${last.frame}/${last.total} 帧`;
+      }
+      return h('div', { className: 'rf-card', 'data-recording-panel': 'true' },
+        h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+          h('div', null,
+            h('h3', null, '自动录屏（本机页面）'),
+            h('p', { className: 'rf-muted' }, '用隔离的 Chrome 打开本机页面，把视口画面录成 mp4 并登记为素材；只接受 127.0.0.1 / localhost，不访问外部站点，不录桌面、系统声音或登录态。')),
+          h(Chip, { tone: available ? 'green' : 'orange' }, env === null ? '检查中' : available ? `浏览器：${env.name || 'Chrome'}` : '浏览器不可用')),
+        env === null ? h('p', { className: 'rf-muted' }, '正在检查可用于录屏的浏览器…') : null,
+        env && !env.available ? h('p', { className: 'rf-error' }, env.reason || '没有找到可用于自动录屏的 Chrome/Chromium。') : null,
+        h('div', { className: 'rf-rec-form' },
+          h('div', { className: 'rf-field' },
+            h('label', null, '本机页面地址'),
+            h('input', { className: 'rf-input', value: url, placeholder: 'http://127.0.0.1:5173/demo', 'data-recording-url': 'true', disabled: active, onChange: (event) => setUrl(event.target.value) })),
+          h('div', { className: 'rf-field' },
+            h('label', null, '时长（秒）'),
+            h('input', { className: 'rf-input', type: 'number', min: 2, max: 120, step: 1, value: seconds, 'data-recording-seconds': 'true', disabled: active, onChange: (event) => setSeconds(Number(event.target.value)) })),
+          h('div', { className: 'rf-field' },
+            h('label', null, '帧率'),
+            h('input', { className: 'rf-input', type: 'number', min: 5, max: 30, step: 1, value: fps, 'data-recording-fps': 'true', disabled: active, onChange: (event) => setFps(Number(event.target.value)) })),
+          h('div', { className: 'rf-field' },
+            h('label', null, '素材名（可选）'),
+            h('input', { className: 'rf-input', value: title, placeholder: '演示录屏', 'data-recording-title': 'true', disabled: active, onChange: (event) => setTitle(event.target.value) }))),
+        h('div', { className: 'rf-actions' },
+          h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', 'data-recording-start': 'true', disabled: !canStart, onClick: () => onRecord({ url: url.trim(), seconds, fps, title: title.trim() }) }, active ? '录制中…' : '开始自动录屏'),
+          active ? h('button', { className: 'rf-button', type: 'button', 'data-recording-cancel': 'true', disabled: Boolean(run.cancelRequested), onClick: onCancel }, '取消录屏') : null,
+          phaseText ? h('span', { className: 'rf-muted', 'data-recording-phase': 'true' }, phaseText) : null),
+        h('p', { className: 'rf-muted' }, '录制完成后自动登记为素材、生成联系表与自动打点；取消或失败不会登记任何素材。'),
+        rows.length
+          ? h('div', { 'data-recording-list': 'true' },
+            h('h3', { style: { margin: '6px 0' } }, `已登记录屏 · ${rows.length}`),
+            rows.map((item) => h('div', { key: item.id, className: 'rf-row', 'data-recording-item': item.alias, style: { gridTemplateColumns: 'minmax(0,1fr) auto' } },
+              h('div', null,
+                h('p', null, `${item.title || item.file} · ${Number(item.duration || 0).toFixed(1)}s · ${item.width}×${item.height} · ${item.fps}fps`),
+                h('p', { className: 'rf-row-sub' }, `来源：${item.url} · 录于 ${ago(item.endedAt)}`),
+                h('p', { className: 'rf-row-sub' }, `素材 ${item.alias} · ${item.file} · 自动打点 ${Number(item.autoMarks || 0)} 个`),
+                h('p', { className: 'rf-row-sub' }, `SHA-256 ${String(item.sha256 || '').slice(0, 16)}…`)),
+              item.analyzeError ? h(Chip, { tone: 'red' }, '分析有误') : h(Chip, { tone: 'green' }, '已登记'))))
+          : h('p', { className: 'rf-muted' }, '还没有自动录屏。先启动一个本机页面（例如 http://127.0.0.1:5173/demo），再把地址填在上面。'));
+    }
+
+    function EvidenceTab({ detail, plan, busy, media, mediaError, analyzing, uploading, onSave, onAnalyze, onUpload, onSaveNumbers, recordings, recordingEnv, recordRun, onRecord, onCancelRecord }) {
       const [text, setText] = React.useState(detail.facts);
       const [numberSource, setNumberSource] = React.useState('');
       const checks = plan.numberChecks || [];
@@ -390,7 +447,7 @@ window.__ModuleLoader__.load({
               h('button', { className: 'rf-button', type: 'button', disabled: busy || analyzing, onClick: onAnalyze }, '重新分析'))),
           mediaError ? h('p', { className: 'rf-error' }, mediaError) : null,
           rows.length === 0
-            ? h('p', { className: 'rf-muted' }, '还没有素材。上传本期录屏或图片后，这里会生成联系表和打点；分镜只能引用已登记的素材。')
+            ? h('p', { className: 'rf-muted' }, '还没有素材。上传本期录屏或图片，或用下方「自动录屏」录制本机页面后，这里会生成联系表和打点；分镜只能引用已登记的素材。')
             : h('div', { className: 'rf-lib' }, rows.map(([alias, item]) => {
               const info = (media && media[alias]) || {};
               return h('article', { className: 'rf-lib-item', key: alias },
@@ -401,10 +458,21 @@ window.__ModuleLoader__.load({
                   info.width ? h('span', null, `${info.width}×${info.height}`) : null,
                   info.fps ? h('span', null, `${info.fps}fps`) : null),
                 info.error ? h('span', { className: 'rf-error' }, info.error) : null,
+                item.origin && item.origin.kind === 'page-recording'
+                  ? h('span', { className: 'rf-muted' }, `自动录屏 · ${item.origin.url} · ${Number(item.origin.duration || 0).toFixed(1)}s · SHA-256 ${String(item.origin.sha256 || '').slice(0, 12)}…`)
+                  : null,
                 Object.keys(item.marks || {}).length
                   ? h('span', { className: 'rf-muted' }, `标记：${Object.entries(item.marks).map(([name, at]) => `${name} ${at}s`).join(' · ')}`)
                   : h('span', { className: 'rf-muted' }, '还没有打点，分镜只能按秒找。'));
             }))),
+        h(RecordingPanel, {
+          recordings,
+          env: recordingEnv,
+          run: recordRun,
+          busy,
+          onRecord,
+          onCancel: onCancelRecord,
+        }),
         h('div', { className: 'rf-card' },
           h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
             h('h3', null, `数字来源 · ${numbers.unresolved} 条待补`),
@@ -906,9 +974,16 @@ window.__ModuleLoader__.load({
       const semanticBusy = semanticMode !== '';
       const [voiceAccount, setVoiceAccount] = React.useState(null);
       const [advanced, setAdvanced] = React.useState(false);
+      const [recordingEnv, setRecordingEnv] = React.useState(null);
 
       React.useEffect(() => {
         api('voiceAccount').then(setVoiceAccount).catch(() => {});
+      }, [api]);
+
+      React.useEffect(() => {
+        api('recordingEnvironment')
+          .then((value) => setRecordingEnv(value))
+          .catch((cause) => setRecordingEnv({ available: false, reason: cause.message }));
       }, [api]);
 
       React.useEffect(() => {
@@ -1032,6 +1107,14 @@ window.__ModuleLoader__.load({
                 void loadVoice();
                 void load(episodeId);
               }
+              if (next.kind === 'record' && next.status === 'succeeded') {
+                setNotice('自动录屏已完成，并已登记为素材；联系表与自动打点已生成。');
+                void load(episodeId);
+                void loadMedia();
+              }
+              if (next.kind === 'record' && next.status === 'cancelled') {
+                setNotice('已取消自动录屏，没有登记素材。');
+              }
               if (next.kind === 'production' && next.status === 'succeeded') {
                 setLastProduce(next.result);
                 setNotice('成片完成，验收结果已更新。');
@@ -1056,7 +1139,7 @@ window.__ModuleLoader__.load({
             .catch((cause) => setError(cause.message));
         }, 1500);
         return () => clearInterval(timer);
-      }, [run, api, episodeId, load, loadVideo]);
+      }, [run, api, episodeId, load, loadVideo, loadMedia]);
 
       const save = async (kind, value, payloadKey) => {
         setBusy(true);
@@ -1207,6 +1290,16 @@ window.__ModuleLoader__.load({
           setSemanticError(cause.message);
         } finally {
           setSemanticMode('');
+        }
+      };
+
+      const startRecording = async (request) => {
+        setError('');
+        setNotice('');
+        try {
+          setRun(await api('startRecording', { id: episodeId, ...request }));
+        } catch (cause) {
+          setError(cause.message);
         }
       };
 
@@ -1389,6 +1482,11 @@ window.__ModuleLoader__.load({
             onAnalyze: analyze,
             onUpload: uploadMedia,
             onSaveNumbers: saveNumbers,
+            recordings: detail.recordings || [],
+            recordingEnv,
+            recordRun: run && run.kind === 'record' ? run : null,
+            onRecord: startRecording,
+            onCancelRecord: cancelRun,
           });
         }
         if (id === 'storyboard') {
