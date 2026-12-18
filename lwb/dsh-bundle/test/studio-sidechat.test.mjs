@@ -681,6 +681,13 @@ test('narrowing the window collapses the drawer and keeps the work, Session and 
   await panel.settle()
   assert.equal(aside().props['data-open'], 'true')
 
+  // A dialog above the assistant consumes its own Escape. The assistant must
+  // not collapse as a second answer to the same key press.
+  doc.dispatch('keydown', { key: 'Escape', defaultPrevented: true, preventDefault: () => {} })
+  await panel.settle()
+  assert.equal(aside().props['data-open'], 'true',
+    'an Escape already consumed by a dialog leaves the assistant open')
+
   let prevented = false
   doc.dispatch('keydown', { key: 'Escape', preventDefault: () => { prevented = true } })
   await panel.settle()
@@ -809,7 +816,8 @@ test('the shell keeps the professional page mounted beside the assistant', () =>
   const capabilityStart = source.indexOf('function CapabilityPage(')
   const capabilityEnd = source.indexOf('function MobileNavToggle(', capabilityStart)
   const capability = source.slice(capabilityStart, capabilityEnd)
-  assert.ok(capability.includes('function CapabilityPage({ renderConversation, focusSession, onWorkItemChange, sideChat })'))
+  assert.ok(capability.includes('function CapabilityPage({ renderConversation, focusSession, onWorkItemChange, sideChat, leaveGuard })'),
+    'the side-assistant injection stays on the page signature beside the generic leave guard')
   assert.ok(capability.includes('onWorkItemChange,'), 'the host callback reaches every professional page')
   assert.ok(capability.includes('studioItem: state.studioItem'), 'the original handoff id remains available to pages')
 

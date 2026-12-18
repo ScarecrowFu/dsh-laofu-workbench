@@ -691,6 +691,35 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The host's question when an in-app route would destroy this page.
+     *
+     * Only unstaged input counts: a changed sentence, timing, animation or a
+     * chosen-but-unstaged WAV. Picking another shot is a selection and must
+     * not stop the creator from leaving, and a staged candidate is already
+     * persisted, so it is never described as lost.
+     */
+    function editLeaveGuardNotice({ editTarget = null, editUnsaved = false } = {}) {
+      if (!editTarget || !editUnsaved) return null;
+      return {
+        title: '改稿面板里还有没暂存的输入',
+        detail: '离开会丢掉刚改的字、时间、动画，或只挂上还没暂存的录音；已经暂存的候选和已采纳内容会保留。',
+        hint: '想保存这些输入，请先选择「继续编辑」，在改稿面板点「只暂存」后再离开。',
+        keepLabel: '继续编辑',
+        leaveLabel: '放弃未暂存修改并离开',
+      };
+    }
+
+    /**
+     * Register the page's leave guard and return its release. The handler
+     * reads the latest ref, so a render cannot leave an older closure in
+     * charge; calling the release twice is harmless.
+     */
+    function editAttachLeaveGuard(leaveGuard, stateRef) {
+      if (!leaveGuard || typeof leaveGuard.register !== 'function' || !stateRef) return () => {};
+      return leaveGuard.register(() => editLeaveGuardNotice(stateRef.current || {}));
+    }
+
+    /**
      * One sentence, one line. Empty or multi-line input is a script change, not
      * a sentence edit, so it is rejected here instead of being sent silently.
      */
@@ -1018,15 +1047,36 @@ window.__ModuleLoader__.load({
       return rows;
     }
 
-    /** Impact is shown as facts from the backend; missing estimates stay "未知". */
-    function editImpactRows(impact) {
+    /**
+     * Impact is shown as facts from the backend; missing estimates stay "未知".
+     * `candidate` and `plan` let the copy tell a pure voice swap from a text
+     * change and decide whether any chapter actually follows this one, so the
+     * panel never claims new subtitles or a later-chapter shift it cannot see.
+     */
+    function editImpactRows(impact, candidate = null, plan = null) {
       if (!impact) return [];
       const rows = [];
-      if (impact.voice === 'missing') rows.push({ key: 'voice', label: '声音', value: '缺配音 · 本地预览用静音占位', tone: 'orange' });
-      else if (impact.voice === 'replaced') rows.push({ key: 'voice', label: '声音', value: '已换新 WAV · 采纳后请确认补配', tone: 'orange' });
+      const voice = impact.voice;
+      if (voice === 'missing') rows.push({ key: 'voice', label: '声音', value: '缺配音 · 本地预览用静音占位', tone: 'orange' });
+      else if (voice === 'replaced') rows.push({ key: 'voice', label: '声音', value: '已换新 WAV · 预览使用新录音，采纳后替换原声（请核对）', tone: 'orange' });
       else rows.push({ key: 'voice', label: '声音', value: '沿用现有配音', tone: 'green' });
 
-      rows.push({ key: 'subtitle', label: '字幕', value: impact.subtitle ? '会随新文字更新' : '不变', tone: impact.subtitle ? 'blue' : null });
+      const beforeText = candidate && candidate.before ? candidate.before.text : undefined;
+      const afterText = candidate && candidate.after ? candidate.after.text : undefined;
+      const textKnown = beforeText !== undefined && afterText !== undefined;
+      const textChanged = textKnown && String(beforeText) !== String(afterText);
+      // Without the candidate, fall back to the backend flag; with it, the
+      // actual text wins so a timing-only edit never reads as a rewrite.
+      const subtitleChanged = textKnown ? textChanged : Boolean(impact.subtitle);
+      const rawDelta = impact.deltaSec;
+      const deltaKnown = rawDelta !== null && rawDelta !== undefined && Number.isFinite(Number(rawDelta));
+      const delta = deltaKnown ? Number(rawDelta) : null;
+      let subtitleValue = '文字不变';
+      if (subtitleChanged) subtitleValue = '会随新文字更新';
+      else if (textKnown && !textChanged && voice === 'replaced') {
+        subtitleValue = delta === 0 ? '文字不变；时间不变' : '文字不变；时间按新录音调整';
+      }
+      rows.push({ key: 'subtitle', label: '字幕', value: subtitleValue, tone: subtitleChanged ? 'blue' : null });
       const shots = Array.isArray(impact.shots) ? impact.shots.filter((item) => Number.isFinite(Number(item))) : [];
       rows.push({
         key: 'shots',
@@ -1037,23 +1087,33 @@ window.__ModuleLoader__.load({
       const reuse = Array.isArray(impact.reuseChapters)
         ? impact.reuseChapters.map((item) => String(item).trim()).filter(Boolean)
         : [];
-      const deltaKnown = impact.deltaSec !== null && impact.deltaSec !== undefined;
-      const shifted = !deltaKnown || Number(impact.deltaSec) !== 0;
-      const timing = shifted
-        ? (deltaKnown ? '后续章节时间顺移' : '后续章节时间顺移（缺配音，幅度未知）')
-        : '总时长不变';
+      const chapters = Array.isArray(plan && plan.chapters) ? plan.chapters : [];
+      const chapterIndex = candidate && Number.isFinite(Number(candidate.chapterIndex))
+        ? Number(candidate.chapterIndex) : null;
+      const laterKnown = chapterIndex !== null && chapters.length > 0;
+      const hasLater = laterKnown && chapters.some((chapter) => Number(chapter.index) > chapterIndex);
+      const isLast = laterKnown && !hasLater;
+      let timing = '';
+      if (delta === null) {
+        // An unknown duration cannot promise an amount; say so and stop.
+        if (!isLast) timing = '缺配音，后续章节时间暂无法估算';
+      } else if (delta === 0) {
+        timing = hasLater ? '后续章节时间不变' : '总时长不变';
+      } else if (!isLast) {
+        timing = `后续章节预计${delta < 0 ? '提前' : '推迟'} ${Math.abs(delta).toFixed(2)} 秒`;
+      }
+      const reuseText = reuse.length
+        ? `预计可复用（${reuse.join('、')}），出片时核对缓存`
+        : '没有可复用章节';
       rows.push({
         key: 'reuse',
         label: '未改章节',
-        value: reuse.length
-          ? `预计可复用（${reuse.join('、')}），出片时核对缓存；${timing}`
-          : `没有可复用章节；${timing}`,
-        tone: shifted ? 'orange' : 'green',
+        value: timing ? `${reuseText}；${timing}` : reuseText,
+        tone: delta === 0 ? 'green' : 'orange',
       });
-      if (impact.deltaSec === null || impact.deltaSec === undefined) {
+      if (!deltaKnown) {
         rows.push({ key: 'delta', label: '总时长', value: '未知（缺配音时无法估算）', tone: 'orange' });
       } else {
-        const delta = Number(impact.deltaSec);
         rows.push({ key: 'delta', label: '总时长', value: editSeconds(delta), tone: delta === 0 ? null : 'blue' });
       }
       rows.push({
@@ -2889,7 +2949,7 @@ window.__ModuleLoader__.load({
           }, '改稿与节奏')));
     }
 
-    function SentenceEditPanel({ api, episodeId, detail, plan, target, voice, resumeRun, sideChat, onClose, onSwitchLine, onChanged, onDirtyChange }) {
+    function SentenceEditPanel({ api, episodeId, detail, plan, target, voice, resumeRun, sideChat, onClose, onSwitchLine, onChanged, onDirtyChange, onUnsavedChange }) {
       const revision = detail.episode.revision;
       const [state, setState] = React.useState({ mode: 'loading', candidate: null, undo: null });
       const [form, setForm] = React.useState(null);
@@ -3623,11 +3683,17 @@ window.__ModuleLoader__.load({
       };
 
       const dirtyNow = Boolean((form && editFormDirty(form, state.candidate, baseline)) || voicePending);
-      // The page-level selector and the episode return button ask this before
-      // leaving: an unstaged sentence must not disappear on an in-app switch.
+      const candidate = state.candidate;
+      // Leaving asks only about real unstaged input. Picking another shot is a
+      // selection: it changes neither the episode nor the draft's saved text.
+      const change = Boolean(editFormChange(form, candidate, plan, target.lineId) || voicePending);
+      const unsavedNow = change;
+      // The page-level selector, the episode return button and the host's leave
+      // guard ask this before leaving: unstaged input must not disappear.
       React.useEffect(() => {
         if (typeof onDirtyChange === 'function') onDirtyChange(dirtyNow);
-      }, [dirtyNow, onDirtyChange]);
+        if (typeof onUnsavedChange === 'function') onUnsavedChange(unsavedNow);
+      }, [dirtyNow, unsavedNow, onDirtyChange, onUnsavedChange]);
       const requestClose = () => {
         if (busy) return;
         if (dirtyNow) { setConfirm({ kind: 'close' }); return; }
@@ -3701,7 +3767,6 @@ window.__ModuleLoader__.load({
         void refreshStale();
       };
 
-      const candidate = state.candidate;
       const validation = form
         ? editValidate(form, { plan, lineId: target.lineId })
         : { ok: false, errors: {}, hasNumber: false, fixed: false, shot: null };
@@ -3711,7 +3776,6 @@ window.__ModuleLoader__.load({
         undo: state.undo, revision: liveRevision, candidate, updating: busy === 'apply',
       });
       const runningPreview = editRunActive(editRun);
-      const change = Boolean(editFormChange(form, candidate, plan, target.lineId) || voicePending);
       const shotSelectionOnly = Boolean(candidate && form && !change
         && editShotValue(form.shotIndex) !== editShotValue(candidate.shotIndex));
       const canStage = editCanStage(candidate, revision, { dirty: change, busy: Boolean(busy), runningPreview });
@@ -4009,7 +4073,7 @@ window.__ModuleLoader__.load({
                 h('b', null, row.label), h('span', null, `${row.before} → ${row.after}`))))
               : null,
             h('ul', { className: 'rf-edit-list', 'data-edit-impact': 'true' },
-              editImpactRows(candidate.impact).map((row) => h('li', { key: row.key },
+              editImpactRows(candidate.impact, candidate, plan).map((row) => h('li', { key: row.key },
                 h('b', null, row.label),
                 h('span', {
                   style: {
@@ -4227,6 +4291,28 @@ window.__ModuleLoader__.load({
       // The manual question/model/video picker stays folded until asked for: it
       // must not push the writing editor off the first screen.
       const [footageOpen, setFootageOpen] = React.useState(false);
+      // Whether the open editor holds input that only this page's React state
+      // knows about. "Dirty" also covers a bare shot selection; leaving must
+      // ask only about text, timing, animation or a chosen WAV.
+      const [editUnsaved, setEditUnsaved] = React.useState(false);
+      // The host asks this page before an in-app route replaces it. The ref
+      // carries the latest answer, so a render can never leave an older guard
+      // answering for the current page; the returned release is effect-scoped.
+      const editLeaveState = React.useRef({ editTarget: null, editUnsaved: false });
+      editLeaveState.current = { editTarget, editUnsaved };
+      React.useEffect(
+        () => editAttachLeaveGuard(props.leaveGuard, editLeaveState),
+        [props.leaveGuard],
+      );
+      // The in-page card already confirmed a switch to the episode list. Let
+      // that render clear the dirty state before the host asks its own question,
+      // so one transition never produces two prompts.
+      const [editPageAfterLeave, setEditPageAfterLeave] = React.useState(false);
+      React.useEffect(() => {
+        if (!editPageAfterLeave) return;
+        setEditPageAfterLeave(false);
+        if (props.openPackMenu) props.openPackMenu('episodes');
+      }, [editPageAfterLeave, props.openPackMenu]);
 
       React.useEffect(() => {
         api('voiceAccount').then(setVoiceAccount).catch(() => {});
@@ -4288,6 +4374,7 @@ window.__ModuleLoader__.load({
         setEditSummary({ candidate: null, undo: null });
         setEditResume(null);
         setEditDirty(false);
+        setEditUnsaved(false);
         setEditSwitch(null);
         setStage('storyboard');
         load(episodeId)
@@ -4879,6 +4966,7 @@ window.__ModuleLoader__.load({
         editPreviewReattachClear(editPreviewReattachStorage());
         setEditTarget(null);
         setEditDirty(false);
+        setEditUnsaved(false);
         setEpisodeId(id);
         activeEpisodeId = id;
       };
@@ -4888,10 +4976,12 @@ window.__ModuleLoader__.load({
         editPreviewReattachClear(editPreviewReattachStorage());
         setEditTarget(null);
         setEditDirty(false);
+        setEditUnsaved(false);
         if (props.openPackMenu) props.openPackMenu('episodes');
       };
 
       const markEditDirty = React.useCallback((value) => { setEditDirty(Boolean(value)); }, []);
+      const markEditUnsaved = React.useCallback((value) => { setEditUnsaved(Boolean(value)); }, []);
 
       const dismissResume = () => {
         editPositionForget(editPositionStorage(), episodeId);
@@ -4905,14 +4995,17 @@ window.__ModuleLoader__.load({
         setEditSwitch(null);
         setEditTarget(null);
         setEditDirty(false);
+        setEditUnsaved(false);
         if (pending.kind === 'episode') {
           setEpisodeId(pending.id);
           activeEpisodeId = pending.id;
         } else if (pending.kind === 'line') {
           setEditTarget({ lineId: pending.lineId, shotIndex: pending.shotIndex });
           focusEditPanel();
-        } else if (props.openPackMenu) {
-          props.openPackMenu('episodes');
+        } else {
+          // The card already answered the only question. Navigate after this
+          // render has cleared the dirty ref, so the host never asks again.
+          setEditPageAfterLeave(true);
         }
       };
 
@@ -5274,11 +5367,13 @@ window.__ModuleLoader__.load({
               editPreviewReattachClear(editPreviewReattachStorage());
               setEditTarget(null);
               setEditDirty(false);
+              setEditUnsaved(false);
               void loadEditSummary();
             },
             onSwitchLine: (lineId, shotIndex) => openEditLine(lineId, shotIndex),
             onChanged: refreshAfterEdit,
             onDirtyChange: markEditDirty,
+            onUnsavedChange: markEditUnsaved,
           })
           : h(EditStateCard, {
             plan,

@@ -311,7 +311,7 @@ test('capability packs render their own Sessions without touching the conversati
   assert.ok(source.includes("variant: 'embedded', phase: 'active', hero: false"))
   assert.ok(source.includes("renderSlot('conversation.session', { view: 'chat' })"))
   assert.ok(source.includes("'lwb.embedded.conversation': { kind: 'single', scope: 'session' }"), 'the seat declaration is what supplies the Session scope')
-  assert.ok(source.includes('h(CapabilityPage, { renderConversation, focusSession, onWorkItemChange: reportWorkItem, sideChat: packSideChat })'), 'both host faces reach the pack page with the generic assistant bridge')
+  assert.ok(source.includes('h(CapabilityPage, { renderConversation, focusSession, onWorkItemChange: reportWorkItem, sideChat: packSideChat, leaveGuard: pageLeaveGuard })'), 'both host faces reach the pack page with the generic assistant bridge and leave guard')
   assert.doesNotMatch(source, /openSessionSurface|sessionSurface|selectSurfaceSession/u)
   assert.doesNotMatch(source, /installEmbeddedSidebarRuntime|lwb\.embedded\.rightbar/u)
   assert.doesNotMatch(source, /claimComposerSurface|editor\.setRootElement|editor\.registerRootListener/u, 'the host must not compete with official composer roots')

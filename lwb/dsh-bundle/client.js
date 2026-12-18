@@ -848,18 +848,153 @@ window.__ModuleLoader__.load({
       if (!response?.ok) throw new Error(response?.error?.message || '归档操作失败');
       return response.value;
     }
+    /* ---------------------------------------------------- page leave guards */
+
+    /**
+     * A generic, releasable guard for an in-app route change.
+     *
+     * A capability page can hold input that exists only in its React state
+     * (unstaged sentence text, timing, animation or a chosen WAV). The page
+     * registers one handler; returning a notice object asks the host to
+     * confirm before the route replaces the page, and returning null lets the
+     * route through. The returned release is idempotent, so an effect cleanup
+     * — or a stale version of the page — can never leave an older callback
+     * answering for the current page.
+     *
+     * `request` answers true/false synchronously when there is nothing to ask
+     * or when a platform confirm answered, and a promise when an in-app dialog
+     * is installed. A second request while that promise is pending is answered
+     * false rather than stacking two questions.
+     */
+    function createLeaveGuardRegistry() {
+      const handlers = new Set()
+      let prompt = null
+      let pending = false
+
+      function register(handler) {
+        if (typeof handler !== 'function') return () => {};
+        handlers.add(handler);
+        let live = true;
+        return () => {
+          if (!live) return;
+          live = false;
+          handlers.delete(handler);
+        };
+      }
+
+      function install(ask) {
+        if (typeof ask !== 'function') return () => {};
+        prompt = ask;
+        return () => { if (prompt === ask) prompt = null; };
+      }
+
+      function notice() {
+        for (const handler of [...handlers]) {
+          let value;
+          // A broken guard is treated as "has something to lose": navigating
+          // silently is worse than asking a question that cannot be answered.
+          try { value = handler(); } catch (_) { value = true; }
+          if (!value) continue;
+          return typeof value === 'object' ? value : {};
+        }
+        return null;
+      }
+
+      function request(confirm) {
+        const warning = notice();
+        if (!warning) return true;
+        if (pending) return false;
+        if (prompt) {
+          let answer;
+          pending = true;
+          try { answer = prompt(warning); } catch (_) { pending = false; return false; }
+          if (answer && typeof answer.then === 'function') {
+            return Promise.resolve(answer).then(
+              (allowed) => { pending = false; return allowed === true; },
+              () => { pending = false; return false; },
+            );
+          }
+          pending = false;
+          return answer === true;
+        }
+        return leaveGuardConfirm(warning, confirm);
+      }
+
+      return { register, install, notice, request };
+    }
+
+    /** The sentence a platform confirm shows when no in-app dialog is mounted. */
+    function leaveGuardConfirmText(warning = {}) {
+      const title = warning.title || '当前页面还有没保存的修改。';
+      const detail = warning.detail || '离开会丢掉这些修改。';
+      const hint = warning.hint || '想保留这些修改，请先留在当前页面保存。';
+      const keep = warning.keepLabel || '继续编辑';
+      const leave = warning.leaveLabel || '放弃修改并离开';
+      return `${title}\n\n${detail}\n\n${hint}\n\n「确定」：${leave}；「取消」：${keep}。`;
+    }
+
+    /** A missing or throwing confirm is never read as "yes". */
+    function leaveGuardConfirm(warning, confirm) {
+      if (typeof confirm !== 'function') return false;
+      try { return confirm(leaveGuardConfirmText(warning)) === true; } catch (_) { return false; }
+    }
+
+    const leaveGuards = createLeaveGuardRegistry();
+    /** The narrow face a capability page gets; it cannot install its own prompt. */
+    const pageLeaveGuard = Object.freeze({ register: leaveGuards.register });
+
+    function platformConfirm() {
+      return typeof window !== 'undefined' && typeof window.confirm === 'function'
+        ? window.confirm.bind(window)
+        : undefined;
+    }
+
+    /**
+     * Run one route change unless a page refuses it. An asynchronous prompt
+     * defers the commit instead of navigating first and asking afterwards.
+     */
+    function afterLeave(commit) {
+      const answer = leaveGuards.request(platformConfirm());
+      if (answer === true) { commit(); return true; }
+      if (answer && typeof answer.then === 'function') {
+        answer.then((allowed) => { if (allowed === true) commit(); });
+        return false;
+      }
+      return false;
+    }
+
+    /**
+     * True when a navigation names the route already on screen, so nothing the
+     * page holds can be replaced. The guard exists for a replaced page; asking
+     * here would make an inert click look destructive.
+     */
+    function sameRouteTarget(state, page, capabilityPage, studioItem = null) {
+      if (!state || state.page !== page) return false;
+      if ((state.capabilityPage || null) !== (capabilityPage || null)) return false;
+      return (state.studioItem ?? null) === (studioItem ?? null);
+    }
+
     function navTo(page, capabilityPage, studioItem = null) {
-      // Persisted, not transient: a reload returns to the page the user left,
-      // which is also what re-reveals that page's capability group.
-      if (page === 'conversation') clearConversationPanel();
-      updateProduct({ page, studioItem, accountReturnRoute: null, capabilityPage: capabilityPage || null, mobileNavOpen: false, conversationPanelOpen: false });
+      if (sameRouteTarget(productState, page, capabilityPage, studioItem)) {
+        if (page === 'conversation') clearConversationPanel();
+        updateProduct({ accountReturnRoute: null, mobileNavOpen: false, conversationPanelOpen: false });
+        return true;
+      }
+      return afterLeave(() => {
+        // Persisted, not transient: a reload returns to the page the user left,
+        // which is also what re-reveals that page's capability group.
+        if (page === 'conversation') clearConversationPanel();
+        updateProduct({ page, studioItem, accountReturnRoute: null, capabilityPage: capabilityPage || null, mobileNavOpen: false, conversationPanelOpen: false });
+      });
     }
     function showConversation(sessionId) {
-      if (sessionId) services?.uiWorkspace?.openSession?.(sessionId);
-      // The conversation module shows the Conversation again rather than the
-      // official panel the user last had open inside it.
-      clearConversationPanel();
-      updateProduct({ page: 'conversation', accountReturnRoute: null, capabilityPage: null, mobileNavOpen: false, conversationPanelOpen: false });
+      return afterLeave(() => {
+        if (sessionId) services?.uiWorkspace?.openSession?.(sessionId);
+        // The conversation module shows the Conversation again rather than the
+        // official panel the user last had open inside it.
+        clearConversationPanel();
+        updateProduct({ page: 'conversation', accountReturnRoute: null, capabilityPage: null, mobileNavOpen: false, conversationPanelOpen: false });
+      });
     }
 
     const css = `
@@ -1205,9 +1340,15 @@ window.__ModuleLoader__.load({
       body[data-ds-dark-theme] .lwb-account-mode-mark { color:#8ce0d4; background:#21453f; }
       body[data-ds-dark-theme] .lwb-account-switch-button { border-color:#497f9f; color:#b6dfff; background:#23435a; }
       body[data-ds-dark-theme] .lwb-account-switch-button:hover { border-color:#73acd0; color:#e2f3ff; background:#2c536c; }
+      .lwb-leave-backdrop { position:fixed; z-index:130; inset:0; background:rgba(24,39,56,.28); }
+      .lwb-leave-dialog { position:fixed; z-index:131; top:50%; left:50%; box-sizing:border-box; width:min(480px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow-y:auto; padding:20px; border:1px solid var(--lwb-line-strong); border-radius:12px; background:var(--lwb-surface); color:var(--lwb-ink); box-shadow:var(--lwb-shadow-float); transform:translate(-50%,-50%); outline:0; }
+      .lwb-leave-dialog h2 { margin:0 0 10px; font-size:var(--lwb-text-section,17px); }
+      .lwb-leave-dialog p { margin:0 0 8px; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.6; }
+      .lwb-leave-dialog .lwb-leave-hint { color:var(--lwb-ink); }
+      .lwb-leave-dialog .lwb-row-actions { flex-wrap:wrap; justify-content:flex-end; margin-top:14px; }
       .lwb-modal-backdrop { position:fixed; z-index:20; inset:0; display:grid; place-items:center; padding:24px; background:rgba(27,39,53,.28); pointer-events:auto; } .lwb-pack-drawer-backdrop { position:fixed; z-index:20; inset:0; display:flex; justify-content:flex-end; background:rgba(27,39,53,.28); pointer-events:auto; } .lwb-pack-detail { width:min(560px,100%); max-height:min(720px,calc(100vh - 48px)); overflow:auto; padding:21px; } .lwb-pack-drawer { width:min(510px,100%); height:100%; max-height:none; padding:24px; border-radius:0; box-shadow:-12px 0 32px rgba(20,34,49,.13); } .lwb-pack-detail-head { display:flex; align-items:flex-start; justify-content:space-between; gap:15px; margin-bottom:17px; } .lwb-pack-detail-head h2 { margin:0; font-size:var(--lwb-text-heading,20px); } .lwb-pack-detail-head p { margin:5px 0 0; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); } .lwb-detail-close { width:30px; height:30px; border:1px solid #d7e0e9; border-radius:6px; color:#647487; background:#fff; cursor:pointer; } .lwb-detail-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin-bottom:17px; } .lwb-detail-fact { padding:12px; border:1px solid #e5e9ee; border-radius:6px; background:#fbfcfd; } .lwb-detail-fact small { display:block; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); } .lwb-detail-fact strong { display:block; margin-top:5px; color:#334456; font-size:var(--lwb-text-base,14px); } .lwb-detail-section { padding:14px 0; border-top:1px solid var(--lwb-line); } .lwb-detail-section h3 { margin:0 0 10px; color:#5d6d7d; font-size:var(--lwb-text-sm,13px); letter-spacing:.04em; } .lwb-detail-menu { display:grid; gap:7px; } .lwb-detail-menu-row { display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid #e7ebef; border-radius:6px; color:#4d5e6f; background:#fff; font-size:var(--lwb-text-sm,13px); } .lwb-detail-menu-row b { color:var(--lwb-blue); font-size:var(--lwb-text-md,15px); } .lwb-workflow-list { display:grid; gap:7px; padding:0; margin:0; list-style:none; } .lwb-workflow-list li { display:flex; gap:8px; align-items:flex-start; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); line-height:1.5; } .lwb-workflow-list i { color:var(--lwb-blue); font-style:normal; }
       .lwb-mobile-nav-trigger,.lwb-mobile-conversation-trigger,.lwb-mobile-nav-backdrop { display:none; }
-      @media (max-width:680px) { :root { --lwb-sidebar-width:0px !important; } .lwb-sidebar { position:fixed; z-index:80; top:0; bottom:0; left:0; width:248px; transform:translateX(-105%); transition:transform .18s ease; box-shadow:10px 0 30px rgba(24,39,56,.18); } .lwb-sidebar[data-mobile-open="true"] { transform:translateX(0); } .lwb-conversation-overlay,.lwb-overlay { inset:0; } .lwb-conversation-pane { position:fixed; z-index:60; top:0; bottom:0; left:0; transform:translateX(-105%); transition:transform .18s ease; box-shadow:8px 0 26px rgba(24,39,56,.18); } .lwb-conversation-overlay[data-open="true"] .lwb-conversation-pane { transform:translateX(0); } .lwb-conversation-pane-head { padding-left:var(--dsh-sidebar-inline-padding); } .lwb-conversation-backdrop { position:fixed; z-index:55; inset:0; border:0; background:rgba(24,39,56,.24); } .lwb-conversation-overlay[data-open="true"] .lwb-conversation-backdrop,.lwb-conversation-close { display:block; } .lwb-mobile-nav-trigger,.lwb-mobile-conversation-trigger { position:fixed; z-index:70; top:13px; display:grid; width:32px; height:32px; place-items:center; border:1px solid var(--lwb-line-strong); border-radius:var(--lwb-radius-sm); color:var(--lwb-muted); background:var(--lwb-surface); cursor:pointer; } .lwb-mobile-nav-trigger { left:12px; } .lwb-mobile-conversation-trigger { left:52px; } .lwb-mobile-nav-backdrop { position:fixed; z-index:75; inset:0; border:0; background:rgba(24,39,56,.24); } .lwb-overlay-head { padding-left:96px; } .lwb-page { padding:24px 16px 40px; } .lwb-page-intro,.lwb-setting-row { display:block; } .lwb-page-intro .lwb-row-actions { margin-top:14px; } .lwb-market-controls { grid-template-columns:1fr; } .lwb-pack-drawer { width:min(100%,430px); padding:20px; } }
+      @media (max-width:680px) { :root { --lwb-sidebar-width:0px !important; } .lwb-sidebar { position:fixed; z-index:80; top:0; bottom:0; left:0; width:248px; transform:translateX(-105%); visibility:hidden; pointer-events:none; transition:transform .18s ease,visibility 0s linear .18s; box-shadow:10px 0 30px rgba(24,39,56,.18); } .lwb-sidebar[data-mobile-open="true"] { transform:translateX(0); visibility:visible; pointer-events:auto; transition:transform .18s ease; } .lwb-conversation-overlay,.lwb-overlay { inset:0; } .lwb-conversation-pane { position:fixed; z-index:60; top:0; bottom:0; left:0; transform:translateX(-105%); transition:transform .18s ease; box-shadow:8px 0 26px rgba(24,39,56,.18); } .lwb-conversation-overlay[data-open="true"] .lwb-conversation-pane { transform:translateX(0); } .lwb-conversation-pane-head { padding-left:var(--dsh-sidebar-inline-padding); } .lwb-conversation-backdrop { position:fixed; z-index:55; inset:0; border:0; background:rgba(24,39,56,.24); } .lwb-conversation-overlay[data-open="true"] .lwb-conversation-backdrop,.lwb-conversation-close { display:block; } .lwb-mobile-nav-trigger,.lwb-mobile-conversation-trigger { position:fixed; z-index:70; top:13px; display:grid; width:32px; height:32px; place-items:center; border:1px solid var(--lwb-line-strong); border-radius:var(--lwb-radius-sm); color:var(--lwb-muted); background:var(--lwb-surface); cursor:pointer; } .lwb-mobile-nav-trigger { left:12px; } .lwb-mobile-conversation-trigger { left:52px; } .lwb-mobile-nav-backdrop { position:fixed; z-index:75; inset:0; border:0; background:rgba(24,39,56,.24); } .lwb-overlay-head { padding-left:96px; } .lwb-page { padding:24px 16px 40px; } .lwb-page-intro,.lwb-setting-row { display:block; } .lwb-page-intro .lwb-row-actions { margin-top:14px; } .lwb-market-controls { grid-template-columns:1fr; } .lwb-pack-drawer { width:min(100%,430px); padding:20px; } }
       .lwb-dsh-settings-launcher { flex:0 0 auto; } .lwb-dsh-settings-launcher button[aria-haspopup="dialog"] { display:flex; min-height:32px; align-items:center; padding:0 11px; border:1px solid #b9d1e8; border-radius:5px; color:#245f9b; background:#f7fbff; font:inherit; cursor:pointer; } .lwb-dsh-settings-launcher button[aria-haspopup="dialog"]:hover { color:#174b7d; border-color:#8cb5dc; background:#edf6ff; } .lwb-dsh-settings-trigger { display:flex; align-items:center; gap:7px; font-size:var(--lwb-text-base,14px); font-weight:700; } body[data-ds-dark-theme] .lwb-dsh-settings-launcher button[aria-haspopup="dialog"] { border-color:#405b74; color:#9ecbff; background:#1d344a; } body[data-ds-dark-theme] .lwb-dsh-settings-launcher button[aria-haspopup="dialog"]:hover { color:#d2e8ff; background:#253f58; }
 
       /* Product controls share readable type and keyboard states; native settings owns its panel. */
@@ -2583,6 +2724,10 @@ window.__ModuleLoader__.load({
       const update = useLwbUpdate();
       const [updatePanel, setUpdatePanel] = React.useState(false);
       const [mobile, setMobile] = React.useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 680px)').matches);
+      /** What opened the drawer, so closing it can hand focus back. */
+      const navOpener = React.useRef(null);
+      /** The drawer's own close control; opening moves focus here. */
+      const navClose = React.useRef(null);
       // Read once per mount: null means no recorded preference yet, so the
       // first-run reveal rules below still apply. An empty set is a real answer.
       const navPreference = React.useRef(readNavPreference());
@@ -2612,6 +2757,36 @@ window.__ModuleLoader__.load({
         query.addEventListener?.('change', update);
         return () => query.removeEventListener?.('change', update);
       }, []);
+      // A narrow frame keeps the host's own column inert and slid off-canvas, so
+      // the drawer leaves it and lives on the body while narrow. Focus follows:
+      // opening moves into the drawer's close control, closing returns to what
+      // opened it, and Escape closes the drawer unless a dialog above already
+      // claimed the key.
+      React.useEffect(() => {
+        if (!mobile || !state.mobileNavOpen) return undefined;
+        const view = typeof document === 'undefined' ? undefined : document;
+        if (!view) return undefined;
+        navOpener.current = view.activeElement;
+        navClose.current?.focus?.();
+        // Captured, so the drawer answers before the side assistant's document
+        // listener: one Escape closes the drawer, not both surfaces. A dialog
+        // above the drawer keeps the key instead.
+        const onKeyDown = (event) => {
+          if (!drawerEscape(event)) return;
+          if (view.querySelector('[data-lwb-leave-guard], .lwb-overlay [aria-modal="true"], dialog[open]')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          updateProduct({ mobileNavOpen: false }, false);
+        };
+        view.addEventListener('keydown', onKeyDown, true);
+        return () => {
+          view.removeEventListener('keydown', onKeyDown, true);
+          const opener = navOpener.current;
+          navOpener.current = null;
+          if (opener?.isConnected && opener !== view.body && !opener.closest?.('.lwb-sidebar')) opener.focus?.();
+          else view.querySelector('.lwb-mobile-nav-trigger')?.focus?.();
+        };
+      }, [mobile, state.mobileNavOpen]);
       React.useEffect(() => {
         if (!navReady.current) return;
         navPreference.current = expandedPacks;
@@ -2701,7 +2876,15 @@ window.__ModuleLoader__.load({
       // by the frame's published leading clearance so page titles clear the
       // traffic lights while the column is hidden.
       const desktopCollapsed = sidebarCollapsed && width === 0;
-      return h('aside', { className: 'lwb-sidebar', 'data-collapsed': sidebarCollapsed ? 'true' : 'false', 'data-mobile-open': state.mobileNavOpen ? 'true' : 'false', 'aria-label': copy.workbenchFeatures },
+      // A narrow frame collapses and hides its own column, so the drawer leaves
+      // that inert ancestor for the body while narrow. It is one element, not a
+      // second copy: closing keeps it in place, inert and unfocusable, and the
+      // same stylesheet decides whether it is on-screen.
+      const sidebar = h('aside', {
+        className: 'lwb-sidebar', 'data-collapsed': sidebarCollapsed ? 'true' : 'false',
+        'data-mobile-open': state.mobileNavOpen ? 'true' : 'false', 'aria-label': copy.workbenchFeatures,
+        inert: mobile && !state.mobileNavOpen ? true : undefined,
+      },
         // LWB owns this column, so its window chrome row is LWB's to mark: a
         // marked row is the only thing the darwin `-webkit-app-region: drag`
         // rule in ui-web base.css accepts, and the sidebar package that used to
@@ -2714,7 +2897,7 @@ window.__ModuleLoader__.load({
           ),
           wide ? button('lwb-collapse', h(IconChevronLeftOutlineRegular, { size: 18 }),
             () => mobile ? updateProduct({ mobileNavOpen: false }) : services?.layout?.toggleSidebar?.(),
-            { 'aria-label': mobile ? copy.closeNavigation : copy.collapseSidebar, title: mobile ? copy.closeNavigation : copy.collapseSidebar })
+            { ref: mobile ? navClose : undefined, 'aria-label': mobile ? copy.closeNavigation : copy.collapseSidebar, title: mobile ? copy.closeNavigation : copy.collapseSidebar })
             : h(LwbSidebarExpand),
         ),
         h('nav', { className: 'lwb-nav-group', 'aria-label': copy.workbenchFeatures },
@@ -2746,6 +2929,7 @@ window.__ModuleLoader__.load({
         flyoutPack && h(LwbPackFlyout, { key: flyoutPack.id, pack: flyoutPack, anchor: flyout.anchor, state, onClose: closeFlyout }),
         desktopCollapsed && createPortal(h(LwbSidebarExpand, { className: 'lwb-desktop-expand' }), document.body),
       );
+      return mobile ? createPortal(sidebar, document.body) : sidebar;
     }
 
     async function packOperation(method, request) {
@@ -5602,7 +5786,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function CapabilityPage({ renderConversation, focusSession, onWorkItemChange, sideChat }) {
+    function CapabilityPage({ renderConversation, focusSession, onWorkItemChange, sideChat, leaveGuard }) {
       const state = useProduct();
       const copy = useLwbCopy();
       const catalog = usePackCatalog();
@@ -5621,6 +5805,7 @@ window.__ModuleLoader__.load({
         studioItem: state.studioItem,
         onWorkItemChange,
         sideChat,
+        leaveGuard,
         StudioNext,
         openStudio: () => navTo('studio'),
         lwbAccount: lwbAccountFacade,
@@ -6359,6 +6544,24 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * The side assistant closes on its own Escape only. A dialog above it has
+     * already consumed the key when it reaches this document listener, so that
+     * press must not collapse the assistant as a side effect.
+     */
+    function sideChatEscape(event) {
+      if (!event || event.defaultPrevented) return false;
+      return event.key === 'Escape' || event.key === 'Esc';
+    }
+
+    /**
+     * The mobile navigation drawer yields the same way: a dialog above it has
+     * already consumed the press, so that Escape closes only the dialog.
+     */
+    function drawerEscape(event) {
+      return sideChatEscape(event);
+    }
+
     function SideChatPanel({ pack, menu, workItem, workRef, selection, contentRef, onAssistantAnswer, renderSlot, renderFactorySlot, SessionProvider }) {
       const sessions = useObservable(services?.sessions?.list, undefined);
       const workspaces = useObservable(services?.workspaces?.list, undefined);
@@ -6434,7 +6637,7 @@ window.__ModuleLoader__.load({
         const view = typeof document === 'undefined' ? undefined : document;
         if (!open || typeof view?.addEventListener !== 'function') return undefined;
         const onKeyDown = event => {
-          if (event?.key !== 'Escape' && event?.key !== 'Esc') return;
+          if (!sideChatEscape(event)) return;
           if (typeof event.preventDefault === 'function') event.preventDefault();
           setOpen(false);
         };
@@ -6780,10 +6983,49 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * The host's own leave question. Focus, Tab, Escape and the single-dialog
+     * rule come from `useDialog`; the copy comes from the page that would lose
+     * input, so the shell never has to guess what "save" means there.
+     */
+    function LeaveGuardDialog({ dialog }) {
+      const { request, resolve, panelProps } = dialog;
+      return h(React.Fragment, null,
+        h('div', { className: 'lwb-leave-backdrop', 'aria-hidden': true }),
+        h('div', {
+          className: 'lwb-leave-dialog', 'aria-label': request.title, 'data-lwb-leave-guard': 'true', ...panelProps,
+        },
+        h('h2', null, request.title || '还有没保存的输入'),
+        h('p', null, request.detail || '离开会丢掉这些输入。'),
+        request.hint ? h('p', { className: 'lwb-leave-hint' }, request.hint) : null,
+        h('div', { className: 'lwb-row-actions' },
+          h('button', {
+            className: 'lwb-plain-button', type: 'button', 'data-leave-keep': 'true',
+            onClick: () => resolve(false),
+          }, request.keepLabel || '继续编辑'),
+          h('button', {
+            className: 'lwb-danger-button', type: 'button', 'data-leave-confirm': 'true',
+            onClick: () => resolve(true),
+          }, request.leaveLabel || '放弃修改并离开'))));
+    }
+
     function WorkbenchOverlay({ renderSlot, renderFactorySlot, SessionProvider, useSessions, useWorkspaces }) {
       const state = useProduct();
       const copy = useLwbCopy();
       const catalog = usePackCatalog();
+      // The host dialog is mounted for every route, so a page can ask its
+      // question while it is still on screen and the commit is deferred.
+      const leaveDialog = useDialog();
+      React.useEffect(
+        () => leaveGuards.install((warning) => leaveDialog.confirm(warning)),
+        [leaveDialog.confirm],
+      );
+      // The leave question outranks every page surface, including a navigation
+      // drawer portalled to the body. The shell overlay layer is its own
+      // stacking context, so the dialog leaves it too and keeps its own layer.
+      const leaveQuestion = leaveDialog.request
+        ? createPortal(h(LeaveGuardDialog, { dialog: leaveDialog }), document.body)
+        : null;
       const selected = state.page === 'capability' ? capabilityAtRoute(catalog.packs, state.capabilityPage) : undefined;
       const chrome = pageChrome(state.page, selected, copy);
       // The work-page reference exists on every overlay page so hook order can
@@ -6837,7 +7079,7 @@ window.__ModuleLoader__.load({
         consumeAssistantAnswer,
         verifyAssistantAnswer,
       }), [reportSelection, assistantAnswer, consumeAssistantAnswer, verifyAssistantAnswer]);
-      if (state.page === 'conversation') return h(React.Fragment, null, h(MobileNavToggle), h(ConversationOverlay, { renderSlot, useSessions, useWorkspaces }), h(ConversationMaterialEditor));
+      if (state.page === 'conversation') return h(React.Fragment, null, h(MobileNavToggle), h(ConversationOverlay, { renderSlot, useSessions, useWorkspaces }), h(ConversationMaterialEditor), leaveQuestion);
       // Pack pages live inside this overlay, so a Session shown there is rendered
       // by the pack page itself. Focusing one of those Sessions is what makes the
       // frame's own right Sidebar (and the rest of the official current-Session
@@ -6848,7 +7090,7 @@ window.__ModuleLoader__.load({
       // says a run's process is read-only and where to change it.
       const renderConversation = ({ sessionId, readOnly = false, notice }) => h(EmbeddedConversationHost, { sessionId, readOnly, readOnlyNotice: notice, SessionProvider, renderFactorySlot, renderSlot });
       const body = h(React.Fragment, null,
-        (state.page === 'capability' || (state.page === 'settings' && state.accountReturnRoute)) && h('div', { key: 'capability', hidden: state.page !== 'capability', style: state.page !== 'capability' ? { display: 'none' } : undefined }, h(CapabilityPage, { renderConversation, focusSession, onWorkItemChange: reportWorkItem, sideChat: packSideChat })),
+        (state.page === 'capability' || (state.page === 'settings' && state.accountReturnRoute)) && h('div', { key: 'capability', hidden: state.page !== 'capability', style: state.page !== 'capability' ? { display: 'none' } : undefined }, h(CapabilityPage, { renderConversation, focusSession, onWorkItemChange: reportWorkItem, sideChat: packSideChat, leaveGuard: pageLeaveGuard })),
         state.page === 'studio' ? h(StudioHome, { key: 'studio' }) : state.page === 'packs' ? h(PacksPage, { key: 'packs' }) : state.page === 'settings' ? h(SettingsPage, { key: 'settings', renderSlot }) : null);
       // The professional page is built once and handed to the side-assistant
       // wrapper as its child. Collapsing the assistant only hides the aside;
@@ -6873,7 +7115,7 @@ window.__ModuleLoader__.load({
             }, page)
             : page,
         ),
-      ));
+      ), leaveQuestion);
     }
 
     /**
@@ -7109,6 +7351,19 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Escape belongs to the dialog that is on top. Consumed here — default
+     * prevented and no longer bubbling — one press cannot also close a page
+     * surface beneath it, such as the side assistant's own Escape listener.
+     */
+    function consumeDialogEscape(event, resolve) {
+      if (!event || event.key !== 'Escape') return false;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      if (typeof event.stopPropagation === 'function') event.stopPropagation();
+      resolve(false);
+      return true;
+    }
+
+    /**
      * Modal behaviour for a pack's own dialog.
      *
      * @returns `confirm(options)` answering a promise, the current `request`, a
@@ -7145,7 +7400,7 @@ window.__ModuleLoader__.load({
       }, [request])
 
       const onKeyDown = React.useCallback(event => {
-        if (event.key === 'Escape') { event.preventDefault(); resolve(false); return }
+        if (consumeDialogEscape(event, resolve)) return
         if (event.key !== 'Tab') return
         if (cycleFocus(panel.current, event.shiftKey)) event.preventDefault()
       }, [resolve])

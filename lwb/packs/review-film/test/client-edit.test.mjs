@@ -446,7 +446,8 @@ test('impact rows stay honest about missing voice and unknown duration', () => {
   assert.equal(voice.tone, 'orange')
   assert.match(rows.find((row) => row.key === 'reuse').value, /预计可复用/u)
   assert.match(rows.find((row) => row.key === 'reuse').value, /出片时核对缓存/u)
-  assert.match(rows.find((row) => row.key === 'reuse').value, /幅度未知/u)
+  assert.match(rows.find((row) => row.key === 'reuse').value, /无法估算/u)
+  assert.doesNotMatch(rows.find((row) => row.key === 'reuse').value, /提前|推迟|顺移/u)
   assert.match(rows.find((row) => row.key === 'delta').value, /未知/u)
   assert.match(rows.find((row) => row.key === 'number').value, /核对来源/u)
   assert.doesNotMatch(rows.find((row) => row.key === 'number').value, /有变化/u)
@@ -458,9 +459,114 @@ test('impact rows stay honest about missing voice and unknown duration', () => {
   })
   assert.match(known.find((row) => row.key === 'voice').value, /新 WAV/u)
   assert.match(known.find((row) => row.key === 'reuse').value, /没有可复用章节/u)
-  assert.match(known.find((row) => row.key === 'reuse').value, /后续章节时间顺移/u)
+  assert.match(known.find((row) => row.key === 'reuse').value, /后续章节预计推迟 0\.40 秒/u)
   assert.equal(known.find((row) => row.key === 'delta').value, '+0.40 秒')
   assert.equal(known.find((row) => row.key === 'number').value, '无变化')
+})
+
+test('impact copy separates a voice swap from a text change and names later-chapter movement', () => {
+  const plan3 = {
+    chapters: [
+      { index: 0, name: '开场' },
+      { index: 1, name: '实测' },
+      { index: 2, name: '收束' },
+    ],
+  }
+  const swap = candidate({
+    chapterIndex: 1,
+    before: { text: '同一句。' },
+    after: { text: '同一句。' },
+    impact: {
+      voice: 'replaced', subtitle: true, shots: [6], reuseChapters: ['开场', '收束'],
+      deltaSec: -0.8, numberReview: false,
+    },
+  })
+  const swapRows = helpers.editImpactRows(swap.impact, swap, plan3)
+  const swapVoice = swapRows.find((row) => row.key === 'voice').value
+  assert.match(swapVoice, /预览使用新录音/u)
+  assert.match(swapVoice, /采纳后替换原声/u)
+  assert.match(swapVoice, /请核对/u)
+  assert.doesNotMatch(swapVoice, /确认补配|需要补配/u)
+  const swapSubtitle = swapRows.find((row) => row.key === 'subtitle').value
+  assert.match(swapSubtitle, /文字不变/u)
+  assert.match(swapSubtitle, /时间按新录音调整/u)
+  assert.doesNotMatch(swapSubtitle, /新文字/u)
+  const swapReuse = swapRows.find((row) => row.key === 'reuse').value
+  assert.match(swapReuse, /预计可复用（开场、收束）/u)
+  assert.match(swapReuse, /后续章节预计提前 0\.80 秒/u)
+  assert.doesNotMatch(swapReuse, /顺移/u)
+  assert.equal(swapRows.find((row) => row.key === 'delta').value, '-0.80 秒')
+
+  // A WAV with the same duration moves nothing; say so instead of "顺移".
+  const equalSwap = candidate({
+    chapterIndex: 1,
+    before: { text: '同一句。' },
+    after: { text: '同一句。' },
+    impact: { ...swap.impact, deltaSec: 0 },
+  })
+  const equalRows = helpers.editImpactRows(equalSwap.impact, equalSwap, plan3)
+  assert.equal(equalRows.find((row) => row.key === 'subtitle').value, '文字不变；时间不变')
+  assert.match(equalRows.find((row) => row.key === 'reuse').value, /后续章节时间不变/u)
+  assert.doesNotMatch(equalRows.find((row) => row.key === 'reuse').value, /提前|推迟|顺移/u)
+
+  // The last chapter has no later chapter to move; do not promise one.
+  const last = candidate({
+    chapterIndex: 2,
+    before: { text: '同一句。' },
+    after: { text: '同一句。' },
+    impact: { ...swap.impact, reuseChapters: ['开场', '实测'] },
+  })
+  const lastReuse = helpers.editImpactRows(last.impact, last, plan3)
+    .find((row) => row.key === 'reuse').value
+  assert.match(lastReuse, /预计可复用（开场、实测）/u)
+  assert.doesNotMatch(lastReuse, /后续章节|提前|推迟|顺移/u)
+
+  // A real rewrite keeps the normal subtitle warning and a positive shift.
+  const rewritten = candidate({
+    chapterIndex: 0,
+    before: { text: '旧句。' },
+    after: { text: '新句。' },
+    impact: {
+      voice: 'replaced', subtitle: true, shots: [2], reuseChapters: ['实测', '收束'],
+      deltaSec: 1.25, numberReview: true,
+    },
+  })
+  const rewrittenRows = helpers.editImpactRows(rewritten.impact, rewritten, plan3)
+  assert.match(rewrittenRows.find((row) => row.key === 'subtitle').value, /会随新文字更新/u)
+  assert.match(rewrittenRows.find((row) => row.key === 'reuse').value, /后续章节预计推迟 1\.25 秒/u)
+
+  // Unknown duration names no amount; a missing voice still says "占位".
+  const missingVoice = candidate({
+    chapterIndex: 1,
+    before: { text: '旧句。' },
+    after: { text: '新句。' },
+    impact: {
+      voice: 'missing', subtitle: true, shots: [], reuseChapters: ['开场', '收束'],
+      deltaSec: null, numberReview: false,
+    },
+  })
+  const missingRows = helpers.editImpactRows(missingVoice.impact, missingVoice, plan3)
+  assert.match(missingRows.find((row) => row.key === 'voice').value, /静音占位/u)
+  assert.match(missingRows.find((row) => row.key === 'subtitle').value, /会随新文字更新/u)
+  assert.match(missingRows.find((row) => row.key === 'reuse').value, /缺配音，后续章节时间暂无法估算/u)
+  assert.doesNotMatch(missingRows.find((row) => row.key === 'reuse').value, /提前|推迟|顺移/u)
+  assert.match(missingRows.find((row) => row.key === 'delta').value, /未知/u)
+
+  // A timing-only edit with unchanged text must not claim the words changed.
+  const timingOnly = candidate({
+    chapterIndex: 1,
+    before: { text: '同一句。', off: -0.5 },
+    after: { text: '同一句。', off: -0.3 },
+    impact: {
+      voice: 'unchanged', subtitle: false, shots: [3], reuseChapters: ['开场', '收束'],
+      deltaSec: 0, numberReview: false,
+    },
+  })
+  const timingRows = helpers.editImpactRows(timingOnly.impact, timingOnly, plan3)
+  assert.equal(timingRows.find((row) => row.key === 'subtitle').value, '文字不变')
+  assert.doesNotMatch(timingRows.find((row) => row.key === 'subtitle').value, /新文字/u)
+  assert.match(timingRows.find((row) => row.key === 'reuse').value, /后续章节时间不变/u)
+  assert.equal(timingRows.find((row) => row.key === 'delta').value, '0.00 秒')
 })
 
 test('preview and apply language never lets old audio stand in for a new line', () => {
