@@ -1,48 +1,42 @@
 # 下一轮真实平台与模型验证清单
 
-截至 2026-12-18 01:20。用户明确授权：不真实发布视频，其余继续开发与验收；不再逐项请求用户确认。详见 [acceptance.md](acceptance.md) 的最新「最终形态收口」小节。
+截至 2026-12-18 11:10。用户明确边界：**真实发布与 M8 暂缓**；等产品真的做出了视频、真的决定发布时，再走真实发布；M8 等产品真的可用后再做。当前没有真实公开投稿、扣费或生产发布。
 
-## 已在本轮验证
+## 本轮已完成 / 复验
 
-- LWB 账号已登录；第一次复盘（抖音 215/215 条）、首次体检报告、内容映射自动生成。
-- B站 L0（62/62）与 L1（62 条详情）采集；合并契约映射 277 行（抖音 215 + B站 62）。
-- 六平台只读身份、六平台提交前守卫（真实只读干跑）；抖音/小红书/快手真实预演与 B站合成预演，全部停在提交前、未发布。
-- 视频号 / YouTube `verifyOnly` 与合成 receipt 的 `recheckReceipt` 端到端（旧逻辑）在 00:14 通过；真实 DeepSeek 会话（list+inspect）与 `studioSuggest`。
-- M4 窗口/歧义保护（`8be1410`、`05ee9e5`）；M5 交接冻结与派生封面（`225e019`、`66e2694`）；M6 逐句事实回查（`740faba`）；M7 应用已确认回执/派生反馈（`37eb7d3`）。
-- 全量测试 1,900 项通过（439 + 1,461）、`check-syntax` 479 files、`test:integration` 通过；M3 交接 pending/idempotency 与 M6 AI 语义选镜建议已加（`6e3d926`）；语义选镜已用真实 LWB 场景模型生成 2 镜建议（未采用）。
+- **视频号 / YouTube 窗口复查**：用户恢复登录和网络后，两平台只读 `checkIdentity` 均 `verified`；真实 `verifyOnly` 的 fresh 窗口命中 `title-window`、stale 窗口判 `title-stale`/`unverified`；真实 UI 点「重新查平台」：视频号保守 `submitted`、YouTube `published`，两平台 runs 8→8、`possibleSubmission` 保持、未进入上传/投稿页。
+- **M7 闭环**：报告与 `facts.json` 消费已应用回执反馈；一对多/切片地图与精确匹配确认进入 UI；277 行真实映射只读副本 + 合成回执完成「确认→应用→重新生成→反馈卡」真实浏览器闭环；`内容映射.csv` 未改；旧模板自动安全升级（4 upgraded + 2 added）验证通过。
+- **已知缺陷**：首次单快照下 `overview` / `douyin` / `bili` / `topics` 与周更/对标空态均可生成并显示不可得；277 行副本六类报告通过自检。
+- **M6**：自动录屏（本机 loopback 页面视口，CDP → H.264）；7 章 124 句 96 镜合成全长复验出片/验收通过（123.33s，fake 配音），二次出片 35.9s；语义建议采用/忽略真实浏览器点击通过。
+- **M3**：工作室 AI 策划费用确认/单次授权（模拟点）；五层长期偏好；跨阶段后台计划及重启恢复；隔离真实 Host + Chrome + 本地 mock 模型验收通过。
+- **验证**：`npm test` 1,950 项全部通过（0 fail / 0 skip，带 Chrome 渲染环境）；`npm run test:integration` 通过；七包 28 主菜单×2 宽度 56 次页面巡检无 pageerror、无横向溢出。
 
 ## 仍需完成 / 复验
 
-1. **视频号 / YouTube 登录态**：00:56 之后两平台回到登录页（`login_required`），本轮新增的窗口/歧义逻辑尚需重新登录后真实复验；视频号/YouTube 复查 UI 点击也未走。
-2. **真实提交与换号阻断、提交后全链路**：受“不真实发布”约束未验证；六平台生产投递也未验证。不能把预演/只读结果当作真实提交验收。
-3. **M7**：应用反馈只在单测（54 项 account-review）通过；没有真实发布回执，未走浏览器 UI 点击，报告/统计尚未消费 `receipt-feedback.json`；一对多/切片地图仍未重建。
-4. **M6**：逐句事实回查与 AI 语义选镜建议已做；语义选镜已用真实 LWB 场景模型验证（2 镜建议，未采用）；自动录屏、全长真实制片复验、语义建议 UI 采用/忽略的点击仍未完成。
-5. **M3**：交接 pending/idempotency 恢复已做并有测试；成本授权、长期偏好分层、真正跨阶段的后台计划仍未完成。
-6. **M8**：Windows、Intel、旧库迁移、正式签名发行未完成。
-7. **高级报告**：仅有首次单快照数据时强制 `overview` / `bili` 报告，Python 报 `_MULT` 为 None 或空 median 错误；首次体检主路径不受影响。
-8. **真实模型**：真实会话与策划各一次通过；多轮、全部场景、费用统计未覆盖。
+1. **真实发布（暂缓）**：真实提交、提交时换号线上阻断、提交后全链路、六平台生产投递。需要用户真实发布时再授权，不能用预演/只读结果代替。
+2. **M8（暂缓）**：Windows、Intel、旧库迁移、正式签名发行。
+3. **真实回执与真实项目**：目前没有真实发布回执；M7 消费/应用是 277 行真实映射副本 + 合成回执。真实回执产生后，需在真实项目上再走确认→应用→重新生成并确认回执状态与报告一致。
+4. **M6 真实条件**：全长是合成夹具 + fake 正弦 WAV，不是真实 580 秒资料片或真实 LWB TTS；语义建议采用/忽略的 UI 点击已验，但该次建议由 `parseSemanticAnswer` 生成（真实 LWB 模型仅此前验证过生成 2 镜建议）。自动录屏仅支持本机页面视口，不含登录态、系统声音或桌面；亮底页面可能被字幕对比度检查拦下。
+5. **M3 边界**：成本门只覆盖工作室 `studioSuggest`，口播写稿/配音/媒体、测评制片、发布适配等包内模型或付费入口未接通用成本门；「已确认平台稿」层有解析/API 但未从发布包实际读取；平台登录自动检查缺 host seam（固定 unknown 并阻断）；无系统通知，计划依赖工作台运行。
+6. **真实模型**：真实 DeepSeek 会话已验证自然提示下 list→inspect；prepare_draft 成功路径仍主要是脚本化模型会话。多轮、全部场景与费用统计仍未覆盖；本轮 M3 费用是模拟点，不是实际账单/用量。
+7. **真实桌面包**：01:58 的预览构建未包含本轮代码；如要桌面实测需按发行流程重建/启动（本轮未重打包，用户要求暂缓 M8 发行）。真实复盘工作区仍需下次加载 pack 时触发模板自动升级；若用户改过模板文件会列 conflict。
 
 ## 当前验证命令
 
 ```sh
-# 全量单测 + 语法 + 资料/包检查（约 1,839 项；media 测试在并行负载下偶发时序波动）
-npm test
+export PATH="$HOME/.nvm/versions/node/v24.22.3/bin:$PATH"
+export LWB_REMOTION_BROWSER_EXECUTABLE='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
-# 真实 Host 验收 + 真实 DSH 会话的脚本化模型工具验收
-npm run test:integration
-
-# 只跑真实会话工具验收（35 个工具；list / prepare_draft 成功 / inspect）
-npm run test:session
-
-# 默认 ego 档案的只读账号探测（只读，不提交）
-node .tooling/identity-real/probe.mjs wechat youtube
+npm test                       # 1,950 tests / 1,950 pass / 0 fail / 0 skipped
+npm run test:integration       # real Host 7 packs + scripted-model session smoke
+node lwb/upgrade/smoke.mjs     # 七包 load/unload/reload/restart + studio handoff
 ```
 
-验证记录见 [acceptance.md](acceptance.md) 与 [HANDOVER.md](HANDOVER.md)；回执对账的使用见 [receipt-reconciliation.md](receipt-reconciliation.md)。
+隔离实测脚本/日志（本机、不随 Git）：`.tooling/identity-real/window-e2e-ui.mjs`、`.tooling/m7-ui/ui.mjs`、`.tooling/m3-scratch/ui-check.mjs`、`.tooling/m6-ui/*`、`.tooling/m6-full/*`、`.tooling/scenarios-ui/sweep.mjs`。
 
 ## 不要做的事
 
-- 不在未明确授权时进行真实上传、公开投稿、扣费、覆盖旧库或改写 `内容映射.csv`。
-- 不把脚本化模型响应当成真实模型推理结果。
-- 不把 `submitted`（特别是抖音列表卡片）当作已公开；不把 `exact` 当作长期有效。
-- 不把只读探测成功扩大解释成六平台生产可用；也不要在文档写实际昵称、账号 ID、真实作品标题或链接。
+- 未明确授权时，不进行真实上传、公开投稿、扣费、覆盖旧库或改写 `内容映射.csv`。
+- 不把脚本化模型响应当成真实模型推理结果；不把模拟点当实际费用。
+- 不把 `submitted`（特别是抖音/视频号列表卡片）当作已公开；不把 `exact` 当作长期有效。
+- 不把只读探测/预演结果扩大成六平台生产可用；不在文档写实际昵称、账号 ID、真实作品标题或链接。

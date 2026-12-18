@@ -290,3 +290,53 @@
 - 测试：review-film 101 项通过（新增语义相关 21 项）；模型调用测试使用 fake `withAgent`/`session/event`。
 - **真实 LWB 语义选镜验证**：在 01:48 重建后的应用中，给新建 episode 保存 2 章 4 句短稿并上传合成 `sample.mp4`，点击「AI 语义选镜」。真实 `LWB 模型服务 · DeepSeek V4.1 Flash` 返回并通过校验后保存了 `storyboard.suggestion.json`：`source=model`、`status=suggested`、2 章 2 镜、1 条诊断、baseRevision 3；2 镜 confidence 均为 low。`storyboard.json` 保持 `{"shots": []}` 未变，建议未自动采用（采用/忽略按钮尚未在 UI 点击；屏幕随后锁定，UI 验收暂停）。这验证了真实模型 → 严格校验 → 建议文件 → 用户确认前的边界；自动录屏、全长真实制片复验仍未完成。
 - 依赖：review-film `peerDependencies` 增加 `@deepseek-ai/dsh-llm@0.2.2-rc.5`（与 auto-publish / spoken-video 一致），当前链接已准备；fresh checkout 需 `node scripts/prepare-pack-links.mjs`。
+
+---
+
+## 2026-12-18 本轮收口 · 窗口复查、M7、M6、M3 与全场景
+
+代码锚点：M7 `9ba9a45`、M6 `5d02e9c`、M3 `37ce33b`。用户明确：**真实发布与 M8 暂缓**；本轮没有真实公开投稿、上传、扣费，也没有做 Windows/Intel/旧库迁移/正式发行。全场景证据汇总见 [scenarios.md](scenarios.md)。
+
+### 视频号 / YouTube 窗口复查 · 真实登录态只读复验 · 2026-12-18 10:12–10:18
+
+用户恢复网络并重新登录视频号后，先做只读 `checkIdentity`：视频号 `verified`（`.account-info` 读到 1 个候选，约 4.4s）、YouTube `verified`（频道页读到 8 个候选与 `/channel/UC…` 稳定 ID，约 4.1s）。两台账号的页面探测均只打开后台；无上传、填表、提交或改价。
+
+- **窗口逻辑**：`verifyOnly` 分别用覆盖真实卡片日期的 fresh window 和未来 stale window 读取内容/频道列表：
+  - 视频号：fresh `matchedBy=title-window`、`unverified=false`、`ambiguous=false`、`cardFresh=true`、`sameTitleCount=1`；stale `matchedBy=title-stale`、`unverified=true`、`hasCard=false`。
+  - YouTube：fresh `matchedBy=title-window`、`unverified=false`、`ambiguous=false`、`visibility=public`、`hasWork=true`、`sameTitleCount=1`；stale `matchedBy=title-stale`、`unverified=true`、`hasWork=false`。
+  - 多张同名卡片歧义仍由单测覆盖；本轮真实列表没有多张同名落在窗口内。
+- **真实 `recheckReceipt` + 浏览器 UI**：在隔离 `.tooling/identity-real/home`（真实登录默认 ego 档案、无生产数据）植入两条**合成待核实**运行，标题与日期对应两份真实已存在卡片（**不是真实投稿**，不改变平台侧作品）；`runs 8→8`。真实 Chrome 依次点任务卡 →「查看回执」→「重新查平台」：
+  - 视频号：`submitted` /「已提交，未公开」，`lastVerify.ok=true`、`matchedBy=title-window`、`ambiguous=false`；列表没有稳定公开状态，**不当作已公开**。
+  - YouTube：`published` /「已发布」，`lastVerify.ok=true`、`matchedBy=title-window`、`ambiguous=false`、`workId` 保留。
+  - 两条 `possibleSubmission` 保持 true；未新建 run；`pageerror=[]`；390×844 `scrollWidth=390`。驱动只在 `verifyOnly` 分支打开内容列表/频道内容页，**没有进入投稿页，没有上传或提交**。
+- 证据：`.tooling/identity-real/lead-probe.log`、`lead-wechat-window.log`、`lead-youtube-window.log`、`window-e2e-ui.log`、`window-e2e-ui-summary.json` 与 `window-e2e-*-after.jpg`。
+
+### M7 闭环：报告/统计消费回执反馈 · 一对多/切片 · 精确确认 · 模板升级
+
+- **实现**：新增 `receipt_feedback.py`（只读消费 `state/receipt-feedback.json`、`回执映射.csv` 并核对 `内容映射.csv` 指纹，`none/applied/stale/inconsistent` 四态）；overview 第 07 节、B站第 05 节渲染回执反馈/能证明不能证明/状态语义，`facts.json` 输出 `receiptFeedback` 与 `receipts.*`，首页显示回执反馈卡。报告和 facts 只读；`内容映射.csv`、`统一作品表.csv` 与被消费的表现统计不变。
+- **一对多与切片**：对账输出 `relatedWorks` / `relations` / `relationSummary`；`回执映射.csv` 14 列（+`切片`、`同内容作品`），对账 CSV 14 列（+`切片`）；同内容多作品确认必须带 `workId`；缺切片列时明确不推断。精确匹配也补上「确认这条精确匹配」/撤销，解决 exact-only 无法进入 `applyReceiptLinks` 的 UI 缺口。
+- **旧工作区**：`AccountReviewWorkspace.init()` 安全升级 M7 的 6 个模板文件：等于旧模板（HEAD `ef8452e` 的 SHA-256）→替换，缺失→新增，用户改过→保留并记 conflict；记录 `state/template-upgrade.json`。277 行真实项目只读副本验证 **4 upgraded + 2 added + 0 conflict**，六类报告通过。
+- **真实浏览器闭环（277 行副本 + 合成精确回执）**：`m7-ui-exact-bili`（published，workId 来自真实映射行）→「开始只读对账」得到精确 1 条 → 点「确认这条精确匹配」→ 已确认 1 →「应用已确认回执」得到 applied 1（`state published`）→ `buildReport(overview)` `ok:true`（0.21s）→ 重新进入首页出现「回执反馈（发布流程证据）」「已应用回执 1 条 / 回执显示已公开 1 / human-confirmed」；report HTML 含「已消费 1 条人工确认的回执反馈（全平台）」及「不能证明播放、点赞、评论、涨粉等表现数据」。`内容映射.csv` 按 SHA-256 逐字不变；回执映射表头 14 列；390×844 无溢出、`pageerror=[]`。自动应用→重新生成前不会假装已经消费。
+- **缺陷修复**：同一份 277 行单快照副本上，六类报告（总览、抖音、B站、对标选题、全平台周更、对标周更）全部生成并自检通过；首次小夹具上 `overview`/`douyin`/`bili`/`topics` 与周更/对标空态也通过，空数据时显示不可得/无数据，不出现 `None`/空 median 崩溃，不填 0 假结论。
+- **测试/证据**：`account-review` 76 项通过（基线 55，新增 21）；`npm run check` 494 files OK；277 行证据 `.tooling/m7-scratch/verify-277-evidence.json`；UI 证据 `.tooling/m7-ui/ui-summary.json` 与 `before-confirm.jpg`/`after-confirm.jpg`/`after-report-home.jpg`。真实 277 映射没有一对多/切片行，该部分用合成 fixture 验证；真实发布回执不可得（本轮约束）。
+
+### M6 收尾：自动录屏、全长复验、语义建议交互
+
+- **自动录屏**：新增 `engine/record.mjs`，仅接受 `127.0.0.1` / `localhost` / `::1` 的 http(s) 页面；临时 headless Chrome → CDP `Page.startScreencast` 带时间戳帧 → ffmpeg H.264；产出 mp4 后移入本期 `media/`，`assets.json` 记录来源 URL/时长/fps/尺寸/帧数/SHA-256，`recordings.json` 台账，随后走 analyze/autoMarks；取消/失败不登记。证据页有「自动录屏（本机页面）」面板。真实 Chrome 验证 4s 960×540 录屏、autoMarks（cut01–03）进 3 章编译；UI 点击「开始自动录屏」3s 录屏成功、点取消无残留。**边界**：只录本机页面视口，无音轨/登录态/桌面/系统声音；亮底页面可能被字幕对比度检查阻断。
+- **7 章 124 句 96 镜全长复验（合成夹具 + fake 配音）**：编译 68.6s → 7 章/3700 帧/123.328s；出片 297.5s，`验收.json.pass=true`，123.333s、191 MB、1920×1080@30fps、−13.9 LUFS、peak −5.9 dBFS、0 黑场/0 静态段，实际文件 SHA-256 与验收一致；二次出片 35.9s，7/7 章 build+render 缓存复用、同 SHA。**边界**：不是真实 580s 资料片，不是真实 LWB TTS/模型；未用真实素材。
+- **语义建议 UI**：真实 Chrome 点击「采用建议并替换分镜」→ revision 2→3、suggestion.applied、storyboard.source=model（2 镜）、proposal=null、刷新保持；点击「忽略建议」→ suggestion 删除、revision/storyboard 不变、刷新保持；`pageerror=[]`。该次 suggestion 由 `parseSemanticAnswer` 生成，不是实时模型调用；真实 LWB 场景模型此前已生成过 2 镜建议。
+- **测试**：`review-film` 107 项通过（基线 101 + 新增 6）；`check-syntax` 494 files；证据 `.tooling/handoff-m6.md`、`.tooling/m6-full/`、`.tooling/m6-ui/`、`.tooling/m6-record/`。
+
+### M3 收尾：成本授权、长期偏好分层、跨阶段后台计划
+
+- **成本授权**：`studioSuggest` 先出报价（本次范围、合并偏好及来源、模型路由/计费方、估算 1–6 模拟点、单次上限、余额与覆盖/未覆盖清单）；授权绑定 prompt、范围、偏好 digest、路由 digest，`singleUse`、10 分钟过期；改动/超限/路由变化/余额不足均重确认；成功后只记 `charged:false` 的模拟消耗，不调支付/扣费。**只覆盖工作室 AI 策划**；口播/制片/发布等包内调用、LWB 积分与支付不在门内。
+- **偏好分层**：本次指令 > 已确认平台稿 > 系列 > 平台 > 通用，逐字段带来源；可查看/编辑/撤销；一次性指令不落盘；历史 briefs/links 不参与；`profile` 兼容；交接口播时把系列 audience/style 带入。已确认平台稿层仅 resolver/API 支持，未从发布包实际读取。
+- **跨阶段计划**：`.studio` 状态持久化 plans/steps/dueAt/前置条件/状态/日志；同一计划一次 tick 一步；失败停步、重启暂停并需人工继续/重试、取消/移除；只允许口播 `write`、制片 `produce`、发布 `prepare` 三个本地准备动作（tick 再验白名单），复用 pending/handoffId 幂等；不发布/上传/调用模型/扣费。LWB 登录/模拟预算/服务加载/模型可用可检查；平台登录缺 host seam，固定 evidence unknown 阻断。
+- **验证**：`dsh-bundle` 309 项通过（新增 23）；`unit:test` 462 项；隔离 Host + 真实 Chrome + 本机 mock 模型走通偏好增改撤销、跨阶段计划 3 步完成并创建 1 个真实口播项目、周计划取消/移除、费用确认→授权→生成、切换路由重确认、重启后状态保留；390×844 无溢出；证据 `.tooling/handoff-m3.md`、`.tooling/m3-scratch/ui-check.log` 与截图。
+
+### 全量回归与全场景巡检
+
+- `npm test`（Node 24.22.3，指定 `LWB_REMOTION_BROWSER_EXECUTABLE` 为本机 Chrome）：**1,950 项 / 1,950 通过 / 0 失败 / 0 跳过**（宿主/桌面/SDK 462 + 能力包 1,488）；`check-syntax: 494 files OK`。
+- `npm run test:integration` 通过：真实 Host 七包 load/unload/reload/restart 与数据保留；真实 DSH 会话脚本化模型下 35 个工具、list / prepare_draft / inspect 均通过（0→1 草稿、0 runs）。
+- 全场景页面巡检：全新隔离根加载七包，28 个主菜单在 1380×900 与 390×844 共 **56 次** 打开，`pageerror=[]`，`scrollWidth<=innerWidth` 全通过；截图/结果 `.tooling/scenarios-ui/sweep-summary.json`。这证明页面可用性与窄屏布局，不替代各场景的真实平台/模型验收。
+- 未验证边界统一见 [NEXT_REAL_CHECKS.md](NEXT_REAL_CHECKS.md) 与 [scenarios.md](scenarios.md)。
