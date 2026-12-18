@@ -19,6 +19,13 @@
  * {start, duration}}` in seconds. The caller owns the directory name, run
  * tracking and publishing. `cacheDir` is optional: when given, the untouched
  * before clip may be reused from a previous preview of the same inputs.
+ *
+ * The result also carries a non-enumerable content proof for exactly the two
+ * rendered windows: the asset aliases and the original/neighbour sentence ids
+ * whose bytes the clips show, with their sha256. It is intentionally absent
+ * from `Object.keys`/JSON so the public shape and stored preview stay the
+ * same. The store records it on preview completion and re-checks those files
+ * before adoption; a preview without it cannot be adopted.
  */
 
 import { execFile } from 'node:child_process'
@@ -29,6 +36,7 @@ import { promisify } from 'node:util'
 import { autoMarksFor } from './automarks.mjs'
 import { probeMedia, sha256File } from './assets.mjs'
 import { computeFacts, fill } from './facts.mjs'
+import { attachPreviewProof } from './preview-proof.mjs'
 import { withBeforeClip } from './preview-cache.mjs'
 import { makeBgm, makeSfx, previewRangeFor, renderChapterMaster, validateChapterFrameRange } from './render.mjs'
 import {
@@ -116,7 +124,12 @@ export function decodeEditVoice(voiceData) {
   }
   const buffer = Buffer.from(payload, 'base64')
   if (buffer.length > MAX_VOICE_BYTES) throw new EditPreviewError('新配音超过 20 MiB。', 'EDIT_PREVIEW_VOICE')
-  const wav = parseWav(buffer)
+  let wav
+  try {
+    wav = parseWav(buffer)
+  } catch (error) {
+    throw new EditPreviewError(`新配音文件已损坏：${error?.message ?? '不是有效的 WAV'}。`, 'EDIT_PREVIEW_VOICE')
+  }
   if (wav.channels !== 1 || wav.bits !== 16 || wav.code !== 1) {
     throw new EditPreviewError('新配音需要 16bit 单声道 PCM WAV。', 'EDIT_PREVIEW_VOICE')
   }
@@ -723,6 +736,55 @@ function pcmSamples(buffer) {
   }
 }
 
+/**
+ * The content evidence for one rendered preview.
+ *
+ * Only the assets and voices inside the two windows this preview actually
+ * rendered are included. Asset digests come from `assetInfo`, which
+ * `loadAssetInfo` has just byte-verified for every alias in the render scope,
+ * so a large video is never hashed twice. Voice digests come from the exact
+ * buffers `renderSide` read; a sentence whose audio was replaced in this
+ * preview (the candidate WAV or the silence placeholder) is not a project file
+ * and is bound by the candidate record instead. A window served from the
+ * before-clip cache is proven by the digests the cache key already computed
+ * before copying the clip, handed back with the hit; only a window without
+ * that evidence falls back to hashing its audible sentences.
+ *
+ * Exported for tests: this is the boundary between "read the material the
+ * preview showed" and "trust a whole-episode scan".
+ */
+export async function buildPreviewProof({
+  episodeDir, assetInfo, beforeScope, afterScope, voiceOverrides = {}, voiceEvidence = new Map(), signal,
+}) {
+  const aliases = new Set([...(beforeScope?.aliases ?? []), ...(afterScope?.aliases ?? [])])
+  const assets = []
+  for (const alias of [...aliases].sort()) {
+    const digest = assetInfo?.[alias]?.sha256
+    if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/u.test(digest)) {
+      throw new EditPreviewError(
+        `素材「${alias}」缺少已复核的内容摘要，无法生成带校验的预览。`,
+        'EDIT_PREVIEW_ASSET',
+      )
+    }
+    assets.push({ alias, sha256: digest })
+  }
+  const ids = new Set(beforeScope?.voices ?? [])
+  for (const id of afterScope?.voices ?? []) {
+    if (!voiceOverrides?.[id]) ids.add(id)
+  }
+  const voices = []
+  for (const id of [...ids].sort()) {
+    signal?.throwIfAborted?.()
+    const digest = voiceEvidence?.get?.(id)
+      ?? await sha256File(join(episodeDir, 'voice', `${id}.wav`)).catch(() => null)
+    if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/u.test(digest)) {
+      throw new EditPreviewError(`预览涉及的原句或邻句配音无法读取，请重新预览。`, 'EDIT_PREVIEW_VOICE')
+    }
+    voices.push({ id, sha256: digest })
+  }
+  return { version: 1, source: 'renderer', assets, voices }
+}
+
 function buildWindowVoice({ lines, windowStart, windowEnd, readBuffer }) {
   const frames = Math.max(1, Math.round((windowEnd - windowStart) * REQUIRED_RATE))
   const out = new Int32Array(frames)
@@ -800,9 +862,36 @@ async function encodePreviewClip({ segments, voicePath, musicPath, sfxPath, dura
   await rm(listPath, { force: true })
 }
 
+/**
+ * Record the sha256 of an original recording this side really played.
+ *
+ * Both sides of one preview must see the same bytes for the same sentence. A
+ * cache hit seeds this map from the digests the cache key was built from; a
+ * render seeds it from the buffer it read. If the second side sees a
+ * different digest, the two clips no longer show the same recording, so the
+ * preview is refused instead of letting whichever side read first win.
+ *
+ * A candidate replacement (`voiceOverrides`) never reaches this function: it
+ * is not a project file and is bound by the candidate WAV instead.
+ *
+ * Exported for tests.
+ */
+export function recordVoiceEvidence(evidence, id, buffer) {
+  const digest = createHash('sha256').update(buffer).digest('hex')
+  const known = evidence.get(id)
+  if (known === undefined) {
+    evidence.set(id, digest)
+    return digest
+  }
+  if (known !== digest) {
+    throw new EditPreviewError('原录音在本次预览前后不一致，请重新预览。', 'EDIT_PREVIEW_VOICE')
+  }
+  return known
+}
+
 async function renderSide({
   side, project, timeline, bounds, storyboardShots, assetInfo, window, affected,
-  reuseSource, freshMasters, voiceOverrides = {}, workRoot, outputDir, signal, progress,
+  reuseSource, freshMasters, voiceOverrides = {}, voiceEvidence, workRoot, outputDir, signal, progress,
 }) {
   const windowStart = window.startFrame / FPS
   const windowEnd = window.endFrame / FPS
@@ -813,7 +902,17 @@ async function renderSide({
   for (const line of timeline.lines) {
     if (line.start >= windowEnd || line.start + line.dur <= windowStart) continue
     signal?.throwIfAborted?.()
-    voiceBuffers.set(line.stable_id, await readVoiceBuffer(project.project, line, voiceOverrides[line.stable_id]))
+    const override = voiceOverrides[line.stable_id]
+    const buffer = await readVoiceBuffer(project.project, line, override)
+    voiceBuffers.set(line.stable_id, buffer)
+    // Evidence only for files this side really played. A replacement WAV or a
+    // silence placeholder never exists in the project, so it must not be
+    // recorded as if the old file had been heard. For an original recording,
+    // a digest that disagrees with the other side means the preview mixed two
+    // different files and must be refused.
+    if (!override?.buffer && voiceEvidence) {
+      recordVoiceEvidence(voiceEvidence, line.stable_id, buffer)
+    }
   }
 
   const chapterMasters = new Map()
@@ -909,6 +1008,7 @@ async function renderSide({
  * @param {string} [input.cacheDir] - optional per-episode reuse folder for the before clip.
  * @param {string|null} [input.voiceData] - base64 24 kHz mono PCM16 WAV.
  * @returns {Promise<{before: {start:number,duration:number}, after:{start:number,duration:number}}>}
+ *   The returned object also has a non-enumerable `proof` for the store.
  */
 export async function renderEditPreview({
   before, after, candidate, outputDir, cacheDir, voiceData, signal, progress,
@@ -1102,11 +1202,17 @@ export async function renderEditPreview({
     // preview when their picture fingerprint matches. Scoped to this call:
     // nothing here is trusted across previews.
     const freshMasters = new Map()
+    // Digest of each original voice buffer actually played, keyed by stable
+    // id. It feeds the preview proof so a neighbour WAV change cannot be
+    // adopted as if the preview still represented it.
+    const voiceEvidence = new Map()
 
     // The untouched before clip may come from an earlier preview of the same
     // revision. A hit skips `renderSide`, so `freshMasters` stays empty; the
     // after side then falls back to the masters on disk (or compiles the
-    // chapter) exactly as it would on a cold preview. Without `cacheDir`,
+    // chapter) exactly as it would on a cold preview. The hit also hands back
+    // the voice digests its key was built from, so the proof binds those bytes
+    // instead of re-reading the files after the copy. Without `cacheDir`,
     // `withBeforeClip` calls `render()` directly and nothing changes.
     const beforeSide = await withBeforeClip({
       cacheDir,
@@ -1118,6 +1224,7 @@ export async function renderEditPreview({
       assetInfo,
       scope: beforeClipScope,
       verifiedDigests,
+      voiceEvidence,
       outputDir: dir,
       signal,
       progress,
@@ -1140,6 +1247,7 @@ export async function renderEditPreview({
           return bound ? { rows: chapterRowsForCompile(beforeTimeline, index, bound.start), frames: bound.frames } : null
         },
         freshMasters,
+        voiceEvidence,
         workRoot,
         outputDir: dir,
         signal,
@@ -1168,17 +1276,37 @@ export async function renderEditPreview({
         }
       },
       freshMasters,
+      voiceEvidence,
       workRoot,
       outputDir: dir,
       signal,
       progress,
     })
     // Both clips are fully written at this point; a failure above removed
-    // them in the catch so the caller never sees half a pair.
-    return {
+    // them in the catch so the caller never sees half a pair. The proof names
+    // only what the two windows rendered: the assets their chapters use and
+    // the original/neighbour voices audible between each window's frames.
+    const afterClipScope = previewClipScope({
+      shots: afterShots,
+      rows: afterParsed.rows,
+      lines: afterPlaced.lines,
+      bounds: afterBounds,
+      window: afterWindow,
+    })
+    const result = {
       before: { start: beforeSide.start, duration: beforeSide.duration },
       after: { start: afterSide.start, duration: afterSide.duration },
     }
+    attachPreviewProof(result, await buildPreviewProof({
+      episodeDir: left.dir,
+      assetInfo,
+      beforeScope: beforeClipScope,
+      afterScope: afterClipScope,
+      voiceOverrides,
+      voiceEvidence,
+      signal,
+    }))
+    return result
   } catch (error) {
     await rm(join(dir, 'before.mp4'), { force: true }).catch(() => {})
     await rm(join(dir, 'after.mp4'), { force: true }).catch(() => {})

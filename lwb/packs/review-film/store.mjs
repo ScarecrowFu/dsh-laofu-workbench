@@ -3,6 +3,9 @@ import { copyFile, mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/pr
 import { join, relative, resolve, sep } from 'node:path'
 import { SerialQueue, writeAtomic, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { materializeEdit } from './engine/edit.mjs'
+import { computeFacts } from './engine/facts.mjs'
+import { digestFile, normalizePreviewProof } from './engine/preview-proof.mjs'
+import { parseScript } from './engine/script.mjs'
 
 const EPISODE_ID = /^[a-f0-9-]{36}$/iu
 const EDIT_ID = /^[a-f0-9-]{36}$/iu
@@ -931,9 +934,18 @@ export default class ReviewFilmStore {
    * A preview that finished after a newer candidate replaced it is discarded,
    * not written into the new candidate. The actual clip digests are bound to
    * the sidecar so apply can prove it commits what the user watched.
+   *
+   * `options.proof` names only the asset aliases and sentence voices the two
+   * rendered windows used, with the digests the renderer observed. It is
+   * resolved and re-checked here without trusting any path; a caller without
+   * evidence (an injected test renderer or an older renderer) gets a real but
+   * candidate-scoped proof instead of an unverifiable preview. `options.signal`
+   * makes a cancelled run leave no attached preview behind.
    */
-  recordEditPreview(id, candidateId, baseRevision, preview, clipDir) {
+  recordEditPreview(id, candidateId, baseRevision, preview, clipDir, options = {}) {
     return this.writes.run('review-film:store', async () => {
+      const signal = options?.signal
+      signal?.throwIfAborted?.()
       const dir = this.#directory(id)
       const record = await readJsonOrNull(join(dir, 'episode.json'))
       if (!record) throw new ReviewFilmStoreError('这一期不存在或已被移除。', 'EPISODE_NOT_FOUND')
@@ -966,11 +978,17 @@ export default class ReviewFilmStore {
         }
         files[side] = { sha256: sha256(await readFile(file)), bytes: info.size }
       }
+      signal?.throwIfAborted?.()
+      const project = await this.readProject(id)
+      const proof = await this.#previewProof({
+        dir, project, candidate: state.candidate, provided: options?.proof, signal,
+      })
       const { value: previous } = await readOptionalJson(previewSidecarFile(dir))
       if (isObject(previous) && typeof previous.dir === 'string' && previous.dir !== clipDirRel) {
         const oldPath = directChild(root, previous.dir)
         if (oldPath) await rm(oldPath, { recursive: true, force: true })
       }
+      signal?.throwIfAborted?.()
       state.candidate.preview = preview
       await writeJsonAtomic(candidateContentFile(dir, candidateId), state.candidate)
       await writeJsonAtomic(previewSidecarFile(dir), {
@@ -979,9 +997,39 @@ export default class ReviewFilmStore {
         dir: clipDirRel,
         preview,
         files,
+        proof,
         savedAt: now(),
       })
+      if (signal?.aborted) {
+        // The renderer had finished but the creator cancelled while the preview
+        // was being attached. Undo this write inside the same queue so a
+        // cancelled run can never be shown or adopted.
+        state.candidate.preview = null
+        await writeJsonAtomic(candidateContentFile(dir, candidateId), state.candidate).catch(() => {})
+        await rm(previewSidecarFile(dir), { force: true }).catch(() => {})
+        await rm(clipPath, { recursive: true, force: true }).catch(() => {})
+        signal.throwIfAborted()
+      }
       return state.candidate
+    })
+  }
+
+  /**
+   * Remove the preview this candidate currently points at, if any.
+   *
+   * Used when a run is cancelled between the renderer returning and the run
+   * being marked finished. It never touches the candidate body or its WAV.
+   */
+  detachEditPreview(id, candidateId) {
+    return this.writes.run('review-film:store', async () => {
+      const dir = this.#directory(id)
+      const state = await this.#readCandidateState(dir)
+      if (!state.candidate || state.candidate.id !== candidateId) return
+      if (!isObject(state.candidate.preview)) return
+      state.candidate.preview = null
+      await writeJsonAtomic(candidateContentFile(dir, candidateId), state.candidate)
+      await rm(previewSidecarFile(dir), { force: true })
+      await rm(this.#previewRoot(id), { recursive: true, force: true })
     })
   }
 
@@ -1038,8 +1086,13 @@ export default class ReviewFilmStore {
       if (!isObject(candidate.preview)) {
         throw new ReviewFilmStoreError('这份改动还没有可播放的预览，请先预览再采纳。', 'EDIT_PREVIEW_REQUIRED')
       }
+      const project = await this.readProject(id)
       await this.#assertPreviewIntact(id, dir, candidate)
+      // The edited sentence's own voice/words keep their existing precedence:
+      // a later upload there is reported as a source change, not as stale
+      // preview material.
       await this.#assertSourceUnchanged(dir, state.pointer)
+      await this.#assertPreviewEvidence(dir, project, candidate)
 
       let voiceBytes
       try {
@@ -1053,7 +1106,6 @@ export default class ReviewFilmStore {
       if (candidate.impact?.voice === 'replaced' && !voiceBytes) {
         throw new ReviewFilmStoreError('这份改动的新配音缺失，请重新上传后再采纳。', 'EDIT_VOICE_MISSING')
       }
-      const project = await this.readProject(id)
       let prepared
       try {
         prepared = materializeEdit({ project, candidate, voiceBytes })
@@ -1332,6 +1384,151 @@ export default class ReviewFilmStore {
         '这句的配音或词时间在暂存后有更新。为避免覆盖新声音，请刷新后重新改稿。',
         'EDIT_SOURCE_CHANGED',
       )
+    }
+  }
+
+  /**
+   * Resolve the renderer's evidence against the current project.
+   *
+   * The record carries aliases and stable ids, never paths: the store decides
+   * which files they mean, so a caller cannot point a proof at another file.
+   * A supplied proof must name files that still exist; a renderer without
+   * evidence gets a candidate-scoped proof computed from real bytes here.
+   */
+  async #previewProof({ dir, project, candidate, provided, signal }) {
+    if (provided === undefined || provided === null) {
+      return this.#candidatePreviewProof({ dir, project, candidate, signal })
+    }
+    let proof
+    try {
+      proof = normalizePreviewProof(provided)
+    } catch {
+      throw new ReviewFilmStoreError('预览引擎返回的内容校验记录无效，请重新预览。', 'EDIT_PREVIEW_PROOF')
+    }
+    if (!proof) {
+      throw new ReviewFilmStoreError('预览引擎没有提供内容校验记录，请重新预览。', 'EDIT_PREVIEW_PROOF')
+    }
+    for (const asset of proof.assets) {
+      signal?.throwIfAborted?.()
+      const item = project.assets?.[asset.alias]
+      const file = isObject(item) && typeof item.file === 'string' ? insidePath(dir, item.file) : null
+      const info = file ? await stat(file).catch(() => null) : null
+      if (!info?.isFile()) {
+        throw new ReviewFilmStoreError('预览涉及的素材在记录前缺失，请重新预览。', 'EDIT_PREVIEW_STALE')
+      }
+    }
+    for (const voice of proof.voices) {
+      signal?.throwIfAborted?.()
+      if (!validLineId(voice.id)) {
+        throw new ReviewFilmStoreError('预览的内容校验记录无效，请重新预览。', 'EDIT_PREVIEW_PROOF')
+      }
+      const info = await stat(join(dir, 'voice', `${voice.id}.wav`)).catch(() => null)
+      if (!info?.isFile()) {
+        throw new ReviewFilmStoreError('预览涉及的原句或邻句配音在记录前缺失，请重新预览。', 'EDIT_PREVIEW_STALE')
+      }
+    }
+    return proof
+  }
+
+  /**
+   * A real, bounded proof for a renderer that reported no evidence.
+   *
+   * Only the edited chapter and its neighbours are considered, and only files
+   * that exist are hashed. This keeps an injected test renderer or an older
+   * renderer adoptable without pretending to have checked the whole episode.
+   */
+  async #candidatePreviewProof({ dir, project, candidate, signal }) {
+    let rows = []
+    try {
+      rows = parseScript(project.script ?? '', {
+        facts: computeFacts(project.facts ?? {}),
+        pronounce: project.episode?.pronounce ?? {},
+        knownIds: project.episode?.lineIds ?? {},
+      }).rows
+    } catch {
+      rows = []
+    }
+    const chapter = Number(candidate?.chapterIndex)
+    const scopedRows = Number.isInteger(chapter)
+      ? rows.filter((row) => Math.abs(row.chapterIndex - chapter) <= 1)
+      : rows.filter((row) => row.stableId === candidate?.lineId)
+    const ids = new Set([candidate?.lineId, ...scopedRows.map((row) => row.stableId)])
+    const voices = []
+    for (const id of ids) {
+      if (!validLineId(id)) continue
+      signal?.throwIfAborted?.()
+      const digest = await digestFile(join(dir, 'voice', `${id}.wav`), signal)
+      if (digest) voices.push({ id, sha256: digest })
+    }
+    const lines = new Set(ids)
+    const assets = []
+    const seen = new Set()
+    for (const shot of project.storyboard?.shots ?? []) {
+      if (!lines.has(shot?.line)) continue
+      for (const source of shot.sources ?? []) {
+        const alias = typeof source === 'string' ? source : source?.id
+        if (typeof alias !== 'string' || seen.has(alias)) continue
+        const item = project.assets?.[alias]
+        const file = isObject(item) && typeof item.file === 'string' ? insidePath(dir, item.file) : null
+        if (!file) continue
+        signal?.throwIfAborted?.()
+        const digest = await digestFile(file, signal)
+        if (!digest) continue
+        seen.add(alias)
+        assets.push({ alias, sha256: digest })
+      }
+    }
+    return normalizePreviewProof({
+      version: 1, source: 'candidate', assets, voices,
+    })
+  }
+
+  /**
+   * Re-check the content the preview showed, inside the write queue.
+   *
+   * Every asset alias and sentence id is resolved through the current project
+   * and hashed again: a same-size rewrite with a restored mtime, a removed
+   * file or a changed neighbour WAV all refuse adoption before anything is
+   * written. The error names the re-preview action, never a file path.
+   */
+  async #assertPreviewEvidence(dir, project, candidate) {
+    const { ok, value: sidecar } = await readOptionalJson(previewSidecarFile(dir))
+    if (!ok || !isObject(sidecar) || sidecar.candidateId !== candidate.id) {
+      throw new ReviewFilmStoreError('这份预览已失效，请重新预览。', 'EDIT_PREVIEW_STALE')
+    }
+    let proof = null
+    try {
+      proof = normalizePreviewProof(sidecar.proof)
+    } catch {
+      proof = null
+    }
+    if (!proof) {
+      throw new ReviewFilmStoreError(
+        '这份预览缺少内容校验记录，请重新预览后再采纳。',
+        'EDIT_PREVIEW_UNVERIFIED',
+      )
+    }
+    for (const asset of proof.assets) {
+      const item = project.assets?.[asset.alias]
+      const file = isObject(item) && typeof item.file === 'string' ? insidePath(dir, item.file) : null
+      const digest = file ? await digestFile(file) : null
+      if (digest !== asset.sha256) {
+        throw new ReviewFilmStoreError(
+          `预览涉及的素材「${asset.alias}」在预览后发生变化或缺失，请重新预览后再采纳。`,
+          'EDIT_PREVIEW_STALE',
+        )
+      }
+    }
+    for (const voice of proof.voices) {
+      const digest = validLineId(voice.id)
+        ? await digestFile(join(dir, 'voice', `${voice.id}.wav`))
+        : null
+      if (digest !== voice.sha256) {
+        throw new ReviewFilmStoreError(
+          '预览涉及的原句或邻句配音在预览后发生变化或缺失，请重新预览后再采纳。',
+          'EDIT_PREVIEW_STALE',
+        )
+      }
     }
   }
 

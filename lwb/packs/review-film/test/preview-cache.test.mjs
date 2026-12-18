@@ -8,6 +8,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -127,6 +128,42 @@ test('a miss renders and stores one entry; the repeat preview reuses it', async 
   assert.deepEqual(second.events, [{ phase: 'before-cache', hit: true }])
   assert.deepEqual(second.result, { start: 0, duration: 2 })
   assert.deepEqual(await readFile(join(second.dir, 'before.mp4')), firstBytes)
+})
+
+test('a cache hit reports the voice digests its key was built from', async (t) => {
+  const fixture = await setup(t)
+  await preview(fixture)
+  const evidence = new Map()
+  const second = await preview(fixture, { voiceEvidence: evidence })
+  assert.equal(second.rendered(), 0)
+  const expected = createHash('sha256')
+    .update(await readFile(join(fixture.projectDir, 'voice', 'a.wav')))
+    .digest('hex')
+  assert.deepEqual([...evidence], [['a', expected]])
+})
+
+test('a cache miss leaves voice evidence to the renderer that read the buffers', async (t) => {
+  const fixture = await setup(t)
+  const evidence = new Map()
+  const run = await preview(fixture, { voiceEvidence: evidence })
+  assert.equal(run.rendered(), 1)
+  assert.equal(evidence.size, 0)
+})
+
+test('a cache clip swapped after its metadata no longer reaches the output', async (t) => {
+  const fixture = await setup(t)
+  await preview(fixture)
+  const clipPath = join(fixture.cacheDir, 'before.mp4')
+  const cached = await readFile(clipPath)
+  const forged = Buffer.from(cached)
+  forged[forged.length - 1] ^= 0xff
+  assert.equal(forged.length, cached.length)
+  await writeFile(clipPath, forged)
+  const evidence = new Map()
+  const second = await preview(fixture, { voiceEvidence: evidence })
+  assert.equal(second.rendered(), 1, 'the copy that is checked must be the one renamed')
+  assert.deepEqual(await readFile(join(second.dir, 'before.mp4')), Buffer.from('rendered-clip-1'))
+  assert.equal(evidence.size, 0)
 })
 
 test('an asset rewritten with the same size and mtime still misses', async (t) => {

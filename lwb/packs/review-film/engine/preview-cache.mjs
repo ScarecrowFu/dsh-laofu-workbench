@@ -9,12 +9,18 @@
  * or the candidate, and no project script is run here.
  *
  * Contract: `withBeforeClip({cacheDir, project, timeline, bounds, window,
- * storyboardShots, assetInfo, scope, verifiedDigests, outputDir, signal,
- * progress, render})`. `render` is a no-argument closure that writes
+ * storyboardShots, assetInfo, scope, verifiedDigests, voiceEvidence, outputDir,
+ * signal, progress, render})`. `render` is a no-argument closure that writes
  * `outputDir/before.mp4` and returns `{start, duration, ...}`. A hit copies the
  * cached clip there and returns the flat `{start, duration}`. Without
  * `cacheDir`, `render()` runs directly. A corrupt, linked or unwritable cache
  * is only a miss; cancellation still propagates.
+ *
+ * `voiceEvidence` is an optional `Map` filled **only on a hit** with the voice
+ * digests the cache key was already built from. Those digests describe the
+ * same bytes that produced the cached clip, so the caller can record them as
+ * proof without re-reading the files after the copy. A miss leaves the map
+ * untouched: the renderer then reports what it actually read.
  *
  * `scope` is optional and describes only what this window renders:
  * `{chapters, aliases, voices}`. Any field left out is hashed in full, so an
@@ -200,28 +206,37 @@ async function cacheKey({
     packDigest(signal),
   ])
   if (!inputs || !pack) return null
-  return digestText(stableJson({
-    cache: CACHE_VERSION,
-    pack,
-    ...inputs,
-    work: {
-      dir: resolve(project.dir),
-      id: typeof episode.id === 'string' ? episode.id : '',
-      revision: Number.isFinite(Number(episode.revision)) ? Number(episode.revision) : null,
-      accent: episode.accent ?? null,
-      tail: episode.tail ?? null,
-      cuts: episode.cuts ?? {},
-      script: digestText(String(project.script ?? '')),
-      facts: digestText(stableJson(project.facts ?? {})),
-    },
-    storyboard: digestText(stableJson(storyboardShots ?? [])),
-    timeline: digestText(stableJson(timeline ?? {})),
-    bounds: digestText(stableJson(bounds ?? [])),
-    window: windowState(window),
-  }))
+  return {
+    key: digestText(stableJson({
+      cache: CACHE_VERSION,
+      pack,
+      ...inputs,
+      work: {
+        dir: resolve(project.dir),
+        id: typeof episode.id === 'string' ? episode.id : '',
+        revision: Number.isFinite(Number(episode.revision)) ? Number(episode.revision) : null,
+        accent: episode.accent ?? null,
+        tail: episode.tail ?? null,
+        cuts: episode.cuts ?? {},
+        script: digestText(String(project.script ?? '')),
+        facts: digestText(stableJson(project.facts ?? {})),
+      },
+      storyboard: digestText(stableJson(storyboardShots ?? [])),
+      timeline: digestText(stableJson(timeline ?? {})),
+      bounds: digestText(stableJson(bounds ?? [])),
+      window: windowState(window),
+    })),
+    // The same byte checks that chose the key describe the clip it holds. A
+    // hit hands these out so the proof never re-reads a voice after the copy.
+    voiceDigests: new Map(inputs.voices),
+  }
 }
 
-/** Any missing, linked, corrupt or mismatched piece is a miss. */
+/**
+ * Metadata is checked here; the clip bytes are checked on the copy that will
+ * actually be used (`copyHit`). Any missing, linked, corrupt or mismatched
+ * piece is a miss.
+ */
 async function readEntry(cacheDir, key, signal) {
   if (!(await lstat(cacheDir).catch(() => null))?.isDirectory()) return null
   const metaPath = join(cacheDir, META)
@@ -240,7 +255,7 @@ async function readEntry(cacheDir, key, signal) {
   }
   if (meta?.version !== CACHE_VERSION || meta?.key !== key || typeof meta?.clip?.sha256 !== 'string') return null
   if (Number(meta.clip.bytes) !== clipInfo.size) return null
-  return await digestFile(clipPath, signal) === meta.clip.sha256 ? meta : null
+  return meta
 }
 
 async function writeEntry({ cacheDir, key, outputDir, window, signal }) {
@@ -269,7 +284,17 @@ async function writeEntry({ cacheDir, key, outputDir, window, signal }) {
   }
 }
 
-async function copyHit(cacheDir, outputDir, signal) {
+/**
+ * Copy the cached clip, verify the copy and only then rename it into place.
+ *
+ * The bytes that are checked are exactly the bytes the caller receives, so a
+ * cache file swapped after `readEntry` reads as a miss instead of becoming
+ * the preview. Only the temp copy is hashed: copying and verification read
+ * the clip once each and the cache file is never hashed separately.
+ *
+ * Returns `false` for any non-abort failure; cancellation propagates.
+ */
+async function copyHit(cacheDir, outputDir, meta, signal) {
   await mkdir(outputDir, { recursive: true, mode: 0o700 }).catch(() => {})
   const temp = join(outputDir, `.${CLIP}.${randomUUID()}.tmp`)
   try {
@@ -278,17 +303,31 @@ async function copyHit(cacheDir, outputDir, signal) {
       createWriteStream(temp, { mode: 0o600 }),
       { signal },
     )
+    const info = await lstat(temp).catch(() => null)
+    if (!info?.isFile() || Number(meta.clip.bytes) !== info.size) return false
+    if (await digestFile(temp, signal) !== meta.clip.sha256) return false
     await rename(temp, join(outputDir, CLIP))
+    return true
   } catch (error) {
+    if (isAbort(error, signal)) throw error
+    return false
+  } finally {
     await rm(temp, { force: true }).catch(() => {})
-    throw error
+  }
+}
+
+/** A hit's key-time digest cannot overwrite evidence another side recorded. */
+function publishVoiceDigests(target, digests) {
+  if (!(target instanceof Map) || !(digests instanceof Map)) return
+  for (const [id, digest] of digests) {
+    if (!target.has(id)) target.set(id, digest)
   }
 }
 
 export async function withBeforeClip(input) {
   const {
     cacheDir, project, timeline, bounds, window, storyboardShots, assetInfo, scope,
-    verifiedDigests, outputDir, signal, progress, render,
+    verifiedDigests, voiceEvidence, outputDir, signal, progress, render,
   } = input ?? {}
   if (typeof render !== 'function') throw new TypeError('withBeforeClip 需要 render 闭包。')
   if (typeof cacheDir !== 'string' || !cacheDir.trim() || !isAbsolute(cacheDir)) return render()
@@ -296,14 +335,15 @@ export async function withBeforeClip(input) {
   if (dir === resolve('/') || dir === resolve(process.env.HOME ?? '/') || dir.length < 4) return render()
 
   signal?.throwIfAborted?.()
-  let key = null
+  let cache = null
   try {
-    key = await cacheKey({
+    cache = await cacheKey({
       project, timeline, bounds, window, storyboardShots, assetInfo, scope, verifiedDigests, signal,
     })
   } catch (error) {
     if (isAbort(error, signal)) throw error
   }
+  const key = cache?.key ?? null
 
   if (key) {
     let entry = null
@@ -313,14 +353,20 @@ export async function withBeforeClip(input) {
       if (isAbort(error, signal)) throw error
     }
     if (entry) {
+      let copied = false
       try {
-        await copyHit(dir, outputDir, signal)
-        progress?.({ phase: 'before-cache', hit: true })
-        return { start: window?.start, duration: window?.duration }
+        copied = await copyHit(dir, outputDir, entry, signal)
       } catch (error) {
         if (isAbort(error, signal)) throw error
-        // An unreadable or partially copied cache is only a miss.
       }
+      if (copied) {
+        // These are the digests the hit was keyed on: the same bytes that
+        // rendered the cached clip, read before the copy, not after it.
+        publishVoiceDigests(voiceEvidence, cache.voiceDigests)
+        progress?.({ phase: 'before-cache', hit: true })
+        return { start: window?.start, duration: window?.duration }
+      }
+      // An unreadable, swapped or partially copied cache is only a miss.
     }
   }
 

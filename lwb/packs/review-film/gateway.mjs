@@ -47,6 +47,7 @@ import { makePreview, renderEpisode } from './engine/render.mjs'
 import { verifyFinal } from './engine/verify.mjs'
 import { buildVoiceTimeline, parseWav } from './engine/timeline.mjs'
 import { EditError, buildEditCandidate, editAfterProject, materializeEdit } from './engine/edit.mjs'
+import { previewProofOf } from './engine/preview-proof.mjs'
 import { RevisionConflictError } from './store.mjs'
 import { buildCovers as runCovers, readCover as runReadCover } from './engine/cover.mjs'
 import { archiveEpisode as runArchive, checkArchive as runCheckArchive } from './engine/archive.mjs'
@@ -387,13 +388,37 @@ export class ReviewFilmGateway extends LwbPackGateway {
           await rm(outputDir, { recursive: true, force: true }).catch(() => {})
           throw this.editFailure(error)
         }
-        const preview = normalizeEditPreview(result)
+        // Cancellation can land while the renderer is finishing. Such a run
+        // must neither attach the clips nor keep them on disk.
+        if (signal?.aborted) {
+          await rm(outputDir, { recursive: true, force: true }).catch(() => {})
+          signal.throwIfAborted()
+        }
+        let preview
         try {
-          const saved = await this.store.recordEditPreview(id, candidate.id, candidate.baseRevision, preview, outputDir)
+          preview = normalizeEditPreview(result)
+        } catch (error) {
+          await rm(outputDir, { recursive: true, force: true }).catch(() => {})
+          throw this.editFailure(error)
+        }
+        // Evidence is internal to the renderer result and names aliases/ids,
+        // never paths. The store resolves and re-checks it in its write queue.
+        const proof = previewProofOf(result)
+        try {
+          const saved = await this.store.recordEditPreview(
+            id, candidate.id, candidate.baseRevision, preview, outputDir, { proof, signal },
+          )
+          if (signal?.aborted) {
+            // The record finished, but the run was cancelled before it could be
+            // reported. Detach it so it cannot be previewed or adopted.
+            await this.store.detachEditPreview(id, candidate.id).catch(() => {})
+            await rm(outputDir, { recursive: true, force: true }).catch(() => {})
+            signal.throwIfAborted()
+          }
           return { candidate: saved, preview }
         } catch (error) {
           await rm(outputDir, { recursive: true, force: true }).catch(() => {})
-          throw error
+          throw this.editFailure(error)
         }
       })
     })
