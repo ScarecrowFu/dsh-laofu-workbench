@@ -15,12 +15,14 @@
 
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
-import { buildEpisodeScenes, planChapter } from '../engine/scene-compiler.mjs'
+import { buildEpisodeScenes, planChapter, relativeRowsKey, reusableChapterTiming } from '../engine/scene-compiler.mjs'
+import { ensureChapterMaster } from '../engine/edit-preview.mjs'
 import { computeFacts, fill } from '../engine/facts.mjs'
 import { parseScript } from '../engine/script.mjs'
 import { validateStoryboard } from '../engine/storyboard.mjs'
@@ -306,4 +308,179 @@ test('a changed subtitle is not masked by reused timing', async (t) => {
     assetInfo,
   })
   assert.equal(compiled.scenes[1].id, expected.version)
+})
+
+/**
+ * Rows on the chapter-relative grid, with knobs for each kind of real change.
+ * The preview and production share this decision, so its boundary cases are
+ * tested here without rendering a chapter.
+ */
+function timingRows({ start = 0, wordShift = 0, sub = '两组相差 1 秒。', dur = 1.064 } = {}) {
+  return [
+    {
+      stable_id: 's201',
+      sec: 2,
+      name: '第二章',
+      sub: '第二组使用同一段暗底素材。',
+      dur: 0.92,
+      file: 'voice/s201.wav',
+      cues: [],
+      start,
+      words: [{ w: '第二组', t: start + 0.1 }, { w: '使用', t: start + 0.4 }],
+    },
+    {
+      stable_id: 's202',
+      sec: 2,
+      name: '两组之间',
+      sub,
+      dur,
+      file: 'voice/s202.wav',
+      cues: [],
+      start: start + 0.92,
+      words: [{ w: '两组', t: start + 1.0 }, { w: '相差', t: start + 1.2 + wordShift }],
+    },
+  ]
+}
+
+test('shared timing check reuses a one-frame boundary shift', () => {
+  // The new boundary lands 4 ms later and the chapter needs one frame less.
+  const saved = { rows: timingRows(), frames: 66 }
+  const standIn = reusableChapterTiming({
+    current: { rows: timingRows({ start: 0.004 }), frames: 65 },
+    saved,
+  })
+  assert.ok(standIn)
+  assert.equal(standIn.rows, saved.rows, 'saved relative timing is handed to the fingerprint check')
+  assert.equal(standIn.frames, 66, 'saved frame count is used for the fingerprint')
+  assert.equal(relativeRowsKey(standIn.rows), relativeRowsKey(timingRows({ start: 0.004 })))
+})
+
+test('a later word timing adjustment is not reused', () => {
+  const standIn = reusableChapterTiming({
+    current: { rows: timingRows({ start: 0.004, wordShift: 0.1 }), frames: 65 },
+    saved: { rows: timingRows(), frames: 66 },
+  })
+  assert.equal(standIn, null)
+})
+
+test('a real content change is not reused', () => {
+  const standIn = reusableChapterTiming({
+    current: { rows: timingRows({ start: 0.004, sub: '两组相差 1 秒，已复核。', dur: 1.2 }), frames: 65 },
+    saved: { rows: timingRows(), frames: 66 },
+  })
+  assert.equal(standIn, null)
+})
+
+test('a first-sentence drift beyond one frame is not reused', () => {
+  const standIn = reusableChapterTiming({
+    current: { rows: timingRows({ start: 0.05 }), frames: 66 },
+    saved: { rows: timingRows(), frames: 66 },
+  })
+  assert.equal(standIn, null)
+})
+
+test('a frame-count difference of more than one frame is not reused', () => {
+  const standIn = reusableChapterTiming({
+    current: { rows: timingRows({ start: 0.004 }), frames: 63 },
+    saved: { rows: timingRows(), frames: 66 },
+  })
+  assert.equal(standIn, null)
+})
+
+/**
+ * The preview must ask the master's own saved timeline, not rows recomputed
+ * from the new chapter boundary. A 4 ms boundary shift is 0.12 frame, so both
+ * mappings describe the same content, but only the stored 0.006 s rows hash to
+ * the picture already on disk; the recomputed 0.010 s rows do not.
+ */
+test('the preview reuses a master by its stored 0.006 s rows, not the recomputed 0.010 s rows', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'lwb-preview-reuse-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  const frames = 66
+  const storedRows = timingRows({ start: 0.006 })
+  const currentRows = timingRows({ start: 0.01 })
+  const shots = [
+    { line: 's201', sources: [{ id: 'A' }] },
+    { line: 's202', sources: [{ id: 'A' }] },
+  ]
+  const assetInfo = {
+    A: {
+      file: 'media/a.mp4',
+      title: '演示',
+      marks: {},
+      autoMarks: {},
+      sha256: 'a'.repeat(64),
+      kind: 'video',
+      width: 320,
+      height: 180,
+      fps: 30,
+      duration: 4,
+      size: 1,
+      mtimeMs: 0,
+    },
+  }
+  const plan = (rows) => planChapter({
+    episodeDir: dir,
+    index: 2,
+    rows,
+    frames,
+    shots,
+    accent: EPISODE.accent,
+    cuts: EPISODE.cuts,
+    assetInfo,
+  })
+  const storedPlan = await plan(storedRows)
+  const recomputedPlan = await plan(currentRows)
+  assert.notEqual(
+    recomputedPlan.version,
+    storedPlan.version,
+    'the recomputed 0.010 s mapping must not hash to the stored 0.006 s master',
+  )
+
+  const work = join(dir, 'build', 'h2')
+  await mkdir(join(work, 'voice', 'build'), { recursive: true })
+  const picture = Buffer.from('synthetic chapter master')
+  await writeFile(join(work, 'master.mp4'), picture)
+  await writeFile(join(work, 'master.json'), JSON.stringify({
+    id: storedPlan.version,
+    sha256: createHash('sha256').update(picture).digest('hex'),
+    frames,
+  }))
+  await writeFile(join(work, 'cache.json'), JSON.stringify({ id: storedPlan.version, cuts: {} }))
+  await writeFile(join(work, 'voice', 'build', 'timeline.json'), JSON.stringify({
+    total: frames / FPS,
+    lines: storedRows,
+  }))
+
+  const offset = 3.23
+  const absolute = currentRows.map((row) => ({
+    ...row,
+    start: Math.round((row.start + offset) * 1000) / 1000,
+    words: row.words.map((word) => ({ ...word, t: Math.round((word.t + offset) * 1000) / 1000 })),
+  }))
+  const progress = []
+  const reused = await ensureChapterMaster({
+    side: 'after',
+    chapterIndex: 1,
+    project: { dir, episode: EPISODE },
+    timeline: { lines: absolute, total: offset + frames / FPS },
+    bounds: [{ sec: 2, name: 'h2', start: offset, frames }],
+    storyboardShots: shots,
+    assetInfo,
+    affected: false,
+    // The old path recomputed the mapping from the current boundary. It still
+    // passes the relative-timing check, but its fingerprint misses the master.
+    reuseSource: () => ({ rows: currentRows, frames }),
+    freshMasters: undefined,
+    workRoot: join(dir, '.preview'),
+    progress: (update) => progress.push(update),
+  })
+
+  assert.equal(reused.reused, true, 'the stored master must be reused')
+  assert.equal(reused.id, storedPlan.version)
+  assert.equal(reused.frames, frames)
+  assert.equal(reused.master, join(work, 'master.mp4'))
+  assert.deepEqual(reused.sounds, storedPlan.sounds, 'reuse returns the probe cues that match the picture')
+  assert.deepEqual(progress.map((item) => item.action), ['reuse'])
 })

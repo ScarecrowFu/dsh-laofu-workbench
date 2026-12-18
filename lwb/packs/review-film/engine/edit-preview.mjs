@@ -28,7 +28,9 @@ import { autoMarksFor } from './automarks.mjs'
 import { probeMedia, sha256File } from './assets.mjs'
 import { computeFacts, fill } from './facts.mjs'
 import { makeBgm, makeSfx, renderChapterMaster } from './render.mjs'
-import { buildChapter, planChapter, runCommand } from './scene-compiler.mjs'
+import {
+  buildChapter, planChapter, readSavedChapter, reusableChapterTiming, runCommand,
+} from './scene-compiler.mjs'
 import { parseScript } from './script.mjs'
 import { validateStoryboard } from './storyboard.mjs'
 import {
@@ -350,35 +352,77 @@ async function prepareOutputDirectory(dir) {
   }
 }
 
-async function ensureChapterMaster({
+/**
+ * Reuse a rendered chapter only when the current editorial content still hashes
+ * to the picture that was rendered. Exported for tests: the choice between a
+ * fresh picture, the master's saved relative timing and a simplified fixture's
+ * recomputed mapping is the behavior this function exists to prove.
+ */
+export async function ensureChapterMaster({
   side, chapterIndex, project, timeline, bounds, storyboardShots, assetInfo,
-  affected, reuseSource, workRoot, signal, progress,
+  affected, reuseSource, freshMasters, workRoot, signal, progress,
 }) {
   const bound = bounds.find((item) => item.sec === chapterIndex + 1)
   if (!bound) throw new EditPreviewError(`${side} 第 ${chapterIndex + 1} 章不存在。`, 'EDIT_PREVIEW_CHAPTER')
   const compileRows = chapterRowsForCompile(timeline, chapterIndex, bound.start)
   const compileShots = chapterShotsFor(storyboardShots, compileRows)
-  const master = await readMaster(project, bound.name)
-  const reusedRows = affected ? null : (reuseSource?.rows ?? compileRows)
-  const reusedFrames = affected ? null : (master?.frames ?? reuseSource?.frames ?? bound.frames)
+  // A fresh master from this run's other side is just as good as one on disk:
+  // the before side may have rendered it because the project had no cache yet.
+  // It stays inside this preview's temporary tree and is never trusted later.
+  // Prefer it, and use only the rows and frame count it was compiled from.
+  const fresh = freshMasters?.get(chapterIndex + 1) ?? null
+  let saved = null
+  if (fresh) {
+    saved = { path: fresh.path, id: fresh.id, frames: fresh.frames, rows: fresh.rows }
+  } else {
+    const master = await readMaster(project, bound.name)
+    if (master) {
+      // The master's own saved timeline is the only rows that produced this
+      // picture. Recomputing them from the current frame-aligned boundary can
+      // move an untouched chapter by a few milliseconds, which lands in the
+      // fingerprint even though the content is identical.
+      const disk = await readSavedChapter(project.dir, chapterIndex + 1)
+      if (disk && Math.round(Number(disk.frames)) === Math.round(Number(master.frames))) {
+        saved = { path: master.path, id: master.id, frames: disk.frames, rows: disk.rows }
+      } else if (reuseSource?.rows) {
+        // Simplified fixtures may not have a finished build tree. Fall back to
+        // the mapping this run computed; the full fingerprint still decides.
+        saved = { path: master.path, id: master.id, frames: master.frames, rows: reuseSource.rows }
+      }
+    }
+  }
 
-  if (!affected && master && reusedRows && reusedFrames) {
-    // The fingerprint is computed with the master's own frame count and the
-    // original chapter-relative rows. A later chapter may need one more frame
-    // after the edit; that is a fit, not a content change.
-    const probe = await planChapter({
-      episodeDir: project.dir,
-      index: chapterIndex + 1,
-      rows: reusedRows,
-      frames: reusedFrames,
-      shots: compileShots,
-      accent: project.episode.accent,
-      cuts: project.episode.cuts ?? {},
-      assetInfo,
+  if (!affected && saved) {
+    // Only the chapter's frame-aligned start may have moved. Validate the
+    // current mapping against the saved one first, then require the full
+    // fingerprint to match the already-rendered master.
+    const standIn = reusableChapterTiming({
+      current: { rows: compileRows, frames: bound.frames },
+      saved: { rows: saved.rows, frames: saved.frames },
     })
-    if (probe.version === master.id) {
-      progress?.({ phase: 'chapter', side, chapter: bound.name, action: 'reuse' })
-      return { master: master.path, frames: master.frames, sounds: null, reused: true, id: master.id }
+    if (standIn) {
+      const probe = await planChapter({
+        episodeDir: project.dir,
+        index: chapterIndex + 1,
+        rows: standIn.rows,
+        frames: standIn.frames,
+        shots: compileShots,
+        accent: project.episode.accent,
+        cuts: project.episode.cuts ?? {},
+        assetInfo,
+      })
+      if (probe.version === saved.id) {
+        progress?.({ phase: 'chapter', side, chapter: bound.name, action: 'reuse' })
+        // The probe's cues describe the same content that produced this
+        // picture; a chapter proved unchanged never reads a saved sounds.json.
+        return {
+          master: saved.path,
+          frames: saved.frames,
+          sounds: probe.sounds,
+          reused: true,
+          id: saved.id,
+        }
+      }
     }
   }
 
@@ -400,6 +444,9 @@ async function ensureChapterMaster({
   const work = join(buildRoot, bound.name)
   const rendered = await renderChapterMaster({ work, frames: bound.frames, signal, onProgress: (update) => progress?.({ ...update, side }) })
   await writeFile(join(work, 'master.json'), JSON.stringify({ id: built.id, sha256: rendered.sha256, frames: bound.frames }, null, 2))
+  // Offer this picture to the other side of the same preview. Its rows are the
+  // ones it was compiled from, so the saved-mapping check still applies.
+  freshMasters?.set(chapterIndex + 1, { path: rendered.master, id: built.id, frames: bound.frames, rows: compileRows })
   return { master: rendered.master, frames: bound.frames, sounds: built.sounds, reused: false, id: built.id }
 }
 
@@ -467,6 +514,24 @@ function buildWindowVoice({ lines, windowStart, windowEnd, readBuffer }) {
   return encodeWav(pcm, REQUIRED_RATE)
 }
 
+/**
+ * Absolute sound cues for the chapters actually rendered into this window.
+ *
+ * `renderSide` only builds a master for bounds that intersect the preview
+ * window, so a long episode leaves the other chapters out of `chapterMasters`.
+ * Iterating the rendered masters (and skipping absent bounds) keeps a cue free
+ * of any dependency on chapters the preview never touched.
+ */
+export function chapterWindowCues(bounds, chapterMasters) {
+  const cues = []
+  for (const bound of bounds) {
+    const chapter = chapterMasters.get(bound.sec)
+    if (!chapter) continue
+    for (const [time, sound] of chapter.sounds ?? []) cues.push([bound.start + time, sound])
+  }
+  return cues
+}
+
 function windowCues(cues, windowStart, windowEnd) {
   return cues
     .filter(([time, sound]) => typeof sound === 'string' && Number(time) >= windowStart - 1e-6 && Number(time) < windowEnd)
@@ -502,7 +567,7 @@ async function encodePreviewClip({ segments, voicePath, musicPath, sfxPath, dura
 
 async function renderSide({
   side, project, timeline, bounds, storyboardShots, assetInfo, window, affected,
-  reuseSource, voiceOverrides = {}, workRoot, outputDir, signal, progress,
+  reuseSource, freshMasters, voiceOverrides = {}, workRoot, outputDir, signal, progress,
 }) {
   const chapterMasters = new Map()
   const segments = []
@@ -522,6 +587,7 @@ async function renderSide({
         assetInfo,
         affected: affected.has(chapterIndex),
         reuseSource: reuseSource?.(chapterIndex) ?? null,
+        freshMasters,
         workRoot,
         signal,
         progress,
@@ -751,35 +817,18 @@ export async function renderEditPreview({
     }
     const assetInfo = await loadAssetInfo(left, referenced, signal)
 
-    const beforeCues = await (async () => {
-      try {
-        const parsed = JSON.parse(await readFile(join(left.dir, 'build', 'sounds.json'), 'utf8'))
-        return Array.isArray(parsed) ? parsed : []
-      } catch {
-        return []
-      }
-    })()
+    // Chapters rendered for one side can serve the other side of the same
+    // preview when their picture fingerprint matches. Scoped to this call:
+    // nothing here is trusted across previews.
+    const freshMasters = new Map()
 
     const beforeSide = await renderSide({
       side: 'before',
       project: {
         project: left,
-        // A compiled chapter contributes its fresh cue list; a reused chapter
-        // keeps the cues that produced its master.
-        cuesFor: (chapterMasters) => {
-          const cues = []
-          for (const bound of beforeBounds) {
-            const chapter = chapterMasters.get(bound.sec)
-            if (chapter?.sounds) {
-              for (const [time, sound] of chapter.sounds) cues.push([bound.start + time, sound])
-            } else {
-              for (const [time, sound] of beforeCues) {
-                if (time >= bound.start - 1e-6 && time < bound.end - 1e-6) cues.push([time, sound])
-              }
-            }
-          }
-          return cues
-        },
+        // Every chapter master carries its own cue list: a compiled chapter
+        // contributes the fresh one, a reused chapter the probe that proved it.
+        cuesFor: (chapterMasters) => chapterWindowCues(beforeBounds, chapterMasters),
       },
       timeline: beforeTimeline,
       bounds: beforeBounds,
@@ -791,6 +840,7 @@ export async function renderEditPreview({
         const bound = beforeBounds.find((item) => item.sec === index + 1)
         return bound ? { rows: chapterRowsForCompile(beforeTimeline, index, bound.start), frames: bound.frames } : null
       },
+      freshMasters,
       workRoot,
       outputDir: dir,
       signal,
@@ -799,24 +849,9 @@ export async function renderEditPreview({
 
     // The after side compiles the edited chapter and reuses the rest only when
     // the original master's fingerprint still matches the staged content.
-    const afterCues = (chapterMasters) => {
-      const cues = []
-      for (const bound of afterBounds) {
-        const beforeBound = beforeBounds.find((item) => item.sec === bound.sec)
-        const chapter = chapterMasters.get(bound.sec)
-        if (chapter?.sounds) {
-          for (const [time, sound] of chapter.sounds) cues.push([bound.start + time, sound])
-        } else if (beforeBound) {
-          const original = beforeCues.filter(([time]) => time >= beforeBound.start - 1e-6 && time < beforeBound.end - 1e-6)
-          for (const [time, sound] of original) cues.push([bound.start + (time - beforeBound.start), sound])
-        }
-      }
-      return cues
-    }
-
     const afterSide = await renderSide({
       side: 'after',
-      project: { project: left, cuesFor: afterCues },
+      project: { project: left, cuesFor: (chapterMasters) => chapterWindowCues(afterBounds, chapterMasters) },
       timeline: afterPlaced,
       bounds: afterBounds,
       storyboardShots: afterShots,
@@ -832,6 +867,7 @@ export async function renderEditPreview({
           frames: originalBound.frames,
         }
       },
+      freshMasters,
       workRoot,
       outputDir: dir,
       signal,

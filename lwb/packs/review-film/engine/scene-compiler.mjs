@@ -494,6 +494,78 @@ function die(line) {
   throw new SceneError(`未找到口播 ${line}`, 'SCENE_LINE')
 }
 
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical)
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]))
+  }
+  return value
+}
+
+/**
+ * A chapter's editorial content on the frame grid the renderer uses, measured
+ * from its own first sentence. Absolute voice times are stored to the
+ * millisecond and a new frame-aligned boundary may not sit on that grid, so an
+ * untouched word can move by 1 ms. Comparing frames keeps that residue out.
+ */
+export function relativeRowsKey(rows) {
+  const first = Number(rows[0]?.start)
+  if (!rows.length || !Number.isFinite(first)) return null
+  const atFrame = (time) => Math.round((Number(time) - first) * FPS)
+  return JSON.stringify(canonical(rows.map((row) => ({
+    stable_id: row.stable_id,
+    sec: row.sec,
+    name: row.name,
+    sub: row.sub,
+    dur: row.dur,
+    file: row.file,
+    cues: row.cues,
+    start: atFrame(row.start),
+    words: (row.words ?? []).map((word) => [word.w, atFrame(word.t)]),
+  }))))
+}
+
+/**
+ * Decide whether a saved chapter timeline can stand in for the current one.
+ *
+ * Only the frame-aligned chapter boundary may move (±1 frame). Content,
+ * subtitles, durations, word timing and the first-sentence offset must match
+ * on the chapter-relative frame grid; anything else is an editorial change and
+ * must compile. Returns the saved rows/frames a full fingerprint check should
+ * use, or null when the chapter really changed.
+ */
+export function reusableChapterTiming({ current, saved }) {
+  if (!Array.isArray(current?.rows) || !current.rows.length) return null
+  if (!Array.isArray(saved?.rows) || !saved.rows.length) return null
+  const currentFrames = Math.round(Number(current.frames))
+  const savedFrames = Math.round(Number(saved.frames))
+  if (!(currentFrames > 0) || !(savedFrames > 0)) return null
+  const drift = Math.abs(Number(current.rows[0]?.start ?? 0) - Number(saved.rows[0]?.start ?? 0))
+  const currentKey = relativeRowsKey(current.rows)
+  if (currentKey === null || currentKey !== relativeRowsKey(saved.rows)) return null
+  if (Math.abs(currentFrames - savedFrames) > 1 || drift > 1 / FPS + 1e-9) return null
+  return { rows: saved.rows, frames: savedFrames }
+}
+
+/**
+ * The timeline a finished chapter build saved. Only a chapter with a cache id
+ * has a timeline worth reusing; a half-written cache must compile normally.
+ */
+export async function readSavedChapter(episodeDir, sec) {
+  const work = join(episodeDir, 'build', `h${sec}`)
+  let cache
+  try { cache = JSON.parse(await readFile(join(work, 'cache.json'), 'utf8')) } catch { return null }
+  if (!cache || typeof cache.id !== 'string' || !cache.id) return null
+  let saved
+  try {
+    saved = JSON.parse(await readFile(join(work, 'voice', 'build', 'timeline.json'), 'utf8'))
+  } catch { return null }
+  if (!saved || !Array.isArray(saved.lines) || !saved.lines.length) return null
+  const frames = Math.round(Number(saved.total) * FPS)
+  if (!Number.isFinite(frames) || frames <= 0) return null
+  return { rows: saved.lines, frames }
+}
+
 /**
  * Compile the whole episode: every chapter gets its own project folder under
  * `build/hN` and a scene id derived from its cache fingerprint.
@@ -518,55 +590,6 @@ export async function buildEpisodeScenes({
   const cues = []
   let startFrames = 0
 
-  // A sentence-length change that is not a whole number of frames moves the
-  // next chapter's boundary by a few milliseconds. Its rows are rebuilt from
-  // absolute voice times minus the frame-aligned boundary, so that residue
-  // lands in the chapter fingerprint even when the chapter itself is untouched.
-  // The edit preview already places untouched chapters by their original
-  // chapter-relative timing; production should agree.
-  const canonical = (value) => {
-    if (Array.isArray(value)) return value.map(canonical)
-    if (value && typeof value === 'object') {
-      return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]))
-    }
-    return value
-  }
-  const relativeRowsKey = (rows) => {
-    const first = Number(rows[0]?.start)
-    if (!rows.length || !Number.isFinite(first)) return null
-    // Absolute word times are stored to the millisecond and the new chapter
-    // boundary may not be on that grid, so an untouched word can move by 1 ms.
-    // Compare the grid the renderer actually uses: chapter-relative frames.
-    const atFrame = (time) => Math.round((Number(time) - first) * FPS)
-    return JSON.stringify(canonical(rows.map((row) => ({
-      stable_id: row.stable_id,
-      sec: row.sec,
-      name: row.name,
-      sub: row.sub,
-      dur: row.dur,
-      file: row.file,
-      cues: row.cues,
-      start: atFrame(row.start),
-      words: (row.words ?? []).map((word) => [word.w, atFrame(word.t)]),
-    }))))
-  }
-  // Only a chapter that already finished a build has a fingerprint and a
-  // timeline worth reusing; a half-written cache must compile normally.
-  const previousChapter = async (sec) => {
-    const work = join(episodeDir, 'build', `h${sec}`)
-    let cache
-    try { cache = JSON.parse(await readFile(join(work, 'cache.json'), 'utf8')) } catch { return null }
-    if (!cache || typeof cache.id !== 'string' || !cache.id) return null
-    let saved
-    try {
-      saved = JSON.parse(await readFile(join(work, 'voice', 'build', 'timeline.json'), 'utf8'))
-    } catch { return null }
-    if (!saved || !Array.isArray(saved.lines) || !saved.lines.length) return null
-    const frames = Math.round(Number(saved.total) * FPS)
-    if (!Number.isFinite(frames) || frames <= 0) return null
-    return { rows: saved.lines, frames }
-  }
-
   for (const sec of chapters) {
     signal?.throwIfAborted?.()
     const nextLine = timeline.lines.find((line) => line.sec === sec + 1)
@@ -582,21 +605,19 @@ export async function buildEpisodeScenes({
     const frames = endFrames - startFrames
     let buildRows = rows
     let buildFrames = frames
-    const previous = await previousChapter(sec)
-    if (previous) {
-      const drift = Math.abs(Number(rows[0]?.start ?? 0) - Number(previous.rows[0]?.start ?? 0))
-      // Content, subtitles and word positions must be identical relative to the
-      // chapter's own first sentence; only the frame-aligned boundary moved.
-      const currentKey = relativeRowsKey(rows)
-      const sameRows = currentKey !== null && currentKey === relativeRowsKey(previous.rows)
-      if (sameRows && Math.abs(frames - previous.frames) <= 1 && drift <= 1 / FPS + 1e-9) {
-        // Feed the old relative timing and frame count back to buildChapter so
-        // its normal full-fingerprint check still decides reuse. Shots, assets,
-        // cuts, accent and templates come from the current episode either way,
-        // so a real change still misses the cache and recompiles.
-        buildRows = previous.rows
-        buildFrames = previous.frames
-      }
+    // A sentence-length change that is not a whole number of frames moves the
+    // next chapter's boundary by a few milliseconds. Its rows are rebuilt from
+    // absolute voice times minus the frame-aligned boundary, so that residue
+    // lands in the chapter fingerprint even when the chapter itself is
+    // untouched. Reuse the saved relative timing when only the boundary moved;
+    // the full fingerprint check in buildChapter still decides.
+    const previous = await readSavedChapter(episodeDir, sec)
+    const reusable = previous && reusableChapterTiming({ current: { rows, frames }, saved: previous })
+    if (reusable) {
+      // Shots, assets, cuts, accent and templates come from the current episode
+      // either way, so a real change still misses the cache and recompiles.
+      buildRows = reusable.rows
+      buildFrames = reusable.frames
     }
     const built = await buildChapter({
       episodeDir,
