@@ -1406,6 +1406,12 @@ window.__ModuleLoader__.load({
       .lwb-sidechat-check code { padding:0 4px; border-radius:4px; color:var(--lwb-muted); background:var(--lwb-sunken); font-size:11px; }
       .lwb-sidechat-context-actions { display:flex; flex-wrap:wrap; gap:6px; }
       .lwb-sidechat-selection { max-height:110px; overflow:auto; margin:0; padding:8px 10px; border:1px dashed var(--lwb-line); border-radius:8px; color:var(--lwb-muted); font-family:inherit; font-size:12px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .lwb-sidechat-selection-card { display:grid; gap:8px; border-bottom:1px solid var(--lwb-line); background:var(--lwb-surface); }
+      .lwb-sidechat-selection-card > strong { font-size:12px; }
+      .lwb-sidechat-meta dd[data-wrap="true"] { max-height:92px; overflow:auto; white-space:normal; overflow-wrap:anywhere; text-overflow:clip; }
+      .lwb-sidechat-field { display:grid; gap:4px; min-width:0; color:var(--lwb-muted); }
+      .lwb-sidechat-field > span { font-size:12px; }
+      .lwb-sidechat-hint { margin:0; color:var(--lwb-muted); font-size:11px; line-height:1.5; }
       .lwb-sidechat-conversation { display:flex; min-height:0; flex:1; flex-direction:column; }
       .lwb-sidechat-conversation > * { min-height:0; flex:1; }
       .lwb-sidechat-foot { display:flex; flex:none; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; border-top:1px solid var(--lwb-line); color:var(--lwb-muted); font-size:11px; }
@@ -5596,7 +5602,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function CapabilityPage({ renderConversation, focusSession, onWorkItemChange }) {
+    function CapabilityPage({ renderConversation, focusSession, onWorkItemChange, sideChat }) {
       const state = useProduct();
       const copy = useLwbCopy();
       const catalog = usePackCatalog();
@@ -5614,6 +5620,7 @@ window.__ModuleLoader__.load({
         packId: pack.id,
         studioItem: state.studioItem,
         onWorkItemChange,
+        sideChat,
         StudioNext,
         openStudio: () => navTo('studio'),
         lwbAccount: lwbAccountFacade,
@@ -5803,6 +5810,443 @@ window.__ModuleLoader__.load({
       return text ? text.slice(0, limit) : '';
     }
 
+    const SIDE_CHAT_SELECTION_FIELD_LIMIT = 8;
+    const SIDE_CHAT_ANSWER_TEXT_LIMIT = SIDE_CHAT_SELECTION_LIMIT;
+
+    /**
+     * A page-owned binding travels beside the request so an answer is tied to
+     * the sentence, revision and local change the request was made for. The
+     * shell bounds the fields but never interprets their meaning.
+     */
+    function sideChatBindingValue(value) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      const out = {};
+      let count = 0;
+      for (const [name, entry] of Object.entries(value)) {
+        if (count >= 8) break;
+        if (!/^[A-Za-z][A-Za-z0-9_]{0,31}$/u.test(name)) continue;
+        if (typeof entry === 'string') {
+          out[name] = entry.slice(0, 200);
+          count += 1;
+        } else if (typeof entry === 'number' && Number.isFinite(entry)) {
+          out[name] = entry;
+          count += 1;
+        }
+      }
+      return count > 0 ? out : null;
+    }
+
+    function sideChatSequenceValue(value) {
+      const number = Number(value);
+      return Number.isFinite(number) ? Math.max(0, Math.trunc(number)) : 0;
+    }
+
+    /**
+     * Normalise a professional page's generic selection handoff.
+     *
+     * The shell renders labels and one optional request, but never interprets
+     * the work position. The page owns what "current chapter, sentence, shot
+     * and baseline version" mean; this value is only a bounded transport.
+     */
+    function sideChatSelectionValue(value) {
+      if (value === null || value === undefined || typeof value !== 'object' || Array.isArray(value)) return null;
+      const key = typeof value.key === 'string' ? value.key.trim().slice(0, 240) : '';
+      if (!key) return null;
+      const sequence = sideChatSequenceValue(value.sequence);
+      const binding = sideChatBindingValue(value.binding);
+      const fields = [];
+      for (const row of Array.isArray(value.fields) ? value.fields : []) {
+        if (fields.length >= SIDE_CHAT_SELECTION_FIELD_LIMIT) break;
+        const label = typeof row?.label === 'string' ? row.label.trim().slice(0, 40) : '';
+        const text = typeof row?.value === 'string' ? row.value.trim().slice(0, SIDE_CHAT_ANSWER_TEXT_LIMIT) : '';
+        if (label && text) fields.push({ label, value: text });
+      }
+      const request = value.request && typeof value.request === 'object' ? {
+        label: sideChatClip(typeof value.request.label === 'string' ? value.request.label.trim() : '', 40),
+        inputLabel: sideChatClip(typeof value.request.inputLabel === 'string' ? value.request.inputLabel.trim() : '', 40),
+        placeholder: sideChatClip(typeof value.request.placeholder === 'string' ? value.request.placeholder.trim() : '', 90),
+        requirementLabel: sideChatClip(typeof value.request.requirementLabel === 'string' ? value.request.requirementLabel.trim() : '', 40),
+        promptPrefix: typeof value.request.promptPrefix === 'string'
+          ? value.request.promptPrefix.trim().slice(0, SIDE_CHAT_SELECTION_LIMIT) : '',
+        promptSuffix: typeof value.request.promptSuffix === 'string'
+          ? value.request.promptSuffix.trim().slice(0, 1000) : '',
+      } : null;
+      const answerAction = value.answerAction && typeof value.answerAction === 'object' ? {
+        label: sideChatClip(typeof value.answerAction.label === 'string' ? value.answerAction.label.trim() : '', 40),
+        hint: sideChatClip(typeof value.answerAction.hint === 'string' ? value.answerAction.hint.trim() : '', 180),
+      } : null;
+      const workId = typeof value.workId === 'string' || typeof value.workId === 'number'
+        ? String(value.workId).slice(0, 160) : '';
+      return {
+        key,
+        workId,
+        title: sideChatClip(typeof value.title === 'string' ? value.title.trim() : '', 40),
+        sequence,
+        binding,
+        fields,
+        request: request && request.label && request.promptPrefix ? request : null,
+        answerAction: answerAction && answerAction.label ? answerAction : null,
+      };
+    }
+
+    function sideChatSameSelection(left, right) {
+      if (left === right) return true;
+      if (!left || !right) return false;
+      return left.route === right.route
+        && left.selection?.key === right.selection?.key
+        && sideChatSequenceValue(left.selection?.sequence) === sideChatSequenceValue(right.selection?.sequence);
+    }
+
+    /**
+     * Only a report from the current capability route may name a selection,
+     * and a selection that names another work item is never shown beside it.
+     */
+    function sideChatResolvedSelection(reported, route, workItem) {
+      if (!reported || typeof reported !== 'object' || reported.route !== route) return null;
+      const selection = reported.selection;
+      if (!selection) return null;
+      if (selection.workId && workItem?.id && selection.workId !== workItem.id) return null;
+      return selection;
+    }
+
+    /** The one-line requirement becomes one labelled line inside the prompt. */
+    function sideChatSelectionPrompt(request, requirement) {
+      if (!request || typeof request.promptPrefix !== 'string' || !request.promptPrefix.trim()) return '';
+      const value = typeof requirement === 'string' ? requirement.replace(/\s+/gu, ' ').trim() : '';
+      const label = typeof request.requirementLabel === 'string' && request.requirementLabel.trim()
+        ? request.requirementLabel.trim() : '改写要求';
+      const suffix = typeof request.promptSuffix === 'string' ? request.promptSuffix.trim() : '';
+      return [request.promptPrefix.trim(), `${label}：${value}`, suffix].filter(Boolean).join('\n');
+    }
+
+    /** Stable per-answer identity for the selected final answer. */
+    function sideChatFingerprint(text) {
+      const value = typeof text === 'string' ? text : String(text ?? '');
+      let hash = 0x811c9dc5;
+      for (let index = 0; index < value.length; index += 1) {
+        hash ^= value.charCodeAt(index);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+      }
+      return `${value.length.toString(16)}-${hash.toString(16)}`;
+    }
+
+    function sideChatAnswerKey(token) {
+      if (!token || typeof token !== 'object') return '';
+      const sessionId = typeof token.sessionId === 'string' ? token.sessionId.trim().slice(0, 200) : '';
+      const turn = typeof token.turn === 'string' || typeof token.turn === 'number' ? String(token.turn).trim() : '';
+      const nodeKey = typeof token.nodeKey === 'string' ? token.nodeKey.trim().slice(0, 200) : '';
+      const fingerprint = typeof token.fingerprint === 'string' ? token.fingerprint.trim().slice(0, 80) : '';
+      if (!sessionId || !turn || !nodeKey || !fingerprint) return '';
+      return `${sessionId}\n${turn}\n${nodeKey}\n${fingerprint}`;
+    }
+
+    /** A selected answer arrives already bounded; a missing token is refused. */
+    function sideChatAnswerValue(value) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      const text = typeof value.text === 'string' ? value.text.trim() : '';
+      const token = value.token && typeof value.token === 'object' ? {
+        sessionId: typeof value.token.sessionId === 'string' ? value.token.sessionId.trim() : '',
+        turn: typeof value.token.turn === 'string' || typeof value.token.turn === 'number' ? String(value.token.turn) : '',
+        nodeKey: typeof value.token.nodeKey === 'string' ? value.token.nodeKey.trim() : '',
+        fingerprint: typeof value.token.fingerprint === 'string' ? value.token.fingerprint.trim() : '',
+      } : null;
+      const key = sideChatAnswerKey(token);
+      if (!text || !key) return null;
+      return {
+        key,
+        text: text.slice(0, SIDE_CHAT_ANSWER_TEXT_LIMIT),
+        token,
+        request: sideChatAnswerRequestValue(value.request),
+        at: Number.isFinite(value.at) ? value.at : 0,
+      };
+    }
+
+    function sideChatResolvedAnswer(reported, route, workItem, selection) {
+      if (!reported || typeof reported !== 'object' || reported.route !== route) return null;
+      if (reported.workId && workItem?.id && reported.workId !== workItem.id) return null;
+      // The answer was selected beside one edit selection; the page must not
+      // receive it after switching to another work item.
+      if (reported.workId && selection?.workId && reported.workId !== selection.workId) return null;
+      return reported.value || null;
+    }
+
+    function sideChatElementOf(node) {
+      if (!node) return null;
+      return node.nodeType === 1 ? node : (node.parentElement || null);
+    }
+
+    function sideChatNodeVisible(node) {
+      for (let current = node; current; current = current.parentElement) {
+        if (current.hidden || current.inert) return false;
+        const view = current.ownerDocument?.defaultView;
+        if (typeof view?.getComputedStyle === 'function') {
+          const style = view.getComputedStyle(current);
+          if (style.display === 'none' || style.visibility === 'hidden') return false;
+        }
+      }
+      return true;
+    }
+
+    function sideChatAnswerScope(root) {
+      if (!root || typeof root.querySelectorAll !== 'function') return null;
+      return typeof root.querySelector === 'function'
+        ? (root.querySelector('[data-conversation-region="chat"]') || root) : root;
+    }
+
+    function sideChatTurnNumbers(root) {
+      const scope = sideChatAnswerScope(root);
+      if (!scope) return [];
+      return Array.from(scope.querySelectorAll?.('[data-chat-turn]') || [])
+        .map(row => Number(row?.getAttribute?.('data-chat-turn')))
+        .filter(value => Number.isFinite(value));
+    }
+
+    /**
+     * Settled assistant answers inside this assistant panel only.
+     *
+     * `data-text-interaction-source` is absent while a reply streams and on
+     * interrupted replies, so requiring it is what makes "completed" mean the
+     * creator could actually select the text. Visibility is deliberately not
+     * consulted: the narrow layout hides the aside while the work page is in
+     * front, and that must not make an otherwise current answer unusable.
+     */
+    function sideChatSettledAnswers(root) {
+      const scope = sideChatAnswerScope(root);
+      if (!scope) return [];
+      return Array.from(scope.querySelectorAll?.('[data-chat-flow-kind="assistant-step"]') || [])
+        .filter(node => node && typeof node.querySelector === 'function')
+        .filter(node => Boolean(node.querySelector('[data-text-interaction-source]')))
+        .filter(node => !node.querySelector('[data-streaming]'))
+        .filter(node => !node.closest?.('[data-turn-process-hidden]'))
+        .filter(node => node.isConnected !== false)
+        .map(node => {
+          const turn = node.getAttribute?.('data-chat-turn') || '';
+          const nodeKey = node.getAttribute?.('data-chat-node-key') || '';
+          return { node, turn, nodeKey, fingerprint: sideChatFingerprint(node.textContent || '') };
+        })
+        .filter(entry => entry.turn && entry.nodeKey);
+    }
+
+    function sideChatSettledAnswerTurns(root) {
+      return sideChatSettledAnswers(root)
+        .map(entry => Number(entry.turn))
+        .filter(value => Number.isFinite(value));
+    }
+
+    /**
+     * The last completed assistant answer inside this assistant panel.
+     *
+     * The shell never scans another Session: callers pass the side panel's own
+     * content root, and only answers inside it are considered.
+     */
+    function sideChatCurrentAnswer(root) {
+      const answers = sideChatSettledAnswers(root);
+      const entry = answers[answers.length - 1];
+      if (!entry) return null;
+      // A later user message opens a newer Turn even before its answer
+      // arrives. That makes this completed answer old for suggestion use.
+      const superseded = sideChatTurnNumbers(root).some(value => value > Number(entry.turn));
+      return { ...entry, superseded };
+    }
+
+    /** The last completed answer and highest turn seen before a request is inserted. */
+    function sideChatAnswerWatermark(root, sessionId) {
+      const available = Boolean(root && typeof root.querySelectorAll === 'function');
+      const current = available ? sideChatCurrentAnswer(root) : null;
+      const turns = available ? sideChatTurnNumbers(root) : [];
+      const maxTurn = turns.reduce((max, value) => Math.max(max, value), current ? Number(current.turn) : 0);
+      return {
+        available,
+        sessionId: typeof sessionId === 'string' ? sessionId : '',
+        turn: current ? current.turn : '',
+        nodeKey: current ? current.nodeKey : '',
+        fingerprint: current ? current.fingerprint : '',
+        maxTurn: Number.isFinite(maxTurn) ? maxTurn : 0,
+      };
+    }
+
+    function sideChatMarkerValue(value) {
+      if (!value || typeof value !== 'object') return null;
+      const maxTurn = Number(value.maxTurn);
+      return {
+        available: value.available === true,
+        turn: typeof value.turn === 'string' || typeof value.turn === 'number' ? String(value.turn).slice(0, 40) : '',
+        nodeKey: typeof value.nodeKey === 'string' ? value.nodeKey.slice(0, 200) : '',
+        fingerprint: typeof value.fingerprint === 'string' ? value.fingerprint.slice(0, 80) : '',
+        maxTurn: Number.isFinite(maxTurn) ? Math.max(0, Math.trunc(maxTurn)) : 0,
+      };
+    }
+
+    /** Bind one successfully inserted request to its session, selection and answer marker. */
+    function sideChatRequestValue({ sessionId, selection, marker, at } = {}) {
+      const session = typeof sessionId === 'string' ? sessionId.trim().slice(0, 200) : '';
+      const selectionKey = typeof selection?.key === 'string' ? selection.key.trim().slice(0, 240) : '';
+      if (!session || !selectionKey) return null;
+      const workId = typeof selection.workId === 'string' || typeof selection.workId === 'number'
+        ? String(selection.workId).slice(0, 160) : '';
+      return {
+        sessionId: session,
+        selectionKey,
+        sequence: sideChatSequenceValue(selection.sequence),
+        workId,
+        binding: sideChatBindingValue(selection.binding),
+        marker: sideChatMarkerValue(marker),
+        at: Number.isFinite(at) ? at : 0,
+      };
+    }
+
+    function sideChatAnswerRequestValue(value) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      const request = sideChatRequestValue({
+        sessionId: value.sessionId,
+        selection: {
+          key: value.selectionKey,
+          sequence: value.sequence,
+          workId: value.workId,
+          binding: value.binding,
+        },
+      });
+      if (!request) return null;
+      return {
+        sessionId: request.sessionId,
+        selectionKey: request.selectionKey,
+        sequence: request.sequence,
+        workId: request.workId,
+        binding: request.binding,
+      };
+    }
+
+    /**
+     * A selected answer is usable only for the request that was inserted
+     * before it: same Session, unchanged selection, and the first completed
+     * round after the recorded answer marker.
+     */
+    function sideChatAnswerAfterRequest(request, result, selection, root) {
+      if (!request) return { ok: false, reason: '先在右侧点“请助理改这句”插入这次请求，再选它之后的新回答。' };
+      if (!result || result.ok !== true || !result.token) {
+        return { ok: false, reason: '先选中侧栏最后一条已完成回答里的一段。' };
+      }
+      const token = result.token;
+      if (!request.sessionId || request.sessionId !== token.sessionId) {
+        return { ok: false, reason: '这条回答不在这次请求的侧栏会话里，不能使用。' };
+      }
+      if (request.selectionKey !== selection?.key
+        || sideChatSequenceValue(request.sequence) !== sideChatSequenceValue(selection?.sequence)) {
+        return { ok: false, reason: '工作页的句子、镜头或草稿已变化，这次请求已作废；请重新点“请助理改这句”。' };
+      }
+      if (request.workId && selection?.workId && request.workId !== selection.workId) {
+        return { ok: false, reason: '作品已切换，这次请求的回答不能用于当前作品。' };
+      }
+      const turn = Number(token.turn);
+      if (!Number.isFinite(turn)) {
+        return { ok: false, reason: '这条回答缺少可核对的轮次；请等它完成后再选。' };
+      }
+      const current = sideChatCurrentAnswer(root);
+      if (current?.superseded) {
+        return { ok: false, reason: '这条回答之后又有了新消息；请等最新一轮完成后再选。' };
+      }
+      const marker = request.marker;
+      if (marker?.available) {
+        const floor = Number(marker.maxTurn);
+        if (!Number.isFinite(floor) || turn <= floor) {
+          return { ok: false, reason: '这条回答早于这次请求；请选插入“请助理改这句”之后完成的新回答。' };
+        }
+        const later = sideChatSettledAnswerTurns(root).filter(value => value > floor);
+        if (later.length > 0 && Math.min(...later) !== turn) {
+          return { ok: false, reason: '选中的不是这次请求后的第一轮回答；请选该轮完成后的回答。' };
+        }
+      } else if (!(turn > 0)) {
+        return { ok: false, reason: '这条回答缺少可核对的轮次；请等它完成后再选。' };
+      }
+      return { ok: true };
+    }
+
+    /**
+     * A captured answer stays usable only while it is still this panel's last
+     * completed answer in the same Session. A new turn, a regenerated answer,
+     * another Session or a closed panel all invalidate it.
+     */
+    function sideChatAnswerTokenLive(root, token) {
+      const expected = sideChatAnswerKey(token);
+      if (!expected || !root || root.isConnected === false) return false;
+      const sessionId = typeof root.getAttribute === 'function'
+        ? (root.getAttribute('data-sidechat-session') || '') : '';
+      if (!sessionId || sessionId !== token.sessionId) return false;
+      const current = sideChatCurrentAnswer(root);
+      if (!current || current.superseded) return false;
+      return sideChatAnswerKey({
+        sessionId,
+        turn: current.turn,
+        nodeKey: current.nodeKey,
+        fingerprint: current.fingerprint,
+      }) === expected;
+    }
+
+    /**
+     * Read the creator's manual selection only when it is one span inside the
+     * final answer of this assistant panel's current Session. The action
+     * gesture must keep the selection alive; nothing is enumerated beyond the
+     * panel root.
+     */
+    function sideChatAnswerSelection(selection, root, sessionId, limit = SIDE_CHAT_ANSWER_TEXT_LIMIT) {
+      if (!selection || selection.rangeCount !== 1 || selection.isCollapsed || typeof selection.toString !== 'function') {
+        return { ok: false, reason: '先在这条侧栏会话的最后一条回答里选中要用的文字。' };
+      }
+      const text = selection.toString().trim();
+      if (!text) return { ok: false, reason: '选中的文字是空的，请重新选择。' };
+      if (Array.from(text).length > limit) {
+        return { ok: false, reason: `选中 ${Array.from(text).length} 字，超过 ${limit} 字；请只选要替换这一句的一段。` };
+      }
+      if (!root || typeof root.contains !== 'function') return { ok: false, reason: '侧栏会话还没有准备好。' };
+      if (!sessionId) return { ok: false, reason: '先开始或继续侧栏会话，再选择回答。' };
+      const rootSession = typeof root.getAttribute === 'function'
+        ? (root.getAttribute('data-sidechat-session') || '') : '';
+      if (!rootSession || rootSession !== sessionId) {
+        return { ok: false, reason: '只能选当前这条侧栏会话里的回答；其他会话不会被读取。' };
+      }
+      const anchor = sideChatElementOf(selection.anchorNode);
+      const focus = sideChatElementOf(selection.focusNode);
+      if (!anchor || !focus || !root.contains(anchor) || !root.contains(focus)) {
+        return { ok: false, reason: '只能选侧栏这条会话里的回答；其他会话和输入区不会被读取。' };
+      }
+      const source = anchor.closest?.('[data-text-interaction-source]');
+      if (!source || !source.contains?.(selection.anchorNode) || !source.contains?.(selection.focusNode)) {
+        return { ok: false, reason: '选区的两端要在同一条回答里。' };
+      }
+      if (!sideChatNodeVisible(source) || source.isConnected === false) {
+        return { ok: false, reason: '这段回答现在不可见，先展开这条回答再选。' };
+      }
+      if (source.closest?.('[data-message-bubble], [data-composer-seat], [contenteditable="true"], [data-text-interaction-exclude], [data-variant="think"], [hidden], [inert], [data-turn-process-hidden]')) {
+        return { ok: false, reason: '请只选助手的最终回答文字，不要选输入区或过程内容。' };
+      }
+      const node = source.closest?.('[data-chat-flow-kind="assistant-step"]');
+      if (!node || typeof node.getAttribute !== 'function') {
+        return { ok: false, reason: '只有已完成的助手回答可以作为页面建议。' };
+      }
+      const turn = node.getAttribute('data-chat-turn') || '';
+      const nodeKey = node.getAttribute('data-chat-node-key') || '';
+      if (!turn || !nodeKey) {
+        return { ok: false, reason: '这条回答缺少可核对的顺序信息；请等它完成后再选。' };
+      }
+      const current = sideChatCurrentAnswer(root);
+      if (!current || current.node !== node || current.turn !== turn || current.nodeKey !== nodeKey) {
+        return { ok: false, reason: '只能使用侧栏当前最后一条完成回答；这条回答之后又有了新内容。' };
+      }
+      if (current.superseded) {
+        return { ok: false, reason: '这条回答之后又有了新消息；请等最新回答完成后再选。' };
+      }
+      return {
+        ok: true,
+        text,
+        token: {
+          sessionId,
+          turn,
+          nodeKey,
+          fingerprint: current.fingerprint,
+        },
+      };
+    }
+
     function sideChatContextRows({ pack, menu, item, selectionText }) {
       const rows = [];
       const title = typeof pack?.name === 'string' ? pack.name.trim() : '';
@@ -5915,7 +6359,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function SideChatPanel({ pack, menu, workItem, workRef, renderSlot, renderFactorySlot, SessionProvider }) {
+    function SideChatPanel({ pack, menu, workItem, workRef, selection, contentRef, onAssistantAnswer, renderSlot, renderFactorySlot, SessionProvider }) {
       const sessions = useObservable(services?.sessions?.list, undefined);
       const workspaces = useObservable(services?.workspaces?.list, undefined);
       const openSession = useObservable(services?.uiSession?.adapter?.current, undefined);
@@ -5948,6 +6392,11 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('');
       const [notice, setNotice] = React.useState(null);
       const [selectionText, setSelectionText] = React.useState('');
+      const [requirement, setRequirement] = React.useState('');
+      // Only a successfully inserted request may receive the next answer. The
+      // marker records the last completed answer before insertion, so an older
+      // answer can never be presented as the reply to this request.
+      const [pendingRequest, setPendingRequest] = React.useState(null);
       const [picked, setPicked] = React.useState({ title: true, stage: true, item: false, status: false, selection: false });
       const creatingRef = React.useRef(false);
       const keyEpoch = React.useRef(0);
@@ -6009,6 +6458,15 @@ window.__ModuleLoader__.load({
         setSelectionText('');
         setPicked({ title: true, stage: true, item: false, status: false, selection: false });
       }, [workIdentity, workKey]);
+
+      // A new sentence, version, work item or local draft change is a different
+      // request. The previous request marker is dropped rather than compared
+      // later, so switching away and back can never revive it.
+      React.useEffect(() => {
+        setRequirement('');
+        setNotice(null);
+        setPendingRequest(null);
+      }, [selection?.key, selection?.sequence, workIdentity, sessionId]);
 
       const begin = async () => {
         if (creatingRef.current || workspacePending) return;
@@ -6073,6 +6531,72 @@ window.__ModuleLoader__.load({
         else setNotice({ tone: 'warn', text: '会话尚未加载完成，稍后再试。' });
       };
 
+      const insertSelectionRequest = () => {
+        if (!selection?.request) return;
+        if (!sessionId) {
+          setNotice({ tone: 'warn', text: '先开始或继续侧栏会话，再把选区请求交给助理。' });
+          return;
+        }
+        const line = requirement.trim();
+        if (!line) {
+          setNotice({ tone: 'warn', text: `先写一行${selection.request.inputLabel || '改写要求'}。` });
+          return;
+        }
+        const text = sideChatSelectionPrompt(selection.request, line);
+        const marker = sideChatAnswerWatermark(contentRef?.current, sessionId);
+        const result = insertSideChatContext(services, sessionId, text);
+        if (result === 'applied') {
+          setPendingRequest(sideChatRequestValue({
+            sessionId, selection, marker, at: Date.now(),
+          }));
+          setNotice({
+            tone: 'status',
+            text: '已把页面提供的选区请求插入输入框，尚未发送；原有草稿会保留。等这一轮回答完成后，再选中该轮回答里的一段。',
+          });
+        } else if (result === 'blocked') setNotice({ tone: 'warn', text: '会话正在提交或编辑器不可编辑，稍后再试。' });
+        else if (result === 'preserved') setNotice({ tone: 'warn', text: '输入框未被修改，请检查会话状态后再试。' });
+        else setNotice({ tone: 'warn', text: '会话尚未加载完成，稍后再试。' });
+      };
+
+      const captureAnswerSelection = () => {
+        if (!sessionId) {
+          setNotice({ tone: 'warn', text: '先开始或继续侧栏会话，再选择回答。' });
+          return;
+        }
+        const result = sideChatAnswerSelection(
+          typeof window === 'undefined' ? undefined : window.getSelection?.(),
+          contentRef?.current,
+          sessionId,
+        );
+        if (!result.ok) {
+          setNotice({ tone: 'warn', text: result.reason });
+          return;
+        }
+        const verdict = sideChatAnswerAfterRequest(pendingRequest, result, selection, contentRef?.current);
+        if (!verdict.ok) {
+          setNotice({ tone: 'warn', text: verdict.reason });
+          return;
+        }
+        if (typeof onAssistantAnswer !== 'function') {
+          setNotice({ tone: 'warn', text: '当前页面没有接收选中回答的入口。' });
+          return;
+        }
+        onAssistantAnswer({
+          text: result.text,
+          token: result.token,
+          at: Date.now(),
+          request: pendingRequest ? {
+            sessionId: pendingRequest.sessionId,
+            selectionKey: pendingRequest.selectionKey,
+            sequence: pendingRequest.sequence,
+            workId: pendingRequest.workId,
+            binding: pendingRequest.binding,
+          } : null,
+        });
+        setPendingRequest(null);
+        setNotice({ tone: 'status', text: '已把选中的回答交给当前页面；请在那里核对后再决定是否采用。' });
+      };
+
       const resumeMissing = Boolean(resumeId) && sessions?.phase === 'ready' && !sessions?.byId?.[resumeId];
       const canEmbed = Boolean(SessionProvider && renderFactorySlot && services?.sessions?.retain);
       const contextRows = sideChatContextRows({ pack, menu, item: activeWork, selectionText })
@@ -6092,7 +6616,57 @@ window.__ModuleLoader__.load({
         ),
       );
 
+      // The page owns the meaning of these rows. The shell only shows them and
+      // writes the request it is handed into the retained Session's draft; it
+      // neither reads the work item nor sends anything.
+      const selectionCard = selection ? h('section', {
+        className: 'lwb-sidechat-context lwb-sidechat-selection-card',
+        'data-sidechat-selection': selection.key,
+      },
+      h('strong', null, selection.title || '当前页面选区'),
+      h('dl', { className: 'lwb-sidechat-meta' }, selection.fields.map((field, index) => h('div', { key: `${index}:${field.label}` },
+        h('dt', null, field.label),
+        h('dd', { title: field.value, 'data-wrap': field.value.length > 42 ? 'true' : undefined }, field.value)))),
+      selection.request
+        ? h('div', { className: 'lwb-sidechat-context-body' },
+          h('label', { className: 'lwb-sidechat-field' },
+            h('span', null, selection.request.inputLabel || '一行改写要求'),
+            h('input', {
+              className: 'lwb-input', type: 'text', value: requirement,
+              placeholder: selection.request.placeholder || '',
+              disabled: !sessionId,
+              onChange: event => setRequirement(event.target.value),
+            })),
+          h('button', {
+            type: 'button', className: 'lwb-sidechat-primary', 'data-sidechat-request': 'true',
+            disabled: !sessionId || !requirement.trim(), onClick: insertSelectionRequest,
+          }, selection.request.label),
+          !sessionId && h('p', { className: 'lwb-sidechat-hint' }, '先开始或继续侧栏会话；只写入输入框，不发送。'))
+        : null,
+      (selection.request || selection.answerAction)
+        ? pendingRequest
+          ? h('p', { className: 'lwb-sidechat-hint', 'data-sidechat-request-bound': 'true' },
+            '已绑定这次请求：等这一轮完成后，选中该轮回答里要用的那段。')
+          : h('p', { className: 'lwb-sidechat-hint', 'data-sidechat-request-missing': 'true' },
+            '先在右侧插入“请助理改这句”，再选它之后完成的回答；旧回答不能直接用于当前句子。')
+        : null,
+      selection.answerAction
+        ? h('div', { className: 'lwb-sidechat-context-body' },
+          h('p', { className: 'lwb-sidechat-hint' }, selection.answerAction.hint || '在侧栏最后一条回答里选中一段，再点下面的按钮。'),
+          h('button', {
+            type: 'button', className: 'lwb-sidechat-secondary', 'data-sidechat-answer': 'true',
+            disabled: !sessionId,
+            onMouseDown: event => event.preventDefault(),
+            onClick: captureAnswerSelection,
+          }, selection.answerAction.label))
+        : null,
+      ) : null;
+      const noticeBar = notice ? h('div', { className: 'lwb-sidechat-context' },
+        h('p', { className: 'lwb-sidechat-notice', role: 'status', 'data-tone': notice.tone || 'status' }, notice.text)) : null;
+
       const start = h('div', { className: 'lwb-sidechat-start' },
+        selectionCard,
+        noticeBar,
         h('p', null, '在当前专业页旁边开一个独立会话。它不读取普通对话、私人记忆或页面内容；只有你勾选并插入的上下文会写入输入框。'),
         h('dl', { className: 'lwb-sidechat-meta' },
           h('div', null, h('dt', null, '当前工作区'), h('dd', { title: workspaceLabel }, workspaceLabel || (workspacePending ? '正在读取工作区…' : '未关联工作区'))),
@@ -6121,7 +6695,12 @@ window.__ModuleLoader__.load({
         error && h('p', { className: 'lwb-sidechat-notice', role: 'alert', 'data-tone': 'error' }, error),
       );
 
-      const session = h('div', { className: 'lwb-sidechat-content' },
+      const session = h('div', {
+        className: 'lwb-sidechat-content', ref: contentRef,
+        'data-sidechat-session': sessionId || undefined,
+      },
+        selectionCard,
+        noticeBar,
         canEmbed && h('section', { className: 'lwb-sidechat-context' },
           h('details', null,
             h('summary', null, '插入当前上下文（只写入输入框，不发送）'),
@@ -6149,7 +6728,6 @@ window.__ModuleLoader__.load({
               selectionText && h('pre', { className: 'lwb-sidechat-selection' }, selectionText),
             ),
           ),
-          notice && h('p', { className: 'lwb-sidechat-notice', role: 'status', 'data-tone': notice.tone || 'status' }, notice.text),
         ),
         error && h('p', { className: 'lwb-sidechat-notice', role: 'alert', 'data-tone': 'error' }, error),
         canEmbed
@@ -6192,10 +6770,13 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function SideChatWorkspace({ children, pack, menu, workItem, workRef, renderSlot, renderFactorySlot, SessionProvider }) {
+    function SideChatWorkspace({ children, pack, menu, workItem, workRef, selection, contentRef, onAssistantAnswer, renderSlot, renderFactorySlot, SessionProvider }) {
       return h('div', { className: 'lwb-sidechat-layout' },
         h('div', { className: 'lwb-sidechat-work', ref: workRef }, children),
-        h(SideChatPanel, { pack, menu, workItem, workRef, renderSlot, renderFactorySlot, SessionProvider }),
+        h(SideChatPanel, {
+          pack, menu, workItem, workRef, selection, contentRef, onAssistantAnswer,
+          renderSlot, renderFactorySlot, SessionProvider,
+        }),
       );
     }
 
@@ -6224,6 +6805,38 @@ window.__ModuleLoader__.load({
           ? current : next);
       }, []);
       const workItem = sideChatResolvedWorkItem(reportedWorkItem, state.capabilityPage);
+      // The page publishes a generic selection beside the assistant. It owns
+      // every content rule; the shell only keeps the route-scoped value so a
+      // report from the previous menu or another work item cannot leak in.
+      const [reportedSelection, setReportedSelection] = React.useState(null);
+      const reportSelection = React.useCallback((value) => {
+        const next = { route: capabilityRouteRef.current, selection: sideChatSelectionValue(value) };
+        setReportedSelection(current => sideChatSameSelection(current, next) ? current : next);
+      }, []);
+      const selection = sideChatResolvedSelection(reportedSelection, state.capabilityPage, workItem);
+      // A manual answer selection is handed to the page only after this shell
+      // has checked it against the assistant's own final answer. The content
+      // root makes that check local to this panel, never another Session.
+      const sideChatContentRef = React.useRef(null);
+      const workItemId = workItem?.id || selection?.workId || '';
+      const [reportedAnswer, setReportedAnswer] = React.useState(null);
+      const reportAssistantAnswer = React.useCallback((value) => {
+        const normalized = sideChatAnswerValue(value);
+        if (!normalized) return;
+        setReportedAnswer({ route: capabilityRouteRef.current, workId: workItemId, value: normalized });
+      }, [workItemId]);
+      const assistantAnswer = sideChatResolvedAnswer(reportedAnswer, state.capabilityPage, workItem, selection);
+      const consumeAssistantAnswer = React.useCallback((key) => {
+        setReportedAnswer(current => current && current.value?.key === key ? null : current);
+      }, []);
+      const verifyAssistantAnswer = React.useCallback(
+        (token) => sideChatAnswerTokenLive(sideChatContentRef.current, token), []);
+      const packSideChat = React.useMemo(() => ({
+        publishSelection: reportSelection,
+        assistantAnswer,
+        consumeAssistantAnswer,
+        verifyAssistantAnswer,
+      }), [reportSelection, assistantAnswer, consumeAssistantAnswer, verifyAssistantAnswer]);
       if (state.page === 'conversation') return h(React.Fragment, null, h(MobileNavToggle), h(ConversationOverlay, { renderSlot, useSessions, useWorkspaces }), h(ConversationMaterialEditor));
       // Pack pages live inside this overlay, so a Session shown there is rendered
       // by the pack page itself. Focusing one of those Sessions is what makes the
@@ -6235,7 +6848,7 @@ window.__ModuleLoader__.load({
       // says a run's process is read-only and where to change it.
       const renderConversation = ({ sessionId, readOnly = false, notice }) => h(EmbeddedConversationHost, { sessionId, readOnly, readOnlyNotice: notice, SessionProvider, renderFactorySlot, renderSlot });
       const body = h(React.Fragment, null,
-        (state.page === 'capability' || (state.page === 'settings' && state.accountReturnRoute)) && h('div', { key: 'capability', hidden: state.page !== 'capability', style: state.page !== 'capability' ? { display: 'none' } : undefined }, h(CapabilityPage, { renderConversation, focusSession, onWorkItemChange: reportWorkItem })),
+        (state.page === 'capability' || (state.page === 'settings' && state.accountReturnRoute)) && h('div', { key: 'capability', hidden: state.page !== 'capability', style: state.page !== 'capability' ? { display: 'none' } : undefined }, h(CapabilityPage, { renderConversation, focusSession, onWorkItemChange: reportWorkItem, sideChat: packSideChat })),
         state.page === 'studio' ? h(StudioHome, { key: 'studio' }) : state.page === 'packs' ? h(PacksPage, { key: 'packs' }) : state.page === 'settings' ? h(SettingsPage, { key: 'settings', renderSlot }) : null);
       // The professional page is built once and handed to the side-assistant
       // wrapper as its child. Collapsing the assistant only hides the aside;
@@ -6255,6 +6868,7 @@ window.__ModuleLoader__.load({
           sideChat
             ? h(SideChatWorkspace, {
               pack: selected.pack, menu: selected.menu, workItem,
+              selection, contentRef: sideChatContentRef, onAssistantAnswer: reportAssistantAnswer,
               workRef, renderSlot, renderFactorySlot, SessionProvider,
             }, page)
             : page,

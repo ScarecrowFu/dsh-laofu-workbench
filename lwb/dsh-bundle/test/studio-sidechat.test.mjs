@@ -379,6 +379,126 @@ function textOf(node) {
   return (node.children || []).map(textOf).join('')
 }
 
+/** Mount the shipped panel with one published selection and a controllable draft seam. */
+function selectionPanelFixture(selection) {
+  const panelStart = source.indexOf('function SideChatPanel(')
+  const panelEnd = source.indexOf('function SideChatWorkspace(', panelStart)
+  assert.ok(panelStart >= 0 && panelEnd > panelStart)
+  const storage = createStorage()
+  const drafts = []
+  const answers = []
+  const draft = { result: 'applied' }
+  const workspaces = {
+    phase: 'ready',
+    items: [{ workspaceId: 'w1', title: '测试工作区', path: '/root/work', sessionIds: ['main'] }],
+  }
+  const sessions = { phase: 'ready', ids: ['main'], byId: { main: { cwd: '/root/work' } } }
+  const services = {
+    sessions: {
+      list: { getSnapshot: () => sessions },
+      create: async () => 'session-side-1',
+      binding: id => id === 'session-side-1' ? { sessionId: id } : undefined,
+      retain: () => {},
+    },
+    workspaces: { list: { getSnapshot: () => workspaces } },
+    uiSession: { adapter: { current: { getSnapshot: () => ({ key: 'main' }) } } },
+    conversation: {
+      input: {
+        requestDraftInitialization: (target, options) => {
+          drafts.push({ target, options })
+          return draft.result
+        },
+      },
+    },
+  }
+  const view = createWindow(1280)
+  const contentRef = { current: null }
+  const runtime = createHookRuntime()
+  const context = {
+    React: runtime.React,
+    h,
+    services,
+    useObservable(observable, fallback) {
+      return observable?.getSnapshot ? observable.getSnapshot() : fallback
+    },
+    window: view,
+    document: createEventTarget(),
+    localStorage: storage,
+    EmbeddedConversationHost: 'EmbeddedConversationHost',
+    showConversation: () => {},
+  }
+  const api = vm.runInNewContext(`(() => {
+    ${helperSource()}
+    ${source.slice(panelStart, panelEnd)}
+    return { SideChatPanel }
+  })()`, context)
+  const panel = runtime.mount(api.SideChatPanel, {
+    pack: { id: 'review-film', name: '测评改片' },
+    menu: { label: '制片台' },
+    workItem: { id: 'ep17', title: '第三课' },
+    workRef: { current: { contains: () => false } },
+    selection,
+    contentRef,
+    onAssistantAnswer: value => answers.push(value),
+    renderSlot: () => null,
+    renderFactorySlot: () => null,
+    SessionProvider: 'SessionProvider',
+  })
+  return { panel, drafts, answers, draft, view, contentRef }
+}
+
+function fakeChatAnswer({ turn = '3', nodeKey = 'node-3', text = '速度是每秒十二次的百分之四十三。' } = {}) {
+  const source = {
+    nodeType: 1, isConnected: true, hidden: false, inert: false, parentElement: null,
+    contains: () => true, closest: () => null,
+  }
+  const node = {
+    nodeType: 1, isConnected: true, hidden: false, inert: false, parentElement: null,
+    textContent: text,
+    getAttribute(name) {
+      if (name === 'data-chat-turn') return turn
+      if (name === 'data-chat-node-key') return nodeKey
+      return null
+    },
+    querySelector: selector => selector === '[data-text-interaction-source]' ? source : null,
+    closest: () => null,
+  }
+  return { node, source }
+}
+
+function fakeChatRoot(answers, sessionId = 'session-side-1') {
+  const chat = {
+    querySelectorAll(selector) {
+      if (selector === '[data-chat-flow-kind="assistant-step"]') return answers.map(answer => answer.node)
+      return []
+    },
+  }
+  return {
+    isConnected: true,
+    getAttribute: name => name === 'data-sidechat-session' ? sessionId : null,
+    querySelector: selector => selector === '[data-conversation-region="chat"]' ? chat : null,
+    querySelectorAll: () => [],
+    contains: () => true,
+  }
+}
+
+function selectChatAnswer(answer, text) {
+  const anchor = {
+    nodeType: 1, isConnected: true, parentElement: null,
+    closest: selector => selector === '[data-text-interaction-source]' ? answer.source : null,
+  }
+  const focus = { nodeType: 1, parentElement: null }
+  answer.source.contains = node => node === anchor || node === focus
+  answer.source.closest = selector => selector.includes('assistant-step') ? answer.node : null
+  return {
+    rangeCount: 1,
+    isCollapsed: false,
+    toString: () => `  ${text ?? answer.node.textContent}  `,
+    anchorNode: anchor,
+    focusNode: focus,
+  }
+}
+
 test('the panel creates only on an explicit click, inserts the checked context, and survives collapsing', async () => {
   const helpers = loadHelpers()
   const panelStart = source.indexOf('function SideChatPanel(')
@@ -689,7 +809,7 @@ test('the shell keeps the professional page mounted beside the assistant', () =>
   const capabilityStart = source.indexOf('function CapabilityPage(')
   const capabilityEnd = source.indexOf('function MobileNavToggle(', capabilityStart)
   const capability = source.slice(capabilityStart, capabilityEnd)
-  assert.ok(capability.includes('function CapabilityPage({ renderConversation, focusSession, onWorkItemChange })'))
+  assert.ok(capability.includes('function CapabilityPage({ renderConversation, focusSession, onWorkItemChange, sideChat })'))
   assert.ok(capability.includes('onWorkItemChange,'), 'the host callback reaches every professional page')
   assert.ok(capability.includes('studioItem: state.studioItem'), 'the original handoff id remains available to pages')
 
@@ -707,4 +827,308 @@ test('the shell keeps the professional page mounted beside the assistant', () =>
   assert.equal(/\.send\s*\(/u.test(panel), false, 'the assistant never sends a message by itself')
   assert.equal(panel.includes('conversation.send'), false)
   assert.ok(panel.includes('在 DSH 对话中打开'), 'the non-embedding path is a real navigation, not a fake composer')
+})
+test('a published edit selection writes one explicit prompt and one answer handoff, never a send', async () => {
+  const panelStart = source.indexOf('function SideChatPanel(')
+  const panelEnd = source.indexOf('function SideChatWorkspace(', panelStart)
+  assert.ok(panelStart >= 0 && panelEnd > panelStart)
+
+  const selection = {
+    key: 'ep17:7:l-b1:2',
+    workId: 'ep17',
+    title: '当前改稿选区',
+    fields: [
+      { label: '位置', value: '第 02 章「实测」 · 第 1 句' },
+      { label: '镜头', value: '镜头 #2' },
+      { label: '剧本版本', value: 'r7 · 基准' },
+      { label: '原句', value: '速度是 12 次的 42%。' },
+    ],
+    request: {
+      label: '请助理改这句',
+      inputLabel: '一行改写要求',
+      placeholder: '例如：更口语一点',
+      requirementLabel: '改写要求',
+      promptPrefix: '【请助理改这句】\n第 02 章「实测」 · 第 1 句 · 镜头 #2 · 稿件 r7\n原句：速度是 12 次的 42%。',
+      promptSuffix: '只改这一句：保持一句、不换行。',
+    },
+    answerAction: { label: '用选中回答改稿', hint: '只读取这条侧栏会话最后一条回答里你选中的一段。' },
+  }
+
+  const storage = createStorage()
+  const drafts = []
+  const answers = []
+  const workspaces = { phase: 'ready', items: [{ workspaceId: 'w1', title: '测试工作区', path: '/root/work', sessionIds: ['main'] }] }
+  const sessions = { phase: 'ready', ids: ['main'], byId: { main: { cwd: '/root/work' } } }
+  const services = {
+    sessions: {
+      list: { getSnapshot: () => sessions },
+      create: async () => 'session-side-1',
+      binding: id => id === 'session-side-1' ? { sessionId: id } : undefined,
+      retain: () => {},
+    },
+    workspaces: { list: { getSnapshot: () => workspaces } },
+    uiSession: { adapter: { current: { getSnapshot: () => ({ key: 'main' }) } } },
+    conversation: {
+      input: {
+        requestDraftInitialization: (target, options) => { drafts.push({ target, options }); return 'applied' },
+      },
+    },
+  }
+
+  const view = createWindow(1280)
+  const contentRef = { current: null }
+  const runtime = createHookRuntime()
+  const context = {
+    React: runtime.React,
+    h,
+    services,
+    useObservable(observable, fallback) {
+      return observable?.getSnapshot ? observable.getSnapshot() : fallback
+    },
+    window: view,
+    document: createEventTarget(),
+    localStorage: storage,
+    EmbeddedConversationHost: 'EmbeddedConversationHost',
+    showConversation: () => {},
+  }
+  const api = vm.runInNewContext(`(() => {
+    ${helperSource()}
+    ${source.slice(panelStart, panelEnd)}
+    return { SideChatPanel }
+  })()`, context)
+
+  const panel = runtime.mount(api.SideChatPanel, {
+    pack: { id: 'review-film', name: '测评改片' },
+    menu: { label: '制片台' },
+    workItem: { id: 'ep17', title: '第三课' },
+    workRef: { current: { contains: () => false } },
+    selection,
+    contentRef,
+    onAssistantAnswer: value => answers.push(value),
+    renderSlot: () => null,
+    renderFactorySlot: () => null,
+    SessionProvider: 'SessionProvider',
+  })
+  await panel.settle()
+
+  const requirementInput = () => find(panel.tree, node => node.type === 'input' && node.props.placeholder === '例如：更口语一点')
+  const request = () => find(panel.tree, node => node.type === 'button' && node.props['data-sidechat-request'] === 'true')
+  assert.ok(requirementInput(), 'the one-line requirement field is beside the assistant')
+  assert.equal(requirementInput().props.disabled, true, 'the request waits for an open side Session')
+  assert.equal(request().props.disabled, true)
+
+  await panel.click(find(panel.tree, node => node.type === 'button' && textOf(node).includes('开始独立创作会话')))
+  assert.equal(requirementInput().props.disabled, false)
+  requirementInput().props.onChange({ target: { value: '更口语，保留数字' } })
+  await panel.settle()
+  assert.equal(request().props.disabled, false)
+  await panel.click(request())
+
+  assert.equal(drafts.length, 1)
+  assert.deepEqual(drafts[0].target, { sessionId: 'session-side-1' })
+  assert.equal(JSON.stringify(drafts[0].options), JSON.stringify({
+    prompt: '【请助理改这句】\n第 02 章「实测」 · 第 1 句 · 镜头 #2 · 稿件 r7\n原句：速度是 12 次的 42%。\n改写要求：更口语，保留数字\n只改这一句：保持一句、不换行。',
+    whenDraftExists: 'append',
+  }))
+  assert.equal(typeof services.conversation.send, 'undefined', 'the assistant never sends on the creator behalf')
+
+  const sourceNode = {
+    nodeType: 1, isConnected: true, hidden: false, inert: false, parentElement: null,
+    contains: () => true, closest: () => null,
+  }
+  const answerNode = {
+    nodeType: 1, isConnected: true, hidden: false, inert: false, parentElement: null,
+    textContent: '速度是每秒十二次的百分之四十三。',
+    getAttribute(name) {
+      if (name === 'data-chat-turn') return '3'
+      if (name === 'data-chat-node-key') return 'node-9'
+      return null
+    },
+    querySelector: selector => selector === '[data-text-interaction-source]' ? sourceNode : null,
+    closest: selector => selector.includes('data-turn-process-hidden') ? null : null,
+  }
+  const chat = { querySelectorAll: () => [answerNode] }
+  const root = {
+    isConnected: true,
+    getAttribute: name => name === 'data-sidechat-session' ? 'session-side-1' : null,
+    querySelector: selector => selector === '[data-conversation-region="chat"]' ? chat : null,
+    querySelectorAll: () => [],
+    contains: () => true,
+  }
+  const anchor = {
+    nodeType: 1, isConnected: true, parentElement: null,
+    closest: selector => selector === '[data-text-interaction-source]' ? sourceNode : null,
+  }
+  const focus = { nodeType: 1, parentElement: null }
+  sourceNode.contains = node => node === anchor || node === focus
+  sourceNode.closest = selector => selector.includes('assistant-step') ? answerNode : null
+  view.getSelection = () => ({
+    rangeCount: 1,
+    isCollapsed: false,
+    toString: () => '速度是每秒十二次的百分之四十三。',
+    anchorNode: anchor,
+    focusNode: focus,
+  })
+  // A render commits the virtual content node into the ref; point the panel at
+  // the answer tree the selection belongs to, exactly as the browser would.
+  contentRef.current = root
+  const answerAction = find(panel.tree, node => node.type === 'button' && node.props['data-sidechat-answer'] === 'true')
+  assert.ok(answerAction)
+  await panel.click(answerAction)
+
+  assert.equal(answers.length, 1)
+  assert.equal(answers[0].text, '速度是每秒十二次的百分之四十三。')
+  assert.equal(answers[0].token.sessionId, 'session-side-1')
+  assert.equal(answers[0].token.turn, '3')
+  assert.equal(answers[0].token.nodeKey, 'node-9')
+  assert.match(answers[0].token.fingerprint, /^[0-9a-f]+-[0-9a-f]+$/u)
+
+  panel.dispose()
+})
+
+function requestSelection(overrides = {}) {
+  return {
+    key: 'ep17:7:l-b1:2',
+    workId: 'ep17',
+    sequence: 3,
+    binding: { episodeId: 'ep17', revision: 7, lineId: 'l-b1', shotIndex: 2, localSeq: 3 },
+    fields: [
+      { label: '位置', value: '第 02 章「实测」 · 第 1 句' },
+      { label: '镜头', value: '镜头 #2' },
+    ],
+    request: {
+      label: '请助理改这句',
+      inputLabel: '一行改写要求',
+      placeholder: '例如：更口语一点',
+      requirementLabel: '改写要求',
+      promptPrefix: '【请助理改这句】\n第 02 章 · 第 1 句 · 镜头 #2 · 稿件 r7\n原句：速度是 12 次的 42%。',
+      promptSuffix: '只改这一句：保持一句、不换行。',
+    },
+    answerAction: { label: '用选中回答改稿', hint: '只读取这条侧栏会话最后一条回答里你选中的一段。' },
+    ...overrides,
+  }
+}
+
+async function startRequestSession(fixture) {
+  const { panel } = fixture
+  await panel.settle()
+  await panel.click(find(panel.tree, node => node.type === 'button' && textOf(node).includes('开始独立创作会话')))
+  const input = find(panel.tree, node => node.type === 'input')
+  input.props.onChange({ target: { value: '更口语，保留数字' } })
+  await panel.settle()
+}
+
+function clickRequest(panel) {
+  return panel.click(find(panel.tree, node => node.type === 'button' && node.props['data-sidechat-request'] === 'true'))
+}
+
+function clickAnswer(panel) {
+  return panel.click(find(panel.tree, node => node.type === 'button' && node.props['data-sidechat-answer'] === 'true'))
+}
+
+test('an answer is bound to the request inserted before its completed round', async () => {
+  const selection = requestSelection()
+  const fixture = selectionPanelFixture(selection)
+  const { panel, answers, contentRef, view } = fixture
+  await startRequestSession(fixture)
+
+  // An old completed answer exists before the request is inserted.
+  const oldAnswer = fakeChatAnswer({ turn: '3', nodeKey: 'node-old', text: '旧回答。' })
+  contentRef.current = fakeChatRoot([oldAnswer])
+  await clickRequest(panel)
+  assert.ok(find(panel.tree, node => node.props['data-sidechat-request-bound'] === 'true'),
+    'the successful insertion records the request marker')
+  assert.equal(find(panel.tree, node => node.props['data-sidechat-request-missing'] === 'true'), undefined)
+
+  // The old answer is still the last completed answer, but predates the request.
+  contentRef.current = fakeChatRoot([oldAnswer])
+  view.getSelection = () => selectChatAnswer(oldAnswer, '旧回答。')
+  await clickAnswer(panel)
+  assert.equal(answers.length, 0)
+  assert.match(textOf(panel.tree), /早于这次请求/u)
+
+  // Only the first completed round after insertion may be handed over.
+  const fresh = fakeChatAnswer({ turn: '4', nodeKey: 'node-new', text: '新回答。' })
+  contentRef.current = fakeChatRoot([oldAnswer, fresh])
+  view.getSelection = () => selectChatAnswer(fresh, '新回答。')
+  await clickAnswer(panel)
+  assert.equal(answers.length, 1)
+  assert.equal(answers[0].request.selectionKey, selection.key)
+  assert.equal(answers[0].request.sequence, 3)
+  assert.equal(JSON.stringify(answers[0].request.binding), JSON.stringify(selection.binding))
+  assert.equal(find(panel.tree, node => node.props['data-sidechat-request-bound'] === 'true'), undefined,
+    'the request is consumed after one answer is handed over')
+
+  panel.dispose()
+})
+
+test('a request that did not reach the draft never binds the next answer', async () => {
+  const selection = requestSelection()
+  const fixture = selectionPanelFixture(selection)
+  const { panel, answers, contentRef, view, draft } = fixture
+  draft.result = 'preserved'
+  await startRequestSession(fixture)
+
+  const oldAnswer = fakeChatAnswer({ turn: '3', nodeKey: 'node-old', text: '旧回答。' })
+  contentRef.current = fakeChatRoot([oldAnswer])
+  await clickRequest(panel)
+  assert.equal(find(panel.tree, node => node.props['data-sidechat-request-bound'] === 'true'), undefined)
+  assert.ok(find(panel.tree, node => node.props['data-sidechat-request-missing'] === 'true'))
+
+  contentRef.current = fakeChatRoot([oldAnswer])
+  view.getSelection = () => selectChatAnswer(oldAnswer, '旧回答。')
+  await clickAnswer(panel)
+  assert.equal(answers.length, 0)
+  assert.match(textOf(panel.tree), /请助理改这句/u)
+
+  // A later applied insertion records the marker, so only the following round qualifies.
+  draft.result = 'applied'
+  await clickRequest(panel)
+  assert.ok(find(panel.tree, node => node.props['data-sidechat-request-bound'] === 'true'))
+  const fresh = fakeChatAnswer({ turn: '4', nodeKey: 'node-new', text: '新回答。' })
+  contentRef.current = fakeChatRoot([oldAnswer, fresh])
+  view.getSelection = () => selectChatAnswer(fresh, '新回答。')
+  await clickAnswer(panel)
+  assert.equal(answers.length, 1)
+
+  panel.dispose()
+})
+
+test('a changed local draft drops the request marker and switching back never revives it', async () => {
+  const selection = requestSelection()
+  const fixture = selectionPanelFixture(selection)
+  const { panel, answers, contentRef, view } = fixture
+  await startRequestSession(fixture)
+
+  const oldAnswer = fakeChatAnswer({ turn: '3', nodeKey: 'node-old', text: '旧回答。' })
+  contentRef.current = fakeChatRoot([oldAnswer])
+  await clickRequest(panel)
+  assert.ok(find(panel.tree, node => node.props['data-sidechat-request-bound'] === 'true'))
+
+  // A manual edit changes the local sequence, invalidating the request.
+  const edited = requestSelection({
+    sequence: 4,
+    binding: { episodeId: 'ep17', revision: 7, lineId: 'l-b1', shotIndex: 2, localSeq: 4 },
+  })
+  panel.update({ selection: edited })
+  await panel.settle()
+  assert.equal(find(panel.tree, node => node.props['data-sidechat-request-bound'] === 'true'), undefined)
+
+  const fresh = fakeChatAnswer({ turn: '4', nodeKey: 'node-new', text: '新回答。' })
+  contentRef.current = fakeChatRoot([oldAnswer, fresh])
+  view.getSelection = () => selectChatAnswer(fresh, '新回答。')
+  await clickAnswer(panel)
+  assert.equal(answers.length, 0)
+  assert.match(textOf(panel.tree), /请助理改这句|已作废/u)
+
+  // Returning to the original sentence and sequence must not restore the marker.
+  panel.update({ selection })
+  await panel.settle()
+  assert.equal(find(panel.tree, node => node.props['data-sidechat-request-bound'] === 'true'), undefined)
+  contentRef.current = fakeChatRoot([oldAnswer, fresh])
+  view.getSelection = () => selectChatAnswer(fresh, '新回答。')
+  await clickAnswer(panel)
+  assert.equal(answers.length, 0)
+
+  panel.dispose()
 })
