@@ -102,6 +102,7 @@ const TARGET_CHANNEL_MAX = 8
 const TARGET_PLATFORM_MAX = 40
 const TARGET_EXPECTED_MAX = 120
 const TARGET_REF_MAX = 200
+const TARGET_SUPPLEMENT_MAX = 6
 
 function targetRefOf(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -148,6 +149,60 @@ function targetSelectionOf(value) {
     if (expected) out[platform] = expected
   }
   return out
+}
+
+/**
+ * A per-draft supplement for a platform where the frozen creator snapshot has
+ * no candidate account. It is deliberately not a channel: the creator target
+ * stays exactly as it was frozen, and the supplement dies with this draft.
+ */
+export function normalizeTargetSupplements(value, target) {
+  if (!target || !value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out = {}
+  for (const platform of PLATFORM_ORDER) {
+    const entry = value[platform]
+    if (!entry || typeof entry !== 'object') continue
+    const expected = text(entry.expected, TARGET_EXPECTED_MAX).trim()
+    if (!expected) continue
+    out[platform] = { expected, at: text(entry.at, 40).trim() || null }
+    if (Object.keys(out).length >= TARGET_SUPPLEMENT_MAX) break
+  }
+  return out
+}
+
+/**
+ * Add one platform account to this draft only. Only a platform that has no
+ * candidate in the frozen creator snapshot may be supplemented; an existing
+ * candidate must go through the explicit selection path instead.
+ */
+export function withTargetSupplement(task, platform, expected) {
+  if (!PLATFORMS[platform]) throw new Error('平台无效。')
+  const target = normalizeTarget(task?.target)
+  if (!target) throw new Error('这条草稿没有创作账号目标，不能补充本次目标。')
+  const want = text(expected, TARGET_EXPECTED_MAX).trim()
+  if (!want) throw new Error('请填写本次要发布到的平台账号名。')
+  const candidates = target.channels.filter(channel => channel.platform === platform)
+  if (candidates.length) throw new Error('这个平台已经有创作账号目标，无需补充；请直接选择已有账号。')
+  return {
+    ...task,
+    target,
+    targetSupplements: {
+      ...normalizeTargetSupplements(task?.targetSupplements, target),
+      [platform]: { expected: want, at: new Date().toISOString() },
+    },
+  }
+}
+
+/** Remove one draft-only supplement; the frozen creator target is untouched. */
+export function withoutTargetSupplement(task, platform) {
+  if (!PLATFORMS[platform]) throw new Error('平台无效。')
+  const target = normalizeTarget(task?.target)
+  if (!target) throw new Error('这条草稿没有创作账号目标，不能撤销补充。')
+  const current = normalizeTargetSupplements(task?.targetSupplements, target)
+  if (!current[platform]) throw new Error('这篇草稿没有为这个平台补充目标账号。')
+  const next = { ...current }
+  delete next[platform]
+  return { ...task, target, targetSupplements: next }
 }
 
 /**
@@ -276,6 +331,7 @@ export function blankTask(now = new Date()) {
     intake: { unresolved: [], notes: [], negations: {} },
     target: null,
     targetSelection: {},
+    targetSupplements: {},
     video: { path: '', bytes: 0, name: '' },
     copy: { title: '', description: '', tags: [], hashtags: [] },
     covers: { '16:9': '', '4:3': '', '3:4': '' },
@@ -291,7 +347,8 @@ export function blankTask(now = new Date()) {
 export function normalizeTask(input, previous = null) {
   const base = previous || blankTask()
   if (!input || typeof input !== 'object') throw new Error('任务内容无效。')
-const task = {
+  const target = previous ? normalizeTarget(previous.target) : normalizeTarget(input.target)
+  const task = {
     schemaVersion: 1,
     id: base.id,
     instruction: text(input.instruction ?? base.instruction, 500),
@@ -300,10 +357,11 @@ const task = {
     updatedAt: base.updatedAt,
     // A destination is frozen when the draft is created. Later ordinary saves
     // carry the stored snapshot forward verbatim: neither the creator, the
-    // candidate accounts, the frozen source version nor an explicit selection
-    // may be rewritten through the normal task form.
-    target: previous ? normalizeTarget(previous.target) : normalizeTarget(input.target),
+    // candidate accounts, the frozen source version, an explicit selection nor
+    // a draft-only supplement may be rewritten through the normal task form.
+    target,
     targetSelection: previous ? targetSelectionOf(previous.targetSelection) : {},
+    targetSupplements: previous ? normalizeTargetSupplements(previous.targetSupplements, target) : {},
     intake: intakeOf(input.intake, previous?.intake || base.intake),
     video: {
       path: text(input.video?.path ?? base.video.path, 2000).trim(),

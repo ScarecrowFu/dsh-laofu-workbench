@@ -10,7 +10,7 @@ import { mkdir, readdir, readFile, unlink } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { PLATFORM_ORDER, PLATFORMS, DEFAULT_TIMEZONE } from './auto-publish-constraints.mjs'
-import { blankTask, normalizeTask, withTargetSelection } from './auto-publish-task.mjs'
+import { blankTask, normalizeTask, withTargetSelection, withTargetSupplement, withoutTargetSupplement } from './auto-publish-task.mjs'
 import { removeTaskAssets } from './auto-publish-assets.mjs'
 
 const ID = /^[a-f0-9-]{36}$/u
@@ -210,6 +210,57 @@ export class AutoPublishStore {
       // normalizeTask copies the previous selection on purpose; the dedicated
       // operation is the one path allowed to replace it.
       task.targetSelection = next.targetSelection
+      task.id = key
+      task.revision = current.revision + 1
+      task.createdAt = current.createdAt
+      task.updatedAt = nowIso()
+      await writeJsonAtomic(this.#file(key), task)
+      this.cache.set(key, task)
+      return clone(task)
+    })
+  }
+
+  /**
+   * Add one draft-only platform target where the frozen creator snapshot has
+   * no candidate. Like selectTarget it is a separate operation, because an
+   * ordinary form save may never change the target scope.
+   */
+  async supplementTarget(id, platform, expected, expectedRevision) {
+    const key = assertTaskId(id)
+    return this.writes.run(`task:${key}`, async () => {
+      const current = await this.#readTask(key)
+      if (!current) throw new Error('找不到这条发布任务。')
+      // A supplement is a correction like a selection: the caller must state
+      // the revision it read. Silently defaulting to the newest revision lets a
+      // stale page revoke a supplement it never saw.
+      if (!Number.isInteger(expectedRevision)) throw new Error('缺少任务版本，请刷新后再补充目标。')
+      if (expectedRevision !== current.revision) throw new Error('这条任务已经改过了，刷新后再补充目标。')
+      const next = withTargetSupplement(current, platform, expected)
+      const task = normalizeTask(next, current)
+      // normalizeTask carries the previous field on purpose; the dedicated
+      // operation is the one path allowed to write the supplement.
+      task.targetSupplements = next.targetSupplements
+      task.id = key
+      task.revision = current.revision + 1
+      task.createdAt = current.createdAt
+      task.updatedAt = nowIso()
+      await writeJsonAtomic(this.#file(key), task)
+      this.cache.set(key, task)
+      return clone(task)
+    })
+  }
+
+  /** Remove one draft-only supplement. The frozen creator target is untouched. */
+  async removeTargetSupplement(id, platform, expectedRevision) {
+    const key = assertTaskId(id)
+    return this.writes.run(`task:${key}`, async () => {
+      const current = await this.#readTask(key)
+      if (!current) throw new Error('找不到这条发布任务。')
+      if (!Number.isInteger(expectedRevision)) throw new Error('缺少任务版本，请刷新后再撤销补充。')
+      if (expectedRevision !== current.revision) throw new Error('这条任务已经改过了，刷新后再撤销补充。')
+      const next = withoutTargetSupplement(current, platform)
+      const task = normalizeTask(next, current)
+      task.targetSupplements = next.targetSupplements
       task.id = key
       task.revision = current.revision + 1
       task.createdAt = current.createdAt

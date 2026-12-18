@@ -177,6 +177,62 @@ async function recordBlocked(ctx, task, item, mode, gate, batchId, authorization
   })
 }
 
+const ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'checkpoint'])
+
+/**
+ * The engine holds a live batch as `{ id: <batch id> }`, not a task id. Always
+ * resolve it through the batch store before deciding which draft is running.
+ */
+async function engineBatchFor(ctx) {
+  const batchId = ctx.autoPublishEngine?.batch?.id
+  if (!batchId) return null
+  return ctx.autoPublishBatches.get(batchId).catch(() => null)
+}
+
+/**
+ * One mutex per draft, shared by the two target operations and the commit point
+ * of a start. It is deliberately per-task: another draft's publish flow never
+ * waits on this one. A supplement that lands first changes the task revision
+ * and invalidates the old confirmation; a start that lands first makes the
+ * batch active, so the target operation is refused.
+ */
+const TASK_LOCKS = new WeakMap()
+function withTaskLock(gateway, id, operation) {
+  let locks = TASK_LOCKS.get(gateway)
+  if (!locks) { locks = new Map(); TASK_LOCKS.set(gateway, locks) }
+  const key = String(id)
+  const prior = locks.get(key) || Promise.resolve()
+  const run = prior.then(operation, operation)
+  const settled = run.then(() => {}, () => {})
+  locks.set(key, settled)
+  settled.then(() => { if (locks.get(key) === settled) locks.delete(key) })
+  return run
+}
+
+/**
+ * A supplement may only be added or revoked while this draft has never been
+ * delivered or rehearsed and has no live run or batch. A failed pre-submit
+ * identity check is not a delivery: it never uploaded, so the correction path
+ * stays open exactly where the old draft used to dead-end.
+ */
+async function assertSupplementSlot(ctx, id) {
+  const engineBatch = await engineBatchFor(ctx)
+  if (engineBatch?.taskId === id) throw new Error('这篇草稿正在执行，不能改目标账号。')
+  // Read every record, not the newest page: a delivery may be older than the
+  // latest two hundred attempts, and it still closes the correction path.
+  const records = await ctx.autoPublishRuns.list({ taskId: id, limit: Infinity })
+  if (records.some(run => ACTIVE_RUN_STATUSES.has(run.status))) {
+    throw new Error('这篇草稿正在发布，结束前不能改目标账号。')
+  }
+  const attempted = records.find(run => run.mode === 'rehearsal' || run.possibleSubmission === true ||
+    run.receipt || ['submitted', 'succeeded', 'unverified', 'scheduled', 'reviewing', 'rehearsed'].includes(run.status))
+  if (attempted) throw new Error('这篇草稿已经有投递或预演记录，目标账号不能再改；请新建一篇草稿重新核对。')
+  const batches = await ctx.autoPublishBatches.list({ taskId: id, limit: Infinity })
+  if (batches.some(batch => batch.state === 'running')) {
+    throw new Error('这篇草稿还有活动的发布批次，不能改目标账号。')
+  }
+}
+
 export class AutoPublishGateway extends LwbPackGateway {
   static inject = ['autoPublishInbox', 'autoPublishScope', 'autoPublishStore', 'autoPublishRuns',
     'autoPublishBatches', 'autoPublishEngine', 'autoPublishAdapter', 'autoPublishIdentity', 'autoPublishRecheck', 'autoPublishRecheckScheduler']
@@ -259,11 +315,14 @@ export class AutoPublishGateway extends LwbPackGateway {
           candidates: resolved.candidates || [],
         }
       }
+      const taskBatches = await this.ctx.autoPublishBatches.list({ taskId: id, limit: 10 })
       return {
         task, runs, options, checks,
-        activeBatch: this.ctx.autoPublishEngine.batch?.id === id,
-        batch: await this.ctx.autoPublishBatches.latest(id),
-        batches: await this.ctx.autoPublishBatches.list({ taskId: id, limit: 10 }),
+        // This page is live only when a batch for this draft is running. A
+        // batch id is not a task id; compare the stored taskId instead.
+        activeBatch: taskBatches.some(batch => batch.state === 'running'),
+        batch: taskBatches[0] || null,
+        batches: taskBatches,
         issues: issuesOf(task),
       }
     })
@@ -310,10 +369,62 @@ export class AutoPublishGateway extends LwbPackGateway {
     })
   }
 
+  /**
+   * The only correction path for a frozen draft whose creator snapshot has no
+   * account on an enabled platform. It is deliberately narrow: the creator
+   * snapshot stays frozen, the supplement lives on this draft, and it is
+   * refused once a delivery or rehearsal record exists.
+   */
+  async supplementTarget(request) {
+    return this.ctx.autoPublishScope.request(async () => {
+      const id = text(request?.id, '任务标识')
+      // The same per-draft mutex as startTask: a supplement either lands before
+      // the start commits (and changes the revision it approved) or waits for
+      // that batch to become active and is refused.
+      return withTaskLock(this, id, async () => {
+        const platform = text(request?.platform, '平台')
+        if (!PLATFORMS[platform]) throw new Error('平台无效。')
+        const expected = text(request?.expected, '补充的目标账号', 120)
+        if (!Number.isInteger(request?.expectedRevision)) throw new Error('缺少任务版本，请刷新后再补充目标。')
+        const task = await this.ctx.autoPublishStore.getTask(id, { refresh: true })
+        if (!task.target) throw new Error('这条草稿没有创作账号目标，不能补充本次目标。')
+        if (task.platforms?.[platform]?.enabled === false) {
+          throw new Error('这个平台还没有勾选发布；请先勾选并保存，再补充这次的目标账号。')
+        }
+        const resolved = resolveTarget(task, platform)
+        if (resolved.candidates.length) {
+          throw new Error('这个平台已经有创作账号目标，不能补充；请直接选择已有账号。')
+        }
+        await assertSupplementSlot(this.ctx, id)
+        const saved = await this.ctx.autoPublishStore.supplementTarget(id, platform, expected, request?.expectedRevision)
+        return { task: saved, issues: issuesOf(saved), target: resolveTarget(saved, platform) }
+      })
+    })
+  }
+
+  /** Revoke one draft-only supplement; the frozen creator target stays intact. */
+  async removeTargetSupplement(request) {
+    return this.ctx.autoPublishScope.request(async () => {
+      const id = text(request?.id, '任务标识')
+      return withTaskLock(this, id, async () => {
+        const platform = text(request?.platform, '平台')
+        if (!PLATFORMS[platform]) throw new Error('平台无效。')
+        if (!Number.isInteger(request?.expectedRevision)) throw new Error('缺少任务版本，请刷新后再撤销补充。')
+        const task = await this.ctx.autoPublishStore.getTask(id, { refresh: true })
+        if (!task.target) throw new Error('这条草稿没有创作账号目标，不能撤销补充。')
+        if (!task.targetSupplements?.[platform]) throw new Error('这篇草稿没有为这个平台补充目标账号。')
+        await assertSupplementSlot(this.ctx, id)
+        const saved = await this.ctx.autoPublishStore.removeTargetSupplement(id, platform, request?.expectedRevision)
+        return { task: saved, issues: issuesOf(saved), target: resolveTarget(saved, platform) }
+      })
+    })
+  }
+
   async deleteTask(request) {
     return this.ctx.autoPublishScope.request(async () => {
       const id = text(request?.id, '任务标识')
-      if (this.ctx.autoPublishEngine.batch?.id === id || (await this.ctx.autoPublishRuns.list({ taskId: id })).length) {
+      const engineBatch = await engineBatchFor(this.ctx)
+      if (engineBatch?.taskId === id || (await this.ctx.autoPublishRuns.list({ taskId: id })).length) {
         throw new Error('有执行记录的任务需保留。')
       }
       return this.ctx.autoPublishStore.deleteTask(id)
@@ -400,9 +511,10 @@ export class AutoPublishGateway extends LwbPackGateway {
       if (!browser?.ego?.available) throw new Error('请先连接 ego lite 并检查浏览器身份。')
       const profile = profileFor(platform, accounts, browser)
       if (!profile) throw new Error(PLATFORMS[platform].name + ' 缺少有效浏览器身份，请在账号页重新选择。')
-      // A task-scoped check reads the destination frozen on that task. A
-      // platform with two candidates must be chosen first; a platform with no
-      // candidate is a blocker, not a reason to fall back to the global account.
+      // A task-scoped check reads the destination frozen on that task (or the
+      // draft-only supplement). A platform with two candidates must be chosen
+      // first; a platform with no candidate never falls back to the global
+      // account.
       let expectedOverride
       if (request?.taskId) {
         const task = await store.getTask(text(request.taskId, '任务标识'), { refresh: true })
@@ -521,10 +633,10 @@ export class AutoPublishGateway extends LwbPackGateway {
   /* -------------------------------------------------------------- start */
 
   async startTask(request) {
-    return this.ctx.autoPublishScope.request(async () => {
+    const id = text(request?.id, '任务标识')
+    return this.ctx.autoPublishScope.request(() => withTaskLock(this, id, async () => {
       const { autoPublishStore: store, autoPublishEngine: engine, autoPublishRuns: runs,
         autoPublishBatches: batches, autoPublishScope: scope } = this.ctx
-      const id = text(request?.id, '任务标识')
       if (engine.batch) throw new Error('已有一批任务执行中。')
       if (await batches.active()) throw new Error('已有一批任务执行中。')
 
@@ -590,14 +702,20 @@ export class AutoPublishGateway extends LwbPackGateway {
           platform: item.id, title: item.title, body: item.body, config: item.config,
           contentSha256: item.contentSha256, fingerprint: item.fingerprint,
           profileId: item.profileId, identity: compactIdentity(item.identity),
-          target: item.target ? { expected: item.target.expected, selected: item.target.selected } : null,
+          target: item.target ? { expected: item.target.expected, selected: item.target.selected, supplemented: item.target.supplemented === true } : null,
           scheduledFor: item.plannedFor, prior: item.prior || [],
           lockedConflict: item.lockedConflict ? { platform: item.lockedConflict.platform, digest: item.lockedConflict.digest, summary: item.lockedConflict.summary } : null,
           repost: request?.repost?.[item.id] || null,
         })),
       }
+      // The plan and its digest were built from the snapshot read under this
+      // lock. Re-read at the commit point: an ordinary save cannot slip between
+      // the approval and the batch, and a target operation that landed first
+      // has already changed the revision this confirmation approved.
+      const current = await store.getTask(id, { refresh: true })
+      if (current.revision !== task.revision) throw new Error('内容已变化，请重新核对。')
       const batch = await batches.create({
-        taskId: id, taskRevision: task.revision, mode, digest: plan.digest,
+        taskId: id, taskRevision: current.revision, mode, digest: plan.digest,
         platforms: plan.items.map(item => item.id), authorization,
       })
       const batchState = { id: batch.id, stop: false }
@@ -688,14 +806,15 @@ export class AutoPublishGateway extends LwbPackGateway {
         if (!loopStarted) engine.batch = null
       }
       return { started: plan.items.map(item => item.id), batchId: batch.id }
-    })
+    }))
   }
 
   async cancelTask(request) {
     return this.ctx.autoPublishScope.request(async () => {
       const id = text(request?.id, '任务标识')
       const engine = this.ctx.autoPublishEngine
-      if (engine.batch?.id === id) engine.batch.stop = true
+      const engineBatch = await engineBatchFor(this.ctx)
+      if (engineBatch?.taskId === id) engine.batch.stop = true
       const batch = await this.ctx.autoPublishBatches.active()
       if (batch?.taskId === id) await this.ctx.autoPublishBatches.requestStop(batch.id)
       for (const run of await this.ctx.autoPublishRuns.list({ taskId: id })) {
@@ -784,7 +903,7 @@ export class AutoPublishGateway extends LwbPackGateway {
 }
 
 const remotes = declareRemotes(AutoPublishGateway.prototype, [
-  'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'selectTarget', 'deleteTask', 'fillFromFolder', 'adaptTask',
+  'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'selectTarget', 'supplementTarget', 'removeTargetSupplement', 'deleteTask', 'fillFromFolder', 'adaptTask',
   'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'recheckReceipt', 'recheckPending', 'receiptWorkIndex', 'recheckSchedulerStatus', 'checkIdentity',
   'accounts', 'saveAccounts', 'browserStatus',
 ])

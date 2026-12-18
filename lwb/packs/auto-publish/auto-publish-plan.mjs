@@ -16,8 +16,9 @@ export function profileFor(platform, accounts, browser) {
  *
  * A handoff-created draft carries a frozen creator snapshot. For that draft a
  * platform with one candidate is preselected; two candidates must be chosen
- * explicitly; zero candidates is a blocker. A draft without a snapshot is a
- * legacy draft and keeps reading the account page's expectation.
+ * explicitly; zero candidates is a blocker unless this draft has a supplement
+ * for that platform. A draft without a snapshot is a legacy draft and keeps
+ * reading the account page's expectation.
  */
 export function resolveTarget(task, platform) {
   const target = task?.target
@@ -25,13 +26,27 @@ export function resolveTarget(task, platform) {
   const platformName = PLATFORMS[platform]?.name || platform
   const creator = target.creator?.name || target.creator?.id || '未命名创作账号'
   const candidates = target.channels.filter(channel => channel.platform === platform)
+  const supplement = String(task?.targetSupplements?.[platform]?.expected || '').trim()
   if (!candidates.length) {
+    if (supplement) {
+      return { legacy: false, expected: supplement, selected: supplement, candidates, supplemented: true }
+    }
     return {
       legacy: false,
       candidates,
       issue: {
         code: 'TARGET_NO_ACCOUNT',
-        message: `创作账号「${creator}」没有登记${platformName}的预期账号；请先在工作室完善这个账号，或取消该平台。`,
+        message: `创作账号「${creator}」没有登记${platformName}的预期账号。可以只给这篇草稿补充本次目标账号，或取消勾选该平台；补充只影响这篇草稿，不会改写账号页。`,
+      },
+    }
+  }
+  if (supplement) {
+    return {
+      legacy: false,
+      candidates,
+      issue: {
+        code: 'TARGET_SUPPLEMENT_CONFLICT',
+        message: `${platformName}已经有创作账号目标，这篇草稿的补充目标不再适用；请直接选择已有账号，或撤销这次补充。`,
       },
     }
   }
@@ -114,6 +129,7 @@ export async function preparePlan(task, accounts, browser, mode, { now = new Dat
       target: resolvedTarget.legacy ? null : {
         expected: expected || '',
         selected: resolvedTarget.selected || null,
+        supplemented: resolvedTarget.supplemented === true,
         candidates: resolvedTarget.candidates,
       },
       targetIssue: resolvedTarget.issue || null,
@@ -138,6 +154,7 @@ export async function preparePlan(task, accounts, browser, mode, { now = new Dat
     creator: { id: task.target.creator?.id || '', name: task.target.creator?.name || '' },
     channels: task.target.channels || [],
     selection: task.targetSelection || {},
+    supplements: task.targetSupplements || {},
     origin: task.target.origin || null,
     source: task.target.source || null,
   } : null

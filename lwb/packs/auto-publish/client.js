@@ -187,8 +187,8 @@ window.__ModuleLoader__.load({
       .ap-advanced summary { cursor:pointer; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); font-weight:600; }
       .ap-advanced[open] summary { margin-bottom:2px; }
 
-      .ap-error { margin:0; padding:10px 12px; border:1px solid var(--lwb-red-line); border-radius:var(--lwb-radius-sm); color:var(--lwb-red); background:var(--lwb-red-soft); font-size:var(--lwb-text-sm,13px); line-height:1.55; }
-      .ap-note { margin:0; padding:10px 12px; border:1px solid var(--lwb-blue-line); border-radius:var(--lwb-radius-sm); color:var(--lwb-blue); background:var(--lwb-blue-soft); font-size:var(--lwb-text-sm,13px); line-height:1.55; }
+      .ap-error { margin:0; padding:10px 12px; border:1px solid var(--lwb-red-line); border-radius:var(--lwb-radius-sm); color:var(--lwb-red); background:var(--lwb-red-soft); font-size:var(--lwb-text-sm,13px); line-height:1.55; overflow-wrap:anywhere; }
+      .ap-note { margin:0; padding:10px 12px; border:1px solid var(--lwb-blue-line); border-radius:var(--lwb-radius-sm); color:var(--lwb-blue); background:var(--lwb-blue-soft); font-size:var(--lwb-text-sm,13px); line-height:1.55; overflow-wrap:anywhere; }
 
       /* one step = one card: the whole form is four cards, read top to bottom */
       .ap-step { display:grid; gap:14px; padding:18px 20px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-md); background:var(--lwb-surface); }
@@ -226,6 +226,10 @@ window.__ModuleLoader__.load({
 
       .ap-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:14px 18px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-md); background:var(--lwb-page); }
       .ap-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+      /* target rows carry account names, buttons and long reasons: let them wrap
+         inside a narrow page instead of pushing the note off screen */
+      .ap-target-row { align-items:flex-start; }
+      .ap-target-row > span, .ap-target-row > strong, .ap-target-row > div { min-width:0; overflow-wrap:anywhere; }
       .ap-muted { color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); }
       .ap-faint { color:var(--lwb-faint); font-size:var(--lwb-text-xs,12px); }
       .ap-kv { display:grid; grid-template-columns:96px minmax(0,1fr); gap:6px 14px; margin:0; font-size:var(--lwb-text-sm,13px); }
@@ -243,7 +247,12 @@ window.__ModuleLoader__.load({
       .ap-panel-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:14px 22px; border-top:1px solid var(--lwb-line); background:var(--lwb-page); }
       .ap-panel-foot small { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); }
 
-      @media (max-width: 760px) { .ap-intro { gap:12px; } }
+      @media (max-width: 760px) {
+        .ap-intro { gap:12px; }
+        .ap-target-row > * { flex:1 1 100%; }
+        .ap-target-row > span:first-child { flex:0 0 auto; }
+        .ap-target-row .ap-select { width:100%; }
+      }
     `;
 
     /* ---------------------------------------------------------------- data */
@@ -528,6 +537,9 @@ window.__ModuleLoader__.load({
       const [folderPicking, setFolderPicking] = React.useState(false);
       const [viewRun, setViewRun] = React.useState(null);
       const [recheckingPending, setRecheckingPending] = React.useState(false);
+      const [supplementFor, setSupplementFor] = React.useState(null);
+      const [supplementName, setSupplementName] = React.useState('');
+      const [localChecks, setLocalChecks] = React.useState({});
       const coverInput = React.useRef(null);
       const videoInput = React.useRef(null);
       const [editingCover, setEditingCover] = React.useState(null);
@@ -706,8 +718,82 @@ window.__ModuleLoader__.load({
         setSaving('check:' + platform); setError(''); setNote('');
         try {
           const result = await api('checkIdentity', { platform, taskId: draft.id });
+          setLocalChecks((current) => ({
+            ...current,
+            [platform]: { gate: result.gate, issue: null, candidates: result.candidates || [] },
+          }));
           setNote(`${NAME[platform]}：${result.gate?.label || '已读取平台账号'}`);
-          if (query.reload) await query.reload();
+        } catch (cause) { setError(errorText(cause)); }
+        setSaving('');
+      };
+
+      /* The dedicated target operations never save the form first: unsaved copy
+         must survive, and the revision check reads what is actually stored. */
+      const applyTargetResult = (result, platform) => {
+        setLocalChecks((current) => {
+          if (!platform) return current
+          // The server re-resolved this row after the change. Replace any
+          // earlier read-back for it: that gate belonged to the other account
+          // (or one that no longer exists) and must not claim the new target is
+          // verified. The returned issue is the fresh blocker, so a revoked
+          // supplement shows its detailed reason without reloading the page.
+          return {
+            ...current,
+            [platform]: {
+              gate: null,
+              issue: result.target?.issue || null,
+              candidates: result.target?.candidates || [],
+            },
+          }
+        })
+        setDraft((current) => current ? {
+          ...result.task,
+          copy: current.copy,
+          video: current.video,
+          covers: current.covers,
+          platforms: current.platforms,
+          instruction: current.instruction,
+          intake: current.intake,
+          sourceAssets: current.sourceAssets,
+          coversDerived: current.coversDerived,
+          adapt: current.adapt,
+          target: result.task.target,
+          targetSelection: result.task.targetSelection,
+          targetSupplements: result.task.targetSupplements,
+          revision: result.task.revision,
+          updatedAt: result.task.updatedAt,
+        } : result.task);
+        setIssues(result.issues || []);
+        setConfirm(false);
+      };
+
+      const supplementTarget = async (platform, expected) => {
+        const name = String(expected || '').trim();
+        if (!name || saving) return;
+        setSaving('supplement:' + platform); setError(''); setNote('');
+        try {
+          const result = await api('supplementTarget', {
+            id: draft.id, platform, expected: name, expectedRevision: draft.revision,
+          });
+          applyTargetResult(result, platform);
+          setSupplementFor(null); setSupplementName('');
+          setNote(`已给这篇草稿补充${NAME[platform]}目标账号「${name}」。只影响本篇，账号页不变；还需要核对实际登录账号后才能提交。`);
+          onChanged?.();
+        } catch (cause) { setError(errorText(cause)); }
+        setSaving('');
+      };
+
+      const removeSupplement = async (platform) => {
+        if (saving) return;
+        setSaving('supplement:' + platform); setError(''); setNote('');
+        try {
+          const result = await api('removeTargetSupplement', {
+            id: draft.id, platform, expectedRevision: draft.revision,
+          });
+          applyTargetResult(result, platform);
+          setSupplementFor(null); setSupplementName('');
+          setNote(`已撤销${NAME[platform]}的本篇补充，回到创作账号冻结的目标。`);
+          onChanged?.();
         } catch (cause) { setError(errorText(cause)); }
         setSaving('');
       };
@@ -1013,17 +1099,45 @@ window.__ModuleLoader__.load({
           }))));
 
       const target = draft.target || null;
-      const targetChecks = query.value?.checks || {};
+      // A local read-back is shown only for the destination this draft now
+      // names. Switching, supplementing or revoking a target must never leave
+      // the previous account's verified state on the row. An issue-only entry
+      // (returned by the target operation itself) has no gate and always shows.
+      const expectedOf = (platform) => {
+        const supplement = String(draft.targetSupplements?.[platform]?.expected || '').trim();
+        if (supplement) return supplement;
+        const own = (target?.channels || []).filter(channel => channel.platform === platform);
+        if (own.length === 1) return String(own[0].expected || '').trim();
+        return String(draft.targetSelection?.[platform] || '').trim();
+      };
+      const targetChecks = { ...(query.value?.checks || {}) };
+      for (const [platform, check] of Object.entries(localChecks)) {
+        if (!check) continue;
+        if (check.gate && String(check.gate.expected || '').trim() !== expectedOf(platform)) continue;
+        targetChecks[platform] = check;
+      }
+      // Mirror the gateway: a failed pre-submit check is not a delivery, so the
+      // correction path stays open. A real upload/rehearsal or live batch closes it.
+      const deliveryAttempted = runs.some(run => run.mode === 'rehearsal' || run.possibleSubmission === true ||
+        run.receipt || ['submitted', 'succeeded', 'unverified', 'scheduled', 'reviewing', 'rehearsed'].includes(run.status));
       const targetRow = (platform) => {
         if (draft.platforms?.[platform]?.enabled === false) return null;
         const channels = (target?.channels || []).filter(channel => channel.platform === platform);
         const check = targetChecks[platform] || null;
         const selected = draft.targetSelection?.[platform] || '';
-        return h('div', { key: 'target-' + platform, className: 'ap-row', 'data-test': 'publish-target-' + platform, style: { justifyContent: 'space-between', gap: 10 } },
+        const supplement = draft.targetSupplements?.[platform] || null;
+        const canSupplement = Boolean(target) && !channels.length && !deliveryAttempted && !live;
+        const issue = supplement ? null : check?.issue || null;
+        const gate = check?.gate && (!supplement || check.gate.expected === supplement.expected) ? check.gate : null;
+        const editing = supplementFor === platform;
+        return h('div', {
+          key: 'target-' + platform, className: 'ap-row ap-target-row',
+          'data-test': 'publish-target-' + platform, style: { justifyContent: 'space-between', gap: 10 },
+        },
           h('span', null, NAME[platform]),
           channels.length > 1
             ? h('select', {
-              className: 'ap-select', style: { width: 'auto', minWidth: 180 }, value: selected,
+              className: 'ap-select', style: { width: 'auto', minWidth: 140, maxWidth: '100%' }, value: selected,
               'aria-label': `${NAME[platform]}发布账号`,
               disabled: Boolean(saving),
               onChange: event => void chooseTarget(platform, event.target.value),
@@ -1032,18 +1146,74 @@ window.__ModuleLoader__.load({
               channels.map(channel => h('option', { key: channel.expected, value: channel.expected }, channel.expected)))
             : channels.length === 1
               ? h('strong', { 'data-test': 'publish-target-account-' + platform }, channels[0].expected)
-              : h('span', { className: 'ap-error' }, '创作账号没有登记这个平台的预期账号'),
-          channels.length
+              : supplement
+                ? h('div', { className: 'ap-row' },
+                  h('strong', { 'data-test': 'publish-target-account-' + platform }, supplement.expected),
+                  h(Badge, { tone: 'ok' }, '本篇补充'))
+                : h('span', { className: 'ap-error' }, '创作账号没有登记这个平台的预期账号'),
+          channels.length || supplement
             ? h('button', {
-              type: 'button', className: 'lwb-plain-button', disabled: Boolean(saving || (channels.length > 1 && !selected)),
+              type: 'button', className: 'lwb-plain-button',
+              disabled: Boolean(saving || (channels.length > 1 && !selected)),
               onClick: () => void checkTarget(platform),
             }, saving === 'check:' + platform ? '正在读取…' : '核对当前账号')
             : null,
-          check?.issue
-            ? h('span', { className: 'ap-error' }, check.issue.message)
-            : check?.gate
-              ? h('span', { className: check.gate.ok ? 'ap-faint' : 'ap-error' }, check.gate.label)
-              : null);
+          supplement
+            ? h('button', {
+              type: 'button', className: 'lwb-plain-button',
+              disabled: Boolean(saving || deliveryAttempted || live),
+              onClick: () => void removeSupplement(platform),
+            }, saving === 'supplement:' + platform ? '正在撤销…' : '撤销补充')
+            : canSupplement
+              ? h('button', {
+                type: 'button', className: 'lwb-plain-button', disabled: Boolean(saving),
+                onClick: () => { setSupplementFor(platform); setSupplementName(''); setError(''); },
+              }, editing ? '收起' : '补充本次目标')
+              : null,
+          issue
+            ? h('span', { className: 'ap-error', style: { flex: '1 1 240px' } }, check.issue.message)
+            : check?.gate && gate === check.gate
+              ? h('span', { className: gate.ok ? 'ap-faint' : 'ap-error', style: { flex: '1 1 240px' } }, check.gate.label)
+              : supplement
+                ? h('span', { className: 'ap-faint', style: { flex: '1 1 240px' } }, '补充后还需要核对当前登录账号。')
+                : null,
+          !channels.length && !supplement && !canSupplement
+            ? h('span', { className: 'ap-faint', style: { flex: '1 1 240px' } },
+              live
+                ? '这篇草稿正在发布或预演，结束前不能改目标账号。'
+                : '这篇草稿已经有发布或预演记录，不能再改目标账号；如需换账号，请新建一篇草稿。')
+            : null,
+          supplement && (deliveryAttempted || live)
+            ? h('span', { className: 'ap-faint', style: { flex: '1 1 240px' } },
+              live ? '正在发布，结束前不能撤销补充。' : '这篇草稿已经投递或预演，补充目标不能再撤销。')
+            : null,
+          editing ? h('div', {
+            className: 'ap-note', 'data-test': 'publish-target-supplement-' + platform,
+            style: { display: 'grid', gap: 8, flex: '1 1 100%' },
+          },
+            h('strong', null, `补充${NAME[platform]}本次目标`),
+            h('span', null,
+              `只对这篇草稿生效：创作账号「${target?.creator?.name || target?.creator?.id || '未命名'}」的冻结目标保持不变，账号页和以后的作品都不受影响。`),
+            h('span', null,
+              `补充后，预检、提交前核对和平台驱动都会按「${supplementName.trim() || '你填写的账号'}」核对实际登录账号；不会自动探测、上传或提交。撤销补充可以回到冻结目标。`),
+            h('div', { className: 'ap-row' },
+              h('input', {
+                className: 'ap-input', style: { flex: '1 1 220px' }, value: supplementName,
+                placeholder: '填写这次要发布到的平台账号名',
+                'aria-label': `${NAME[platform]}补充目标账号`,
+                onChange: event => setSupplementName(event.target.value),
+              }),
+              h('button', {
+                type: 'button', className: 'lwb-primary-button',
+                disabled: Boolean(saving) || !supplementName.trim(),
+                onClick: () => void supplementTarget(platform, supplementName),
+              }, saving === 'supplement:' + platform ? '正在补充…' : '确认补充'),
+              h('button', {
+                type: 'button', className: 'lwb-plain-button', disabled: Boolean(saving),
+                onClick: () => { setSupplementFor(null); setSupplementName(''); },
+              }, '取消')),
+            h('span', { className: 'ap-faint' }, '这是一次单独确认；补充后需要重新核对方案，旧确认不会沿用。'))
+            : null);
       };
       const targetBlock = target
         ? h('div', { className: 'ap-note', 'data-test': 'publish-target', style: { display: 'grid', gap: 8 } },
@@ -1054,6 +1224,8 @@ window.__ModuleLoader__.load({
               : null),
           h('span', { className: 'ap-faint' },
             '平台预期账号来自这篇作品的创作账号；在这里核对和选择，不会改动账号页，也不会切换当前登录账号。'),
+          h('span', { className: 'ap-faint' },
+            '缺预期账号的平台可以只给这篇草稿补充本次目标；补充不改账号页，也不会自动上传或提交。'),
           ...enabled.map(targetRow).filter(Boolean))
         : h('p', { className: 'ap-faint', 'data-test': 'publish-target-legacy' },
           '这条旧草稿没有创作账号目标，沿用账号页的预期账号。');
@@ -1255,11 +1427,16 @@ window.__ModuleLoader__.load({
       h('p', { className: 'ap-note' }, '目标时间不是平台排期，提交成功也不等于已经公开。提交后以平台回读或人工核实的回执为准。预演也会真实上传，可能产生草稿。'),
       plan.target ? h('p', { className: 'ap-note', 'data-test': 'confirm-target' },
         `创作账号：${plan.target.creator?.name || plan.target.creator?.id || '未命名'}。下面每个平台只使用这份作品冻住的目标账号；未核实或与所选不符时不能提交。`) : null,
+      plan.target && Object.keys(plan.target.supplements || {}).length
+        ? h('p', { className: 'ap-note', 'data-test': 'confirm-target-supplements' },
+          '本篇补充目标：' + Object.entries(plan.target.supplements)
+            .map(([platform, entry]) => `${NAME[platform]}「${entry.expected}」`).join('、') +
+          '。只对这篇草稿生效，账号页没有被改写；提交前仍会按这些账号核对。') : null,
       plan.items.map(item => {
         const { id, config, title, profile, body, visibility, covers, resumeSpace, identity, plannedFor, target } = item;
         return h('article', { className: 'ap-step', key: id },
           h('strong', null, [NAME[id], '浏览器身份 ' + profile, visibility, resumeSpace && '继续原上传窗口'].filter(Boolean).join(' · ')),
-          target?.expected ? h('span', { className: 'ap-faint', 'data-test': 'confirm-target-account-' + id }, '作品目标账号：' + target.expected) : null,
+          target?.expected ? h('span', { className: 'ap-faint', 'data-test': 'confirm-target-account-' + id }, '作品目标账号：' + target.expected + (target.supplemented ? '（本篇补充）' : '')) : null,
           h('div', { className: 'ap-row' },
             h(Badge, { tone: identity?.ok ? 'ok' : 'bad' }, identity?.label || '账号尚未核实'),
             identity?.ok ? h('span', { className: 'ap-faint' }, '实际账号：' + (identity.actual || identity.expected || '—') +
