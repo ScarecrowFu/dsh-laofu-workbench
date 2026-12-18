@@ -11,6 +11,13 @@
  * template tells authors where tests go, and a pack with none is the case this
  * gate exists to catch.
  *
+ * Files run one at a time (`--test-concurrency=1`) because several packs now
+ * render video through different engines (Remotion, Hyperframes). Running the
+ * files concurrently lets those engines compete for the same browser/GPU
+ * resources, which shows up as flaky `getPool` failures, not as a product
+ * defect. Serial execution keeps the gate deterministic without skipping or
+ * retrying any test.
+ *
  * Run: node scripts/test-packs.mjs
  * Also available as `npm run pack:test`; `npm test` includes it.
  */
@@ -51,7 +58,10 @@ if (files.length === 0) {
 }
 
 console.log(`pack tests: ${files.length} file(s) from ${packs.length} pack(s)`)
-const child = spawn(process.execPath, ['--test', ...files], { cwd: root, stdio: 'inherit' })
+const child = spawn(process.execPath, ['--test', '--test-concurrency=1', ...files], {
+  cwd: root,
+  stdio: 'inherit',
+})
 const code = await new Promise((resolve) => {
   child.on('error', (error) => {
     console.error(`pack tests could not start: ${error.message}`)
