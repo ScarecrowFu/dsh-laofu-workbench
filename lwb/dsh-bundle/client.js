@@ -1046,6 +1046,13 @@ window.__ModuleLoader__.load({
       .studio-row-title {display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
       .studio-row-next {margin-left:auto;justify-content:flex-end}
       .studio-row-more summary {cursor:pointer;font-size:12px;color:var(--lwb-muted)}
+      .studio-row-material {margin-top:4px;font-size:12px}
+      .studio-row-material summary {cursor:pointer;color:var(--lwb-blue)}
+      .studio-material-list {display:grid;gap:8px;margin:8px 0;padding-left:18px}
+      .studio-material-item strong {display:block;font-size:12px}
+      .studio-material-source-detail {display:block;margin-top:2px;color:var(--lwb-muted);font-size:11px;overflow-wrap:anywhere}
+      .studio-material-text {margin:4px 0 0;padding:8px 10px;max-height:220px;overflow:auto;border:1px solid var(--lwb-line);border-radius:8px;background:var(--lwb-page);color:var(--lwb-ink);font-family:inherit;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+      .studio-material-seed {padding:8px 10px;border:1px dashed var(--lwb-line);border-radius:8px;color:var(--lwb-muted);background:var(--lwb-sunken);font-size:12px;line-height:1.55}
       .studio-script-slot {margin-top:4px;font-size:13px}
       .studio-script-slot .studio-composer,
       .studio-script-entry-home .studio-composer {border:0;box-shadow:none;padding:0;background:transparent}
@@ -1405,6 +1412,51 @@ window.__ModuleLoader__.load({
       .lwb-sidechat-handle { position:absolute; z-index:2; top:50%; right:0; display:inline-flex; min-height:32px; align-items:center; padding:10px 6px; border:1px solid var(--lwb-line); border-right:0; border-radius:8px 0 0 8px; color:var(--lwb-muted); background:var(--lwb-surface); box-shadow:var(--lwb-shadow-raised); font:inherit; font-size:12px; font-weight:650; letter-spacing:.06em; writing-mode:vertical-rl; cursor:pointer; transform:translateY(-50%); }
       .lwb-sidechat-handle:hover { border-color:var(--lwb-blue); color:var(--lwb-blue); }
       .lwb-sidechat-backdrop { display:none; }
+      .lwb-material-action-wrap { display:inline-flex; min-width:0; align-items:center; gap:6px; }
+      .lwb-embedded-conversation-shell .lwb-material-action-wrap { display:none; }
+      .lwb-material-action { min-height:24px; padding:0 7px; border:0; border-radius:5px; color:var(--lwb-muted); background:transparent; font:inherit; font-size:12px; font-weight:600; cursor:pointer; }
+      .lwb-material-action:hover { color:var(--lwb-blue); background:var(--lwb-blue-soft); }
+      .lwb-material-action-note { max-width:220px; color:var(--lwb-red); font-size:11px; line-height:1.4; }
+      .lwb-material-backdrop { position:fixed; z-index:119; inset:0; border:0; background:rgba(24,39,56,.28); }
+      .lwb-material-panel { position:fixed; z-index:120; top:50%; left:50%; display:flex; width:min(780px,calc(100vw - 32px)); max-height:calc(100vh - 48px); flex-direction:column; overflow:hidden; border:1px solid var(--lwb-line-strong); border-radius:14px; background:var(--lwb-surface); box-shadow:var(--lwb-shadow-float); color:var(--lwb-ink); transform:translate(-50%,-50%); outline:0; }
+      .lwb-material-head { display:flex; flex:none; align-items:flex-start; justify-content:space-between; gap:12px; padding:16px 18px 12px; border-bottom:1px solid var(--lwb-line); }
+      .lwb-material-head strong { display:block; font-size:var(--lwb-text-md,15px); }
+      .lwb-material-head p { margin:4px 0 0; color:var(--lwb-muted); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+      .lwb-material-close { width:30px; height:30px; flex:none; border:0; border-radius:6px; color:var(--lwb-muted); background:transparent; font-size:20px; line-height:1; cursor:pointer; }
+      .lwb-material-close:hover { color:var(--lwb-ink); background:var(--lwb-sunken); }
+      .lwb-material-body { display:grid; min-height:0; gap:12px; padding:14px 18px; overflow:auto; }
+      .lwb-material-field { display:grid; gap:6px; color:var(--lwb-muted); font-size:12px; font-weight:600; }
+      .lwb-material-field .lwb-input { width:100%; box-sizing:border-box; resize:vertical; }
+      .lwb-material-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0; color:var(--lwb-muted); font-size:12px; }
+      .lwb-material-list-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; font-size:12px; color:var(--lwb-muted); }
+      .lwb-material-list-head strong { color:var(--lwb-ink); font-size:13px; }
+      .lwb-material-list { display:grid; gap:10px; margin:0; padding:0; list-style:none; }
+      .lwb-material-item { display:grid; gap:8px; padding:12px; border:1px solid var(--lwb-line); border-radius:10px; background:var(--lwb-page); }
+      .lwb-material-item-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+      .lwb-material-item-head strong { display:block; font-size:12px; }
+      .lwb-material-source { display:block; margin-top:3px; color:var(--lwb-muted); font-size:11px; overflow-wrap:anywhere; }
+      .lwb-material-edited { display:inline-block; margin-top:3px; color:var(--lwb-blue); font-size:11px; }
+      .lwb-material-item-actions { display:flex; flex:none; flex-wrap:wrap; gap:4px; }
+      .lwb-material-item-actions .lwb-plain-button { min-height:26px; padding:0 8px; font-size:11px; }
+      .lwb-material-count { color:var(--lwb-faint); font-size:11px; text-align:right; }
+      .lwb-material-add { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+      .lwb-material-notice { margin:0; padding:8px 10px; border:1px solid var(--lwb-line); border-radius:8px; color:var(--lwb-muted); background:var(--lwb-sunken); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+      .lwb-material-notice[data-tone="error"] { border-color:var(--lwb-red-line); color:var(--lwb-red); background:var(--lwb-red-soft); }
+      .lwb-material-notice[data-tone="status"] { border-color:var(--lwb-blue-line); color:var(--lwb-blue); background:var(--lwb-blue-soft); }
+      .lwb-material-hint { margin:0; color:var(--lwb-muted); font-size:11px; line-height:1.6; }
+      .lwb-material-foot { display:flex; flex:none; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:12px 18px; border-top:1px solid var(--lwb-line); background:var(--lwb-page); }
+      .lwb-material-foot-meta { color:var(--lwb-muted); font-size:12px; }
+      .lwb-material-foot-actions { display:flex; flex-wrap:wrap; gap:8px; }
+      .lwb-material-resume { position:fixed; z-index:90; right:22px; bottom:22px; min-height:34px; padding:0 14px; border:1px solid var(--lwb-blue-line); border-radius:999px; color:var(--lwb-blue); background:var(--lwb-surface); box-shadow:var(--lwb-shadow-raised); font:inherit; font-size:12px; font-weight:650; cursor:pointer; }
+      .lwb-material-resume:hover { background:var(--lwb-blue-soft); }
+      .lwb-material-panel :is(button,input,textarea):focus-visible { outline:2px solid var(--lwb-blue); outline-offset:2px; }
+      @media (max-width:680px) {
+        .lwb-material-panel { top:12px; left:12px; width:calc(100vw - 24px); max-height:calc(100vh - 24px); transform:none; }
+        .lwb-material-head,.lwb-material-body,.lwb-material-foot { padding-left:14px; padding-right:14px; }
+        .lwb-material-item-head { flex-direction:column; }
+        .lwb-material-foot-actions { width:100%; }
+        .lwb-material-foot-actions .lwb-primary-button,.lwb-material-foot-actions .lwb-plain-button,.lwb-material-foot-actions .lwb-danger-button { flex:1 1 auto; }
+      }
       @media (max-width:1080px) {
         .lwb-sidechat-panel { position:fixed; z-index:80; top:0; right:0; bottom:0; width:min(420px,94vw); min-width:0; border-left:1px solid var(--lwb-line); box-shadow:var(--lwb-shadow-float); }
         .lwb-sidechat-backdrop { position:fixed; z-index:75; inset:0; display:block; border:0; background:rgba(24,39,56,.24); }
@@ -1787,6 +1839,586 @@ window.__ModuleLoader__.load({
         // own window band and the top edge drags across both columns.
         h('div', { className: 'lwb-conversation-gutter', 'data-window-drag': '', 'aria-hidden': 'true' }),
       );
+    }
+
+    /**
+     * A normal DSH answer can become material for one studio work, but only the
+     * part the creator selected. This browser-side draft is pinned to the first
+     * Session and to the account shown when it was opened: a later gesture in
+     * another Session is refused rather than silently mixed in, and closing the
+     * editor keeps the draft instead of discarding it. The Host owns the saved
+     * record; nothing here reads a conversation or a file path in the background.
+     */
+    const CONVERSATION_MATERIAL_LIMITS = Object.freeze({
+      items: 8, itemChars: 12000, totalChars: 24000, titleChars: 120,
+      fileBytes: 1024 * 1024,
+    });
+
+    function conversationMaterialDefaultTitle(sessionTitle) {
+      const base = typeof sessionTitle === 'string' ? sessionTitle.replace(/\s+/gu, ' ').trim() : '';
+      return (base ? `${base} · 对话摘录` : '对话摘录').slice(0, CONVERSATION_MATERIAL_LIMITS.titleChars);
+    }
+
+    function conversationMaterialItemKey(item) {
+      if (!item) return '';
+      return item.kind === 'file'
+        ? `file\0${item.source?.name || ''}\0${item.text || ''}`
+        : `answer\0${item.source?.sessionId || ''}\0${item.text || ''}`;
+    }
+
+    function conversationMaterialTotalLength(items) {
+      return Array.isArray(items)
+        ? items.reduce((sum, item) => sum + (typeof item?.text === 'string' ? item.text.length : 0), 0)
+        : 0;
+    }
+
+    /** Refusals carry the exact length so an over-limit selection is never silently shortened. */
+    function conversationMaterialValidation(title, items) {
+      const value = typeof title === 'string' ? title.trim() : '';
+      if (!value) return '先写下作品标题。';
+      if (value.length > CONVERSATION_MATERIAL_LIMITS.titleChars) {
+        return `标题 ${value.length} 字，超过 ${CONVERSATION_MATERIAL_LIMITS.titleChars} 字上限；未保存，也不会截断。`;
+      }
+      if (!Array.isArray(items) || items.length === 0) return '先选择至少一段回答或一个文本附件。';
+      if (items.length > CONVERSATION_MATERIAL_LIMITS.items) {
+        return `一次最多保存 ${CONVERSATION_MATERIAL_LIMITS.items} 项材料。`;
+      }
+      let total = 0;
+      for (let index = 0; index < items.length; index += 1) {
+        const text = items[index]?.text;
+        if (typeof text !== 'string' || !text.trim()) return `第 ${index + 1} 项没有可保存的文字。`;
+        if (text.length > CONVERSATION_MATERIAL_LIMITS.itemChars) {
+          return `第 ${index + 1} 项内容 ${text.length} 字，超过 ${CONVERSATION_MATERIAL_LIMITS.itemChars} 字上限；未保存，也不会截断。`;
+        }
+        total += text.length;
+        if (total > CONVERSATION_MATERIAL_LIMITS.totalChars) {
+          return `全部材料共 ${total} 字，超过 ${CONVERSATION_MATERIAL_LIMITS.totalChars} 字上限；未保存，也不会截断。`;
+        }
+      }
+      return '';
+    }
+
+    /** A readable source only: a conversation title or a file name, never an id. */
+    function conversationMaterialSourceLabel(item) {
+      if (item?.kind === 'file') return `本地文件 ${item.source?.name || '未命名附件'}`;
+      return `对话「${item?.source?.sessionTitle || '未命名对话'}」`;
+    }
+
+    /**
+     * The editable draft body keeps only the material's own text, in stored
+     * order and separated by one blank line. Provenance never enters the body:
+     * Session and message ids stay structured on the saved work, so a later
+     * dubbing or outbound step reads only what the creator selected.
+     */
+    function conversationMaterialDraftText(items) {
+      if (!Array.isArray(items) || items.length === 0) return '';
+      return items.map((item) => (typeof item?.text === 'string' ? item.text : '')).join('\n\n');
+    }
+
+    /**
+     * Seed a work only while its manuscript is still empty. A stored script is
+     * never replaced by material later added to the same work.
+     */
+    function conversationMaterialSeedText(row) {
+      if (!row?.id) return '';
+      if (typeof row.scriptText === 'string' && row.scriptText.trim()) return '';
+      const items = Array.isArray(row.material?.items) ? row.material.items : [];
+      return items.length > 0 ? conversationMaterialDraftText(items) : '';
+    }
+
+    /** The request that saves the browser draft, pinned to the account it showed. */
+    function conversationMaterialSaveRequest(draft, account, revision) {
+      return {
+        revision,
+        op: 'conversation-material',
+        title: String(draft?.title || '').trim(),
+        ...(account?.creatorId ? { creatorId: account.creatorId, assignCreator: true } : { assignCreator: false }),
+        items: (draft?.items || []).map((item) => ({
+          kind: item.kind,
+          text: item.text,
+          source: item.kind === 'answer'
+            ? {
+              sessionId: item.source.sessionId,
+              ...(item.source.sessionTitle ? { sessionTitle: item.source.sessionTitle } : {}),
+              ...(item.source.messageId ? { messageId: item.source.messageId } : {}),
+            }
+            : { name: item.source.name },
+        })),
+      };
+    }
+
+    /** A draft reopens only in the Session that produced it; switching away hides it without deleting it. */
+    function conversationMaterialResumeLabel(draft, sessionId, accountName) {
+      if (!draft || !Array.isArray(draft.items) || draft.items.length === 0) return '';
+      if (!sessionId || draft.sessionId !== sessionId) return '';
+      const owner = typeof accountName === 'string' && accountName.trim() ? ` · 账号：${accountName.trim()}` : '';
+      return `继续编辑选入作品 · ${draft.items.length} 项${owner}`;
+    }
+
+    /** Mirror the vendor's visibility gate so a selection from hidden content is never material. */
+    function conversationMaterialSelectionVisible(source) {
+      const view = source?.ownerDocument?.defaultView;
+      if (!view || typeof view.getComputedStyle !== 'function') return true;
+      for (let node = source; node; node = node.parentElement) {
+        const style = view.getComputedStyle(node);
+        if (node.hidden || node.inert || style.display === 'none' || style.visibility === 'hidden') return false;
+      }
+      return true;
+    }
+
+    /**
+     * Read a non-empty browser selection only when it is the finalized answer
+     * the clicked action owns: both ends stay inside one DSH text source, that
+     * source sits in the action's Turn, and it is the last answer of the Turn.
+     * Selections in another answer, the user bubble, reasoning, the composer,
+     * the sidebar, or an embedded/private conversation are refused.
+     */
+    function conversationMaterialSelectionText(selection, action) {
+      if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return '';
+      const text = typeof selection.toString === 'function' ? selection.toString().trim() : '';
+      if (!text) return '';
+      const elementOf = (node) => (node && node.nodeType === 1 ? node : node?.parentElement);
+      const anchorNode = selection.anchorNode;
+      const focusNode = selection.focusNode;
+      const anchor = elementOf(anchorNode);
+      const focus = elementOf(focusNode);
+      const source = anchor?.closest?.('[data-text-interaction-source]');
+      if (!source || !focus || !source.contains(anchorNode) || !source.contains(focusNode)) return '';
+      if (!conversationMaterialSelectionVisible(source)) return '';
+      // User bubble text, reasoning, composer text, and extensions that exclude
+      // selection gestures are not answer fragments.
+      if (source.closest('[data-message-bubble], [data-composer-seat], [contenteditable="true"], [data-text-interaction-exclude], [data-variant="think"], [hidden], [inert], [data-turn-process-hidden]')) return '';
+      // The vendor renders this action inside the turn's closing tail. A
+      // selection made in A must not be stamped onto B's action.
+      const button = action?.currentTarget || action;
+      const tail = button?.closest?.('[data-turn-tail]');
+      const node = source.closest?.('[data-chat-flow-kind]');
+      if (!tail || !node || node.getAttribute?.('data-chat-flow-kind') !== 'assistant-step') return '';
+      // A Session re-render detaches the old transcript; its leftover selection
+      // is not material for the action now on screen.
+      if (source.isConnected === false || tail.isConnected === false || node.isConnected === false) return '';
+      const turn = tail.getAttribute?.('data-turn-tail');
+      if (!turn || node.getAttribute?.('data-chat-turn') !== turn) return '';
+      const root = node.closest?.('[data-conversation-region="chat"]');
+      if (!root || !root.contains(source) || !root.contains(tail)) return '';
+      // Sidebar, private conversation, and embedded pack Sessions are never
+      // normal answers; they may render the same slots but never own material.
+      if (node.closest?.('.lwb-embedded-conversation-shell, .lwb-sidechat-panel, .lwb-conversation-pane, [data-sidebar-scrollport]')) return '';
+      const answers = Array.from(root.querySelectorAll?.('[data-chat-flow-kind="assistant-step"]') || [])
+        .filter((candidate) => candidate.getAttribute?.('data-chat-turn') === turn
+          && candidate.querySelector?.('[data-text-interaction-source]'));
+      if (answers[answers.length - 1] !== node) return '';
+      return text;
+    }
+
+    const conversationMaterialListeners = new Set();
+    let conversationMaterialSequence = 0;
+    let conversationMaterialState = Object.freeze({ open: false, saved: null, draft: null, account: null, notice: null, studioSeed: null });
+
+    function conversationMaterialId(prefix = 'material') {
+      conversationMaterialSequence += 1;
+      return `${prefix}-${Date.now()}-${conversationMaterialSequence}`;
+    }
+
+    function setConversationMaterial(patch) {
+      const next = typeof patch === 'function' ? patch(conversationMaterialState) : patch;
+      conversationMaterialState = Object.freeze({ ...conversationMaterialState, ...next });
+      conversationMaterialListeners.forEach((listener) => listener());
+    }
+
+    function useConversationMaterial() {
+      return React.useSyncExternalStore(
+        (listener) => { conversationMaterialListeners.add(listener); return () => conversationMaterialListeners.delete(listener); },
+        () => conversationMaterialState,
+        () => conversationMaterialState,
+      );
+    }
+
+    /**
+     * Append one deliberately selected item. A draft belongs to the Session and
+     * account that opened it; an identical item is ignored, and a limit refusal
+     * leaves the existing draft untouched.
+     */
+    function conversationMaterialAppend(item, sessionId, sessionTitle) {
+      const current = conversationMaterialState;
+      const draft = current.draft;
+      const targetSessionId = sessionId || item?.source?.sessionId || '';
+      if (draft && draft.sessionId !== targetSessionId) {
+        setConversationMaterial({ open: true, saved: null, notice: {
+          tone: 'error',
+          text: `当前草稿来自对话「${draft.sessionTitle || '未命名对话'}」。请先保存或清空草稿，再加入另一个对话的内容。`,
+        } });
+        return false;
+      }
+      const base = draft || {
+        id: conversationMaterialId('draft'),
+        sessionId: targetSessionId,
+        sessionTitle: sessionTitle || '',
+        title: conversationMaterialDefaultTitle(sessionTitle),
+        items: [],
+      };
+      if (base.items.some((existing) => conversationMaterialItemKey(existing) === conversationMaterialItemKey(item))) {
+        setConversationMaterial({ open: true, saved: null, notice: { tone: 'status', text: '这段内容已经在草稿里，不会重复加入。' } });
+        return false;
+      }
+      if (base.items.length >= CONVERSATION_MATERIAL_LIMITS.items) {
+        setConversationMaterial({ open: true, saved: null, notice: { tone: 'error', text: `一次最多保存 ${CONVERSATION_MATERIAL_LIMITS.items} 项材料。` } });
+        return false;
+      }
+      if (typeof item?.text !== 'string' || !item.text.trim()) {
+        setConversationMaterial({ open: true, saved: null, notice: { tone: 'error', text: '这项没有可保存的文字。' } });
+        return false;
+      }
+      if (item.text.length > CONVERSATION_MATERIAL_LIMITS.itemChars) {
+        setConversationMaterial({ open: true, saved: null, notice: {
+          tone: 'error',
+          text: `这项内容 ${item.text.length} 字，超过 ${CONVERSATION_MATERIAL_LIMITS.itemChars} 字上限；未加入，也不会截断。`,
+        } });
+        return false;
+      }
+      const total = conversationMaterialTotalLength(base.items) + item.text.length;
+      if (total > CONVERSATION_MATERIAL_LIMITS.totalChars) {
+        setConversationMaterial({ open: true, saved: null, notice: {
+          tone: 'error',
+          text: `全部材料将达 ${total} 字，超过 ${CONVERSATION_MATERIAL_LIMITS.totalChars} 字上限；未加入，也不会截断。`,
+        } });
+        return false;
+      }
+      setConversationMaterial({ open: true, saved: null, notice: null, draft: { ...base, items: [...base.items, item] } });
+      return true;
+    }
+
+    function addConversationMaterialSelection({ sessionId, sessionTitle, messageId, text }) {
+      return conversationMaterialAppend({
+        id: conversationMaterialId('answer'),
+        kind: 'answer',
+        text,
+        edited: false,
+        source: {
+          sessionId,
+          ...(sessionTitle ? { sessionTitle } : {}),
+          ...(messageId ? { messageId } : {}),
+        },
+      }, sessionId, sessionTitle);
+    }
+
+    function addConversationMaterialFile(name, text, sessionId, sessionTitle) {
+      return conversationMaterialAppend({
+        id: conversationMaterialId('file'),
+        kind: 'file',
+        text,
+        edited: false,
+        source: { name },
+      }, sessionId, sessionTitle);
+    }
+
+    let conversationMaterialAccountRequest = null;
+
+    /** Read the studio account once per draft so the preview names its owner. */
+    async function loadConversationMaterialAccount(draftId) {
+      const draft = conversationMaterialState.draft;
+      if (!draft || draft.id !== draftId) return;
+      if (conversationMaterialState.account?.draftId === draftId && conversationMaterialState.account.phase !== 'error') return;
+      if (conversationMaterialAccountRequest?.draftId === draftId) return conversationMaterialAccountRequest.promise;
+      setConversationMaterial({ account: { phase: 'loading', draftId } });
+      const promise = (async () => {
+        try {
+          const data = await packOperation('studio');
+          if (conversationMaterialState.draft?.id !== draftId) return;
+          const creators = Array.isArray(data?.creators) ? data.creators : [];
+          const creator = creators.find((row) => row.id === data?.activeCreatorId);
+          setConversationMaterial({ account: {
+            phase: 'ready', draftId, revision: data?.revision,
+            creatorId: creator?.id || null,
+            creatorName: typeof creator?.name === 'string' ? creator.name : '',
+          } });
+        } catch (error) {
+          if (conversationMaterialState.draft?.id !== draftId) return;
+          setConversationMaterial({ account: {
+            phase: 'error', draftId,
+            message: error?.message || '无法读取工作室账号。',
+          } });
+        }
+      })();
+      conversationMaterialAccountRequest = { draftId, promise };
+      await promise;
+      if (conversationMaterialAccountRequest?.promise === promise) conversationMaterialAccountRequest = null;
+    }
+
+    function updateConversationMaterialItem(id, patch) {
+      setConversationMaterial((state) => (state.draft
+        ? { draft: { ...state.draft, items: state.draft.items.map((item) => (item.id === id ? { ...item, ...patch } : item)) } }
+        : {}));
+    }
+
+    function removeConversationMaterialItem(id) {
+      setConversationMaterial((state) => (state.draft
+        ? { draft: { ...state.draft, items: state.draft.items.filter((item) => item.id !== id) } }
+        : {}));
+    }
+
+    function moveConversationMaterialItem(id, direction) {
+      setConversationMaterial((state) => {
+        if (!state.draft) return {};
+        const items = [...state.draft.items];
+        const index = items.findIndex((item) => item.id === id);
+        const target = index + direction;
+        if (index < 0 || target < 0 || target >= items.length) return {};
+        [items[index], items[target]] = [items[target], items[index]];
+        return { draft: { ...state.draft, items } };
+      });
+    }
+
+    function useNoSessions(selector) { return selector(undefined); }
+
+    /** The main Conversation's current Session, so a draft never follows the creator elsewhere. */
+    function useConversationMaterialSessionId() {
+      const source = services?.uiSession?.adapter?.current;
+      const subscribe = React.useCallback((listener) => (typeof source?.subscribe === 'function'
+        ? source.subscribe(listener)
+        : () => {}), [source]);
+      const snapshot = React.useCallback(() => source?.getSnapshot?.()?.key, [source]);
+      return React.useSyncExternalStore(subscribe, snapshot, () => undefined);
+    }
+
+    /** One "选入作品" action beside a finalized assistant message. */
+    function ConversationMaterialAction({ sessionId, messageId, useSessions }) {
+      const useSeatSessions = typeof useSessions === 'function' ? useSessions : useNoSessions;
+      const sessionTitle = useSeatSessions((list) => (sessionId && list?.byId ? list.byId[sessionId]?.displayTitle : undefined));
+      const [notice, setNotice] = React.useState('');
+      const add = (event) => {
+        event?.stopPropagation?.();
+        const selection = typeof document === 'undefined' ? null : document.getSelection?.();
+        const text = conversationMaterialSelectionText(selection, event?.currentTarget);
+        if (!text) {
+          setNotice('只在当前这条已完成的回答里选中文字，再点「选入作品」；其他回答、侧栏、独立会话和输入区不会被加入。');
+          return;
+        }
+        if (text.length > CONVERSATION_MATERIAL_LIMITS.itemChars) {
+          setNotice(`选中 ${text.length} 字，超过 ${CONVERSATION_MATERIAL_LIMITS.itemChars} 字上限；未加入，也不会截断。`);
+          return;
+        }
+        const added = addConversationMaterialSelection({ sessionId, sessionTitle, messageId, text });
+        setNotice(added ? '' : (conversationMaterialState.notice?.text || '没有加入。'));
+      };
+      return h('span', { className: 'lwb-material-action-wrap' },
+        h('button', {
+          type: 'button', className: 'lwb-material-action',
+          title: '只加入你在回答中选中的片段，不会读取整段对话',
+          onPointerDown: (event) => event.preventDefault(),
+          onClick: add,
+        }, '选入作品'),
+        notice && h('span', { className: 'lwb-material-action-note', role: 'status' }, notice));
+    }
+
+    /**
+     * One preview for the whole browser, mounted on the conversation page.
+     * Order, source, and the pinned studio account stay visible while items can
+     * be edited, moved, removed, or extended with a creator-picked text file.
+     */
+    function ConversationMaterialEditor() {
+      const material = useConversationMaterial();
+      const draft = material.draft;
+      const conversationSessionId = useConversationMaterialSessionId();
+      const overlay = useOverlay({ open: material.open, onClose: () => setConversationMaterial({ open: false }) });
+      const [busy, setBusy] = React.useState(false);
+      const [error, setError] = React.useState('');
+      const [confirmClear, setConfirmClear] = React.useState(false);
+      const busyRef = React.useRef(false);
+      const fileRef = React.useRef(null);
+      const draftId = draft?.id;
+      React.useEffect(() => {
+        if (material.open && draftId && !material.account) void loadConversationMaterialAccount(draftId);
+      }, [material.open, draftId, material.account]);
+      React.useEffect(() => {
+        if (!material.open) { setError(''); setConfirmClear(false); }
+      }, [material.open]);
+      // A Session switch hides the preview without deleting the pinned draft;
+      // returning to the origin Session offers the resume control again.
+      React.useEffect(() => {
+        if (!material.open || !draft?.sessionId || !conversationSessionId) return;
+        if (draft.sessionId !== conversationSessionId) setConversationMaterial({ open: false });
+      }, [material.open, draft?.sessionId, conversationSessionId]);
+      const draftInSession = !draft?.sessionId || !conversationSessionId || draft.sessionId === conversationSessionId;
+      if (!material.open) {
+        const resume = conversationMaterialResumeLabel(draft, conversationSessionId, material.account?.creatorName);
+        return resume
+          ? createPortal(h('button', {
+            type: 'button', className: 'lwb-material-resume',
+            title: '回到这个对话继续编辑未保存的材料',
+            onClick: () => setConversationMaterial({ open: true }),
+          }, resume), document.body)
+          : null;
+      }
+      if (!draftInSession) return null;
+
+      if (material.saved) {
+        return createPortal(h(React.Fragment, null,
+          h('button', { type: 'button', className: 'lwb-material-backdrop', 'aria-label': '关闭已保存提示', onClick: () => setConversationMaterial({ open: false, saved: null }) }),
+          h('section', { ...overlay, className: 'lwb-material-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': '已保存到工作室' },
+            h('header', { className: 'lwb-material-head' },
+              h('div', null, h('strong', null, '已保存到工作室'), h('p', null, '作品为未定稿，可回到工作室继续补充。')),
+              h('button', { type: 'button', className: 'lwb-material-close', 'aria-label': '关闭', onClick: () => setConversationMaterial({ open: false, saved: null }) }, '×'),
+            ),
+            h('div', { className: 'lwb-material-body' },
+              h('p', { className: 'lwb-material-notice', 'data-tone': 'status' }, `已保存为工作室作品「${material.saved.title}」。`),
+              h('p', { className: 'lwb-material-hint' }, '没有调用模型，没有交接、上传或发布。'),
+            ),
+            h('footer', { className: 'lwb-material-foot' },
+              h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setConversationMaterial({ open: false, saved: null }) }, '继续在对话中选入'),
+              h('button', { type: 'button', className: 'lwb-primary-button', onClick: () => { setConversationMaterial({ open: false, saved: null }); navTo('studio'); } }, '去工作室查看'),
+            ),
+          ),
+        ), document.body);
+      }
+
+      if (!draft) return null;
+      const total = conversationMaterialTotalLength(draft.items);
+      const account = material.account;
+      const accountText = account?.phase === 'ready'
+        ? (account.creatorId ? `归属账号：${account.creatorName || account.creatorId}（打开预览时固定，切换账号不会改派）` : '归属账号：未指定创作账号（打开预览时固定）')
+        : account?.phase === 'error' ? `归属账号读取失败：${account.message}`
+          : '归属账号：正在读取工作室…';
+      const setTitle = (value) => setConversationMaterial({ draft: { ...draft, title: value } });
+
+      const addFile = async (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+        if (!/\.(?:txt|md)$/iu.test(file.name)) {
+          setError('只加入你主动选择的 .txt 或 .md 文本文件；其他格式未读取。');
+          return;
+        }
+        if (file.size > CONVERSATION_MATERIAL_LIMITS.fileBytes) {
+          setError(`文件 ${file.size} 字节，超过 ${CONVERSATION_MATERIAL_LIMITS.fileBytes} 字节上限；未读取，也不会截断。`);
+          return;
+        }
+        try {
+          const text = await file.text();
+          if (!text.trim()) { setError('这个文件没有可用的文字。'); return; }
+          if (text.length > CONVERSATION_MATERIAL_LIMITS.itemChars) {
+            setError(`文件有 ${text.length} 字，超过 ${CONVERSATION_MATERIAL_LIMITS.itemChars} 字上限；未加入，也不会截断。`);
+            return;
+          }
+          const added = addConversationMaterialFile(file.name, text, draft.sessionId, draft.sessionTitle);
+          setError(added ? '' : (conversationMaterialState.notice?.text || '没有加入。'));
+        } catch (readError) {
+          setError(`读取文件失败：${readError?.message || '未知错误'}`);
+        }
+      };
+
+      const save = async () => {
+        if (busyRef.current) return;
+        const problem = conversationMaterialValidation(draft.title, draft.items);
+        if (problem) { setError(problem); return; }
+        if (account?.phase !== 'ready') {
+          setError(account?.phase === 'error' ? '先恢复工作室账号读取，再保存。' : '正在读取工作室账号，请稍候。');
+          return;
+        }
+        busyRef.current = true;
+        setBusy(true);
+        setError('');
+        try {
+          // Read the revision at save time; the account stays pinned to the one
+          // the preview showed, so an account switch cannot silently reassign it.
+          const overview = await packOperation('studio');
+          if (!Number.isInteger(overview?.revision)) throw new Error('工作室状态暂时不可用，请刷新后重试。');
+          const result = await packOperation('studioChange', conversationMaterialSaveRequest(
+            draft, account, overview.revision,
+          ));
+          if (!result?.brief?.id) throw new Error('保存结果缺少作品编号。');
+          setConversationMaterial({ open: true, draft: null, account: null, notice: null,
+            saved: { id: result.brief.id, title: result.brief.title || draft.title.trim() } });
+        } catch (saveError) {
+          setError(saveError?.message || '保存失败。');
+        } finally {
+          busyRef.current = false;
+          setBusy(false);
+        }
+      };
+
+      return createPortal(h(React.Fragment, null,
+        h('button', { type: 'button', className: 'lwb-material-backdrop', 'aria-label': '收起选入作品预览', onClick: () => setConversationMaterial({ open: false }) }),
+        h('section', { ...overlay, className: 'lwb-material-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': '选入作品预览' },
+          h('header', { className: 'lwb-material-head' },
+            h('div', null,
+              h('strong', null, '选入作品'),
+              h('p', null, `来源：对话「${draft.sessionTitle || '未命名对话'}」 · 草稿会保留到保存或清空`),
+            ),
+            h('button', { type: 'button', className: 'lwb-material-close', 'aria-label': '收起预览，草稿保留', onClick: () => setConversationMaterial({ open: false }) }, '×'),
+          ),
+          h('div', { className: 'lwb-material-body' },
+            h('label', { className: 'lwb-material-field' },
+              h('span', null, '作品标题'),
+              h('input', {
+                className: 'lwb-input', value: draft.title, disabled: busy,
+                onChange: (event) => setTitle(event.target.value),
+              }),
+            ),
+            h('p', { className: 'lwb-material-meta' },
+              h('span', null, accountText),
+              account?.phase === 'error' && h('button', {
+                type: 'button', className: 'lwb-link-button', disabled: busy,
+                onClick: () => void loadConversationMaterialAccount(draft.id),
+              }, '重新读取'),
+            ),
+            h('div', { className: 'lwb-material-list-head' },
+              h('strong', null, `材料次序（${draft.items.length} 项）`),
+              h('span', null, `${total} 字 / ${CONVERSATION_MATERIAL_LIMITS.totalChars} 字`),
+            ),
+            draft.items.length === 0
+              ? h('p', { className: 'lwb-material-hint' }, '还没有材料。回到对话选中回答，再点「选入作品」；也可以选择本地文本附件。')
+              : h('ol', { className: 'lwb-material-list' }, draft.items.map((item, index) => h('li', { key: item.id, className: 'lwb-material-item' },
+                h('div', { className: 'lwb-material-item-head' },
+                  h('div', null,
+                    h('strong', null, `第 ${index + 1} 项 · ${item.kind === 'answer' ? '回答片段' : '文本附件'}`),
+                    h('span', { className: 'lwb-material-source' }, conversationMaterialSourceLabel(item)),
+                    item.edited && h('span', { className: 'lwb-material-edited' }, '已在预览中编辑'),
+                  ),
+                  h('div', { className: 'lwb-material-item-actions' },
+                    h('button', { type: 'button', className: 'lwb-plain-button', disabled: busy || index === 0, 'aria-label': `上移第 ${index + 1} 项`, onClick: () => moveConversationMaterialItem(item.id, -1) }, '↑'),
+                    h('button', { type: 'button', className: 'lwb-plain-button', disabled: busy || index === draft.items.length - 1, 'aria-label': `下移第 ${index + 1} 项`, onClick: () => moveConversationMaterialItem(item.id, 1) }, '↓'),
+                    h('button', { type: 'button', className: 'lwb-plain-button', disabled: busy, 'aria-label': `移除第 ${index + 1} 项`, onClick: () => removeConversationMaterialItem(item.id) }, '移除'),
+                  ),
+                ),
+                h('label', { className: 'lwb-material-field' },
+                  h('span', null, '内容'),
+                  h('textarea', {
+                    className: 'lwb-input', rows: 5, value: item.text, disabled: busy,
+                    onChange: (event) => updateConversationMaterialItem(item.id, { text: event.target.value, edited: true }),
+                  }),
+                ),
+                h('span', { className: 'lwb-material-count' }, `${item.text.length} 字`),
+              ))),
+            h('div', { className: 'lwb-material-add' },
+              h('button', {
+                type: 'button', className: 'lwb-plain-button', disabled: busy,
+                onClick: () => fileRef.current?.click(),
+              }, '加入本地文本（.txt / .md）'),
+              h('input', {
+                ref: fileRef, type: 'file', accept: '.txt,.md,text/plain,text/markdown',
+                style: { display: 'none' }, tabIndex: -1,
+                disabled: busy, onChange: (event) => void addFile(event),
+              }),
+              h('button', { type: 'button', className: 'lwb-plain-button', disabled: busy, onClick: () => setConversationMaterial({ open: false }) }, '收起，继续在对话中选'),
+            ),
+            (error || material.notice) && h('p', {
+              className: 'lwb-material-notice', role: error ? 'alert' : 'status',
+              'data-tone': error ? 'error' : (material.notice?.tone || 'status'),
+            }, error || material.notice?.text),
+            h('p', { className: 'lwb-material-hint' }, '只保存你主动选中的片段和文件内容；不读取整段会话、其他工作区或其他账号。保存后仍是未定稿，不会调用模型，也不会交接或发布。'),
+          ),
+          h('footer', { className: 'lwb-material-foot' },
+            h('div', { className: 'lwb-material-foot-meta' }, `${draft.items.length} 项 · ${total} 字`),
+            h('div', { className: 'lwb-material-foot-actions' },
+              confirmClear
+                ? h('button', { type: 'button', className: 'lwb-danger-button', disabled: busy, onClick: () => setConversationMaterial({ open: false, saved: null, draft: null, account: null, notice: null }) }, '确认清空草稿')
+                : h('button', { type: 'button', className: 'lwb-plain-button', disabled: busy || draft.items.length === 0, onClick: () => setConfirmClear(true) }, '清空草稿'),
+              h('button', { type: 'button', className: 'lwb-primary-button', disabled: busy, onClick: () => void save() }, busy ? '保存中…' : '保存为工作室作品'),
+            ),
+          ),
+        ),
+      ), document.body);
     }
 
     function LwbRuntimeSettingsTrigger({ openSettings }) {
@@ -2260,8 +2892,17 @@ window.__ModuleLoader__.load({
      * dubbing is a separate, explicit action after a separate local save.
      */
     function StudioScriptEntry({ row, data, mutate, open }) {
+      // The saved-material handoff lives on the same local store as the
+      // conversation draft; it is seed-only and never saved by itself.
+      const material = useConversationMaterial();
+      const seed = material.studioSeed;
+      const rowText = typeof row?.scriptText === 'string' ? row.scriptText : '';
+      const seedForRow = seed && seed.id === row?.id ? seed : null;
+      const seedText = seedForRow?.text || '';
+      const seeded = Boolean(seedForRow) && !rowText.trim();
+      const initialText = seeded ? seedText : rowText;
       const [title, setTitle] = React.useState(row?.title || '');
-      const [scriptText, setScriptText] = React.useState(typeof row?.scriptText === 'string' ? row.scriptText : '');
+      const [scriptText, setScriptText] = React.useState(initialText);
       const [savedId, setSavedId] = React.useState(row?.id || null);
       const [finalized, setFinalized] = React.useState(false);
       const [busy, setBusy] = React.useState(false);
@@ -2272,13 +2913,22 @@ window.__ModuleLoader__.load({
       const savingRef = React.useRef(false);
       React.useEffect(() => {
         setTitle(row?.title || '');
-        setScriptText(typeof row?.scriptText === 'string' ? row.scriptText : '');
+        setScriptText(rowText);
         setSavedId(row?.id || null);
         setFinalized(false);
         setBusy(false);
         setNotice(null);
         savingRef.current = false;
       }, [row?.id]);
+      // Applying another row's seed must not reset unsaved edits here. This
+      // effect runs only while this row owns the seed, and a per-click seq
+      // makes an intentional reseed replace the body again. A work that
+      // already has a stored manuscript is never overwritten.
+      React.useEffect(() => {
+        if (!seedForRow || rowText.trim()) return;
+        setScriptText(seedForRow.text);
+        setFinalized(false);
+      }, [seedForRow?.seq]);
       const chars = Array.from(scriptText).length;
       const overLimit = scriptText.length > STUDIO_SCRIPT_LIMIT;
       const target = (data?.sources || [])
@@ -2353,6 +3003,7 @@ window.__ModuleLoader__.load({
           row && h('span', { className: 'studio-date' }, `本机作品稿 · 版本 ${row.version ?? '—'}`)),
         h('label', { className: 'studio-field' }, '作品标题',
           h('input', { className: 'lwb-input', value: title, maxLength: 160, placeholder: '这篇口播稿的标题', onChange: (event) => setTitle(event.target.value) })),
+        seeded && h('p', { className: 'studio-material-seed' }, '已按材料次序填入正文，段落之间用空行分隔；来源仍保存在这条作品的对话材料里，不会进入口播正文。保存只更新这条本地作品，不会调用模型、确认定稿或交接。'),
         h('div', { className: 'studio-line' },
           h('input', { ref: fileRef, type: 'file', accept: '.txt,.md,text/plain,text/markdown', style: { display: 'none' }, onChange: readLocalFile }),
           button('lwb-plain-button', '读取本机 txt / md', () => fileRef.current?.click(), { disabled: busy }),
@@ -3120,6 +3771,15 @@ window.__ModuleLoader__.load({
         node.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
       };
       const editBriefRow = row => setEditor({ op: 'brief', id: row.id, title: row.title, day: row.day, note: row.note, series: row.series });
+      // Explicitly copy the saved material, in its stored order, into the same
+      // local work's editable manuscript. It only opens the editor; saving,
+      // finalizing, and handoff remain separate clicks.
+      const seedMaterialDraft = (row) => {
+        const text = conversationMaterialSeedText(row);
+        if (!text) return;
+        setConversationMaterial({ studioSeed: { id: row.id, text, seq: conversationMaterialId('seed') } });
+        setScriptFocusId(row.id);
+      };
       // Make the row reachable before revealing it: clear the search, return to
       // the unfiltered list and raise the visible limit.
       const openScriptRow = row => {
@@ -3208,6 +3868,8 @@ window.__ModuleLoader__.load({
         // missing conditions visible after a refresh and follows the latest
         // actions and links without a reload of its own.
         const blockers = studioBriefBlockers(row, { links: data.links, hasWritingAction: Boolean(writingAction) });
+        const materialItems = Array.isArray(row.material?.items) ? row.material.items : [];
+        const hasScript = typeof row.scriptText === 'string' && row.scriptText.trim() !== '';
         return h('article', { className: 'studio-row', key: row.from + ':' + row.id },
           h('span', { className: 'studio-mark', 'data-type': row.type }, icon),
           h('div', { className: 'studio-detail' },
@@ -3215,6 +3877,21 @@ window.__ModuleLoader__.load({
               h('strong', null, depth ? row.name : row.title),
               h('span', { className: 'studio-stage', 'data-type': latest.type }, stage)),
             h('span', null, [depth ? row.title : row.name, row.creatorName ? `账号：${row.creatorName}` : '', row.status, updated ? new Date(updated).toLocaleDateString('zh-CN') : ''].filter(Boolean).join('  ·  ')),
+            // The saved excerpt is readable in full here, not just as a count.
+            // Its sources are the same records the host kept, not a re-read of
+            // any conversation.
+            materialItems.length > 0 && h('details', { className: 'studio-row-material' },
+              h('summary', null, `对话材料 · ${materialItems.length} 项 · ${conversationMaterialTotalLength(materialItems)} 字`),
+              h('ol', { className: 'studio-material-list' }, materialItems.map((item, index) => h('li', { key: item?.id || index, className: 'studio-material-item' },
+                h('div', null,
+                  h('strong', null, item?.kind === 'file' ? '文本附件' : '回答片段'),
+                  h('span', { className: 'studio-material-source-detail' }, conversationMaterialSourceLabel(item))),
+                h('pre', { className: 'studio-material-text' }, item?.text || '')))),
+              !row.archived && !hasScript && h('button', {
+                type: 'button', className: 'lwb-primary-button',
+                onClick: () => seedMaterialDraft(row),
+              }, '按顺序放入作品稿'),
+              !row.archived && !hasScript && h('p', { className: 'studio-date' }, '只把材料原文按次序填入这条作品的本地稿件草稿，段落间空行分隔；来源留在材料记录里，不会进入正文，也不会保存、定稿或交给模型。')),
             blockers && h('div', { className: 'studio-flow-note studio-row-blockers' },
               blockers.unverified && h('p', null, '原话里的版本或发布时间还没有核实；写稿前请对照来源确认。'),
               blockers.missingTool && h('p', null, '口播写作工具尚未加载：这条要求已经保存，启用后可在作品行里继续。'),
@@ -5103,6 +5780,10 @@ window.__ModuleLoader__.load({
       return !Number.isFinite(width) || width >= SIDE_CHAT_WIDE_MIN_WIDTH;
     }
 
+    function sideChatNarrow(width) {
+      return !sideChatDefaultOpen(width);
+    }
+
     function sideChatClip(value, limit = 80) {
       const text = typeof value === 'string' ? value : '';
       return text.length > limit ? `${text.slice(0, limit)}…` : text;
@@ -5254,6 +5935,13 @@ window.__ModuleLoader__.load({
       const activeIdentityRef = React.useRef(null);
       const workspacePending = Boolean(workspaces) && workspaces.phase !== 'ready';
       const [open, setOpen] = React.useState(() => sideChatDefaultOpen(typeof window === 'undefined' ? undefined : window.innerWidth));
+      // The narrow layout turns the aside into a drawer over the work page.
+      // Remember which layout we are in so only the wide-to-narrow crossing
+      // closes it; resizing inside the drawer, or widening again, never
+      // reopens or closes it on the user's behalf.
+      const narrowRef = React.useRef(sideChatNarrow(typeof window === 'undefined' ? undefined : window.innerWidth));
+      const handleRef = React.useRef(null);
+      const closeRef = React.useRef(null);
       const [resumeId, setResumeId] = React.useState(null);
       const [sessionId, setSessionId] = React.useState(null);
       const [creating, setCreating] = React.useState(false);
@@ -5263,6 +5951,49 @@ window.__ModuleLoader__.load({
       const [picked, setPicked] = React.useState({ title: true, stage: true, item: false, status: false, selection: false });
       const creatingRef = React.useRef(false);
       const keyEpoch = React.useRef(0);
+
+      // A window that narrows into the drawer layout must not leave the
+      // assistant covering the work page and its menus. Collapse it exactly
+      // at that crossing; the visible handle is the explicit way back in.
+      React.useEffect(() => {
+        const view = typeof window === 'undefined' ? undefined : window;
+        if (typeof view?.addEventListener !== 'function') return undefined;
+        narrowRef.current = sideChatNarrow(view.innerWidth);
+        const onResize = () => {
+          const nextNarrow = sideChatNarrow(view.innerWidth);
+          if (nextNarrow && !narrowRef.current) setOpen(false);
+          narrowRef.current = nextNarrow;
+        };
+        view.addEventListener('resize', onResize);
+        return () => {
+          if (typeof view.removeEventListener === 'function') view.removeEventListener('resize', onResize);
+        };
+      }, []);
+
+      // Follow the panel across its open/closed hand-off so keyboard focus
+      // never stays on a hidden aside and always reaches the control that
+      // can continue the action.
+      const wasOpenRef = React.useRef(open);
+      React.useEffect(() => {
+        if (open === wasOpenRef.current) return;
+        wasOpenRef.current = open;
+        const target = open ? closeRef.current : handleRef.current;
+        if (typeof target?.focus === 'function') target.focus();
+      }, [open]);
+
+      React.useEffect(() => {
+        const view = typeof document === 'undefined' ? undefined : document;
+        if (!open || typeof view?.addEventListener !== 'function') return undefined;
+        const onKeyDown = event => {
+          if (event?.key !== 'Escape' && event?.key !== 'Esc') return;
+          if (typeof event.preventDefault === 'function') event.preventDefault();
+          setOpen(false);
+        };
+        view.addEventListener('keydown', onKeyDown);
+        return () => {
+          if (typeof view.removeEventListener === 'function') view.removeEventListener('keydown', onKeyDown);
+        };
+      }, [open]);
 
       React.useEffect(() => {
         if (activeKeyRef.current !== null && activeIdentityRef.current === workIdentity) return;
@@ -5354,7 +6085,8 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'lwb-sidechat-head-actions' },
           h('button', {
-            type: 'button', className: 'lwb-sidechat-icon', title: '关闭助理，返回工作页', 'aria-label': '关闭助理，返回工作页',
+            type: 'button', className: 'lwb-sidechat-icon', ref: closeRef,
+            title: '关闭助理，返回工作页', 'aria-label': '关闭助理，返回工作页',
             onClick: () => setOpen(false),
           }, '×'),
         ),
@@ -5435,8 +6167,8 @@ window.__ModuleLoader__.load({
 
       return h(React.Fragment, null,
         !open && h('button', {
-          type: 'button', className: 'lwb-sidechat-handle', title: '打开AI创作助理',
-          'aria-label': '打开AI创作助理', 'aria-expanded': 'false',
+          type: 'button', className: 'lwb-sidechat-handle', ref: handleRef,
+          title: '打开AI创作助理', 'aria-label': '打开AI创作助理', 'aria-expanded': 'false',
           onClick: () => setOpen(true),
         }, 'AI 助理'),
         open && h('button', {
@@ -5492,7 +6224,7 @@ window.__ModuleLoader__.load({
           ? current : next);
       }, []);
       const workItem = sideChatResolvedWorkItem(reportedWorkItem, state.capabilityPage);
-      if (state.page === 'conversation') return h(React.Fragment, null, h(MobileNavToggle), h(ConversationOverlay, { renderSlot, useSessions, useWorkspaces }));
+      if (state.page === 'conversation') return h(React.Fragment, null, h(MobileNavToggle), h(ConversationOverlay, { renderSlot, useSessions, useWorkspaces }), h(ConversationMaterialEditor));
       // Pack pages live inside this overlay, so a Session shown there is rendered
       // by the pack page itself. Focusing one of those Sessions is what makes the
       // frame's own right Sidebar (and the rest of the official current-Session
@@ -5661,6 +6393,13 @@ window.__ModuleLoader__.load({
           ? services.locale.subscribe(syncConversationPanels)
           : () => {};
         syncConversationPanels();
+        // The normal conversation's finalized-answer actions gain one explicit
+        // gesture. The action reads only the current browser selection; it never
+        // enumerates messages, and closing the preview keeps the draft.
+        const disposeConversationMaterial = ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
+          name: 'conversation.chat.assistant-actions', id: 'lwb-conversation-material',
+          order: 20, label: '选入作品', registrant: 'lwb-workbench',
+        }, ConversationMaterialAction));
         const disposeRuntimeSettingsTrigger = ctx.slots.inject('settings.launcher', () => ctx.slots.register({
           name: 'settings.launcher', priority: -10, registrant: 'lwb-workbench',
         }, LwbRuntimeSettingsTrigger));
@@ -5704,6 +6443,7 @@ window.__ModuleLoader__.load({
           disableSidebar();
           disposeConversationPanels?.();
           disposeConversationPanelLabels?.();
+          disposeConversationMaterial?.();
           conversationPanels.rows = [];
           disposeRuntimeSettingsTrigger?.();
           disposeOverlay?.();

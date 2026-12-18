@@ -13,11 +13,11 @@ import { homedir } from 'node:os'
 import { checkWork, blockingIssues, platformRules, PLATFORM_ORDER, PLATFORMS, BILIBILI_ZONES } from './auto-publish-constraints.mjs'
 import { contractOf, normalizeTask } from './auto-publish-task.mjs'
 import { mergeAdaptation } from './auto-publish-adapt.mjs'
-import { preparePlan, profileFor } from './auto-publish-plan.mjs'
+import { preparePlan, profileFor, resolveTarget } from './auto-publish-plan.mjs'
 import { importEpisode, fromPublishJson } from './auto-publish-importer.mjs'
 import { contentByTaskId } from './auto-publish-content.mjs'
 import { priorForItem, duplicateDecision } from './auto-publish-ledger.mjs'
-import { identityGate, identityKey } from './auto-publish-identity.mjs'
+import { identityGate, identityKey, normalizeIdentity } from './auto-publish-identity.mjs'
 import { applyManualReceipt, describeReceipt } from './auto-publish-receipts.mjs'
 import { buildReceiptWorkIndex } from './auto-publish-review-index.mjs'
 
@@ -97,10 +97,16 @@ async function readBrowser(ctx) {
  * The record keeps the expected snapshot, the actual text and the check time
  * so a later gate can notice a different profile, expectation or account.
  */
-async function refreshIdentity(ctx, platform, accounts, browser, now = nowMs()) {
+async function refreshIdentity(ctx, platform, accounts, browser, expectedOverride = undefined, now = nowMs()) {
   const profile = profileFor(platform, accounts, browser)
-  const expected = String(accounts.identities?.[platform]?.expected || '').trim()
-  const baseGate = identityGate({ accounts, platform, profileId: profile?.id || null, now })
+  // undefined keeps the account page's expectation; a handoff draft passes its
+  // frozen target account instead, without rewriting the global account.
+  const expected = String(expectedOverride === undefined
+    ? accounts.identities?.[platform]?.expected || ''
+    : expectedOverride || '').trim()
+  const gateArgs = { accounts, platform, profileId: profile?.id || null, now }
+  if (expectedOverride !== undefined) gateArgs.expected = expected
+  const baseGate = identityGate(gateArgs)
   if (!expected || typeof ctx.autoPublishIdentity?.probe !== 'function') {
     return { gate: baseGate, refreshed: false, candidates: baseGate.record?.evidence?.candidates || [] }
   }
@@ -121,7 +127,7 @@ async function refreshIdentity(ctx, platform, accounts, browser, now = nowMs()) 
   if (!record.expected) record.expected = expected
   await ctx.autoPublishStore.saveIdentityCheck(platform, record)
   const fresh = ctx.autoPublishStore.getAccounts()
-  const gate = identityGate({ accounts: fresh, platform, profileId: profile?.id || null, now: Date.now() })
+  const gate = identityGate({ ...gateArgs, accounts: fresh, now: Date.now() })
   return { gate, refreshed: true, candidates: record.evidence?.candidates || [], record }
 }
 
@@ -137,14 +143,20 @@ async function identityChecks(ctx, accounts, browser) {
 
 async function preSubmitIdentity(ctx, platform, item, accounts, browser) {
   let current = accounts
+  // The approved item carries the destination this submission was confirmed
+  // for (a frozen handoff account, or the legacy account-page expectation).
+  const expected = String(item.identity?.expected || '').trim()
   if (typeof ctx.autoPublishIdentity?.probe === 'function' &&
-      String(current.identities?.[platform]?.expected || '').trim()) {
-    const refreshed = await refreshIdentity(ctx, platform, current, browser)
+      (expected || String(current.identities?.[platform]?.expected || '').trim())) {
+    const refreshed = await refreshIdentity(ctx, platform, current, browser, expected || undefined)
     current = ctx.autoPublishStore.getAccounts()
     const gate = refreshed.gate
     if (!gate.ok) return { gate, accounts: current, changed: false }
     if (item.identity?.key && gate.key !== item.identity.key) return { gate, accounts: current, changed: true }
     if (gate.profileId !== item.profileId) return { gate, accounts: current, changed: true }
+    if (expected && normalizeIdentity(gate.expected) !== normalizeIdentity(expected)) {
+      return { gate, accounts: current, changed: true }
+    }
     return { gate, accounts: current, changed: false }
   }
   const gate = identityGate({ accounts: current, platform, profileId: item.profileId, now: nowMs() })
@@ -196,10 +208,27 @@ export class AutoPublishGateway extends LwbPackGateway {
       const browser = await readBrowser(this.ctx)
       const batches = await this.ctx.autoPublishBatches.list({ limit: 30 })
       const accounts = store.getAccounts()
+      // A handoff draft's real destination is its frozen target, not the
+      // account page's global expectation. Expose that gate per task so the
+      // list never shows a different account than the draft would submit to.
+      const targetChecks = {}
+      for (const task of tasks) {
+        if (!task.target) continue
+        const row = {}
+        for (const platform of PLATFORM_ORDER) {
+          const resolved = resolveTarget(task, platform)
+          const profileId = profileFor(platform, accounts, browser)?.id || null
+          const args = { accounts, platform, profileId, now }
+          if (!resolved.legacy) args.expected = resolved.issue ? '' : resolved.expected
+          row[platform] = { gate: identityGate(args), issue: resolved.issue || null }
+        }
+        targetChecks[task.id] = row
+      }
       return {
         tasks, runs, options,
         accounts,
         checks: await identityChecks(this.ctx, accounts, browser),
+        targetChecks,
         platforms: { order: PLATFORM_ORDER, rules: platformRules(), zones: BILIBILI_ZONES },
         browser,
         batches,
@@ -216,8 +245,22 @@ export class AutoPublishGateway extends LwbPackGateway {
       const runs = (await this.ctx.autoPublishRuns.list({ taskId: id })).map(run => withReceiptView(run, now))
       const options = {}
       for (const platform of PLATFORM_ORDER) options[platform] = this.ctx.autoPublishStore.optionsFor(platform)
+      const browser = await readBrowser(this.ctx)
+      const accounts = this.ctx.autoPublishStore.getAccounts()
+      const checks = {}
+      for (const platform of PLATFORM_ORDER) {
+        const resolved = resolveTarget(task, platform)
+        const profileId = profileFor(platform, accounts, browser)?.id || null
+        const args = { accounts, platform, profileId, now }
+        if (!resolved.legacy) args.expected = resolved.issue ? '' : resolved.expected
+        checks[platform] = {
+          gate: identityGate(args),
+          issue: resolved.issue || null,
+          candidates: resolved.candidates || [],
+        }
+      }
       return {
-        task, runs, options,
+        task, runs, options, checks,
         activeBatch: this.ctx.autoPublishEngine.batch?.id === id,
         batch: await this.ctx.autoPublishBatches.latest(id),
         batches: await this.ctx.autoPublishBatches.list({ taskId: id, limit: 10 }),
@@ -247,6 +290,22 @@ export class AutoPublishGateway extends LwbPackGateway {
     return this.ctx.autoPublishScope.request(async () => {
       const id = text(request?.id, '任务标识')
       const task = await this.ctx.autoPublishStore.saveTask(id, request?.task, request?.expectedRevision)
+      return { task, issues: issuesOf(task) }
+    })
+  }
+
+  /**
+   * Choose one frozen platform account for a handoff draft. It is deliberately
+   * separate from saveTask: an ordinary edit can never change the target scope,
+   * the candidates, the frozen source version or the selected account.
+   */
+  async selectTarget(request) {
+    return this.ctx.autoPublishScope.request(async () => {
+      const id = text(request?.id, '任务标识')
+      const platform = text(request?.platform, '平台')
+      if (!PLATFORMS[platform]) throw new Error('平台无效。')
+      const expected = text(request?.expected, '发布账号')
+      const task = await this.ctx.autoPublishStore.selectTarget(id, platform, expected, request?.expectedRevision)
       return { task, issues: issuesOf(task) }
     })
   }
@@ -341,7 +400,19 @@ export class AutoPublishGateway extends LwbPackGateway {
       if (!browser?.ego?.available) throw new Error('请先连接 ego lite 并检查浏览器身份。')
       const profile = profileFor(platform, accounts, browser)
       if (!profile) throw new Error(PLATFORMS[platform].name + ' 缺少有效浏览器身份，请在账号页重新选择。')
-      const expected = String(accounts.identities?.[platform]?.expected || '').trim()
+      // A task-scoped check reads the destination frozen on that task. A
+      // platform with two candidates must be chosen first; a platform with no
+      // candidate is a blocker, not a reason to fall back to the global account.
+      let expectedOverride
+      if (request?.taskId) {
+        const task = await store.getTask(text(request.taskId, '任务标识'), { refresh: true })
+        const resolved = resolveTarget(task, platform)
+        if (resolved.issue) throw new Error(resolved.issue.message)
+        if (!resolved.legacy) expectedOverride = resolved.expected
+      }
+      const expected = String(expectedOverride === undefined
+        ? accounts.identities?.[platform]?.expected || ''
+        : expectedOverride || '').trim()
       if (typeof this.ctx.autoPublishIdentity?.probe !== 'function') {
         throw new Error('当前环境不能读取平台账号，请人工核对后更新回执。')
       }
@@ -362,7 +433,10 @@ export class AutoPublishGateway extends LwbPackGateway {
       if (!record.expected) record.expected = expected
       await store.saveIdentityCheck(platform, record)
       accounts = store.getAccounts()
-      const gate = identityGate({ accounts, platform, profileId: profile.id, now: nowMs() })
+      const gate = identityGate({
+        accounts, platform, profileId: profile.id, now: nowMs(),
+        ...(expectedOverride === undefined ? {} : { expected }),
+      })
       return { platform, gate, record, candidates: record.evidence?.candidates || [] }
     })
   }
@@ -406,9 +480,19 @@ export class AutoPublishGateway extends LwbPackGateway {
       // plan so the confirmation page can explain why it is not ready.
       for (const platform of enabled) {
         const profile = profileFor(platform, accounts, browser)
-        const gate = identityGate({ accounts, platform, profileId: profile?.id || null, now: nowMs() })
-        if (!gate.ok && String(accounts.identities?.[platform]?.expected || '').trim()) {
-          await refreshIdentity(this.ctx, platform, accounts, browser)
+        const resolved = resolveTarget(task, platform)
+        // An unresolved target is a blocker shown by preparePlan; probing the
+        // global account would launder it into an unrelated verification.
+        if (resolved.issue) continue
+        const expected = resolved.legacy ? undefined : resolved.expected
+        const gate = resolved.legacy
+          ? identityGate({ accounts, platform, profileId: profile?.id || null, now: nowMs() })
+          : identityGate({ accounts, platform, profileId: profile?.id || null, expected, now: nowMs() })
+        const wanted = expected === undefined
+          ? String(accounts.identities?.[platform]?.expected || '').trim()
+          : expected
+        if (!gate.ok && wanted) {
+          await refreshIdentity(this.ctx, platform, accounts, browser, expected)
           accounts = store.getAccounts()
         }
       }
@@ -428,7 +512,7 @@ export class AutoPublishGateway extends LwbPackGateway {
         item.identityReady = Boolean(item.identity?.ok)
         item.lockedConflict = item.lockedConflict || null
       }
-      plan.ready = plan.items.every(item => item.identityReady)
+      plan.ready = plan.items.every(item => item.identityReady && !item.targetIssue)
       plan.service = Boolean(typeof this.ctx.autoPublishIdentity?.probe === 'function')
       return plan
     })
@@ -451,6 +535,22 @@ export class AutoPublishGateway extends LwbPackGateway {
       const plan = await preparePlan(task, accounts, browser, mode)
       if (request?.digest !== plan.digest || request?.approved !== true) {
         throw new Error('素材、账号或内容已变化，请重新核对。')
+      }
+
+      const targetBlocked = plan.items.find(item => item.targetIssue)
+      if (targetBlocked) {
+        const gate = {
+          ...targetBlocked.identity,
+          ok: false,
+          status: targetBlocked.identity?.status || 'unconfigured',
+          label: targetBlocked.targetIssue.message,
+          reason: targetBlocked.targetIssue.message,
+        }
+        await recordBlocked(this.ctx, task, targetBlocked, mode, gate, null, {
+          taskId: task.id, taskRevision: task.revision, mode, digest: plan.digest,
+          contentSha256: plan.contentSha256, approvedAt: new Date().toISOString(),
+        })
+        throw new Error(targetBlocked.targetIssue.message)
       }
 
       const unready = plan.items.filter(item => !item.identity?.ok)
@@ -485,10 +585,12 @@ export class AutoPublishGateway extends LwbPackGateway {
         contentSha256: plan.contentSha256,
         taskTitle: task.copy.title || task.video.name || '',
         video: { path: task.video.path, name: task.video.name, bytes: task.video.bytes, sha256: plan.contentSha256 },
+        target: plan.target,
         items: plan.items.map(item => ({
           platform: item.id, title: item.title, body: item.body, config: item.config,
           contentSha256: item.contentSha256, fingerprint: item.fingerprint,
           profileId: item.profileId, identity: compactIdentity(item.identity),
+          target: item.target ? { expected: item.target.expected, selected: item.target.selected } : null,
           scheduledFor: item.plannedFor, prior: item.prior || [],
           lockedConflict: item.lockedConflict ? { platform: item.lockedConflict.platform, digest: item.lockedConflict.digest, summary: item.lockedConflict.summary } : null,
           repost: request?.repost?.[item.id] || null,
@@ -530,6 +632,15 @@ export class AutoPublishGateway extends LwbPackGateway {
               for (const key of PLATFORM_ORDER) frozen.platforms[key].enabled = key === item.id
               const runAccounts = structuredClone(accountsNow)
               runAccounts.profiles[item.id] = item.profileId
+              // The driver's last-line identity guard must compare the platform
+              // page against the account approved for this draft, not against a
+              // globally selected account that may differ.
+              if (item.identity?.expected) {
+                runAccounts.identities = {
+                  ...runAccounts.identities,
+                  [item.id]: { ...(runAccounts.identities?.[item.id] || {}), expected: item.identity.expected },
+                }
+              }
               const check = await preparePlan(frozen, runAccounts, await readBrowser(this.ctx), mode)
               if (check.items[0].fingerprint !== item.fingerprint) {
                 await recordBlocked(this.ctx, task, item, mode, { ...pre.gate, ok: false, status: 'unavailable', label: '素材、时间或账号在确认后发生变化，请重新核对。' }, batch.id, authorization)
@@ -673,7 +784,7 @@ export class AutoPublishGateway extends LwbPackGateway {
 }
 
 const remotes = declareRemotes(AutoPublishGateway.prototype, [
-  'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'deleteTask', 'fillFromFolder', 'adaptTask',
+  'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'selectTarget', 'deleteTask', 'fillFromFolder', 'adaptTask',
   'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'recheckReceipt', 'recheckPending', 'receiptWorkIndex', 'recheckSchedulerStatus', 'checkIdentity',
   'accounts', 'saveAccounts', 'browserStatus',
 ])

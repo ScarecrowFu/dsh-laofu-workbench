@@ -15,16 +15,147 @@
  * YouTube (title lookup on the channel content page; video id + visibility)
  * are calibrated. Other platforms still use the manual "去平台核实 / 更新回执"
  * path until their manage pages are calibrated.
+ *
+ * A frozen handoff draft may publish to an account that differs from the
+ * account page's global expectation. The list readback must therefore run
+ * under the account this run was actually approved for — otherwise a
+ * same-titled work on another logged-in account could be attached to this
+ * receipt. Records that predate the frozen identity keep the old guard.
  */
 import { PLATFORMS } from './auto-publish-constraints.mjs'
-import { identityGate } from './auto-publish-identity.mjs'
+import { identityGate, normalizeIdentity } from './auto-publish-identity.mjs'
 import { buildDriverInput, withInput } from './auto-publish-drivers.mjs'
+import { resolveTarget } from './auto-publish-plan.mjs'
 import { classifyReceipt } from './auto-publish-receipts.mjs'
 
 export const RECHECK_PLATFORMS = Object.freeze(['bilibili', 'douyin', 'kuaishou', 'xiaohongshu', 'wechat', 'youtube'])
 // A person's explicit "not found / rejected" decision is not overwritten by a
 // list readback that simply didn't see the card this time.
 const DECIDED_STATES = new Set(['not_found', 'rejected'])
+
+function isObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function sameAccount(a, b) {
+  const left = normalizeIdentity(a)
+  const right = normalizeIdentity(b)
+  return Boolean(left) && left === right
+}
+
+function nonEmpty(value) {
+  return String(value ?? '').trim()
+}
+
+/**
+ * The destination this run was actually approved for.
+ *
+ * New records freeze the approved item and the pre-submit identity readback.
+ * A handoff draft may target a frozen creator account that differs from the
+ * account page's global expectation, so the read-only verify must compare
+ * against this record's account, never the global one or another task's.
+ *
+ * Records without any frozen identity fields return `{ legacy: true }` and
+ * keep the previous global-account guard. A frozen record that cannot prove
+ * one verified account throws instead of silently falling back.
+ */
+export function recheckTargetFor(run) {
+  const platform = nonEmpty(run?.platform)
+  const authorization = isObject(run?.authorization) ? run.authorization : null
+  const items = Array.isArray(authorization?.items) ? authorization.items.filter(isObject) : []
+  const item = items.find((entry) => entry.platform === platform) || null
+  const runIdentity = isObject(authorization?.identity) ? authorization.identity : null
+  const itemIdentity = isObject(item?.identity) ? item.identity : null
+  const frozenTarget = isObject(item?.target) ? item.target : null
+  const hasFrozenIdentity = Boolean(runIdentity || itemIdentity || frozenTarget)
+  if (!hasFrozenIdentity) return { legacy: true, item, expected: '', profileId: null, accountKey: null }
+
+  const authorizedPlatform = nonEmpty(authorization?.platform)
+  if (authorizedPlatform && authorizedPlatform !== platform) {
+    throw new Error(`这条记录的授权平台是 ${authorizedPlatform}，不是 ${platform}；不能拿它核对本平台回执。请人工核实。`)
+  }
+  if (items.length && !item) {
+    throw new Error('这条记录批准时的平台条目已经找不到，无法确认复查的是原账号。请到平台人工核实。')
+  }
+
+  const expectedSources = [runIdentity?.expected, itemIdentity?.expected, frozenTarget?.expected]
+    .map(nonEmpty)
+    .filter(Boolean)
+  if (!expectedSources.length) {
+    throw new Error('这条记录没有保存批准时的发布账号，不能确认列表里的作品属于原账号。请到平台人工核实。')
+  }
+  const expected = expectedSources[0]
+  if (expectedSources.some((value) => !sameAccount(value, expected))) {
+    throw new Error('这条记录批准时的账号前后不一致，不能确认复查的是原账号。请到平台人工核实。')
+  }
+
+  const identities = [runIdentity, itemIdentity].filter(isObject)
+  const verified = identities.filter((identity) => identity.status === 'verified' && identity.ok !== false)
+  if (!verified.length) {
+    throw new Error('这条记录没有保存已核实的账号依据，不能确认列表里的作品属于原账号。请到平台人工核实。')
+  }
+  for (const identity of verified) {
+    const identityExpected = nonEmpty(identity.expected)
+    if (identityExpected && !sameAccount(identityExpected, expected)) {
+      throw new Error('这条记录批准时的账号前后不一致，不能确认复查的是原账号。请到平台人工核实。')
+    }
+  }
+
+  const accountKeys = verified.map((identity) => nonEmpty(identity.accountKey)).filter(Boolean)
+  if (new Set(accountKeys).size > 1) {
+    throw new Error('这条记录批准时的账号标识前后不一致，不能确认复查的是原账号。请到平台人工核实。')
+  }
+
+  const itemProfile = nonEmpty(item?.profileId)
+  const identityProfile = nonEmpty(runIdentity?.profileId)
+  const runProfile = nonEmpty(run?.profileId)
+  if (itemProfile && identityProfile && itemProfile !== identityProfile) {
+    throw new Error('这条记录批准时的浏览器档案前后不一致，不能确认复查的是原账号。请到平台人工核实。')
+  }
+  const profileId = itemProfile || identityProfile || runProfile || null
+  if (runProfile && profileId && runProfile !== profileId) {
+    throw new Error('这条记录批准时的浏览器档案与执行时不同，不能确认复查的是原账号。请到平台人工核实。')
+  }
+
+  const primary = verified[0]
+  return {
+    legacy: false,
+    item,
+    expected,
+    profileId,
+    accountKey: accountKeys[0] || null,
+    actual: nonEmpty(primary.actual) || null,
+    checkedAt: nonEmpty(primary.checkedAt) || null,
+  }
+}
+
+/**
+ * Give the driver's live identity guard the account this run was approved for.
+ * Only the in-memory clone is changed; the account page on disk is untouched.
+ */
+function accountsForVerify(accounts, platform, target, nowIso) {
+  if (!target || target.legacy) return accounts
+  const next = structuredClone(accounts)
+  next.profiles = { ...(next.profiles || {}) }
+  if (target.profileId) next.profiles[platform] = target.profileId
+  next.lastCheck = { ...(next.lastCheck || {}) }
+  next.lastCheck[platform] = {
+    platform,
+    profileId: target.profileId,
+    expected: target.expected,
+    actual: target.actual || target.expected,
+    accountKey: target.accountKey,
+    status: 'verified',
+    reason: '使用这条记录批准时的账号作为只读复查的比对目标。',
+    checkedAt: target.checkedAt || nowIso,
+    evidence: {
+      source: 'platform-page', url: '', title: '',
+      matchedText: target.actual || target.expected,
+      candidates: [target.actual || target.expected],
+    },
+  }
+  return next
+}
 
 function toMillis(value) {
   if (value instanceof Date) return value.getTime()
@@ -114,6 +245,12 @@ export class ReceiptRechecker {
       throw new Error('这条记录没有进入提交阶段，不需要查平台。')
     }
 
+    // The account this run was approved for. A frozen handoff draft may have
+    // published to an account that differs from the global expectation; using
+    // the global account here could attach another account's same-titled work
+    // to this receipt.
+    const target = recheckTargetFor(run)
+
     const now = this.now()
     const nowMs = toMillis(now) ?? Date.now()
     const accounts = this.loadAccounts()
@@ -121,7 +258,13 @@ export class ReceiptRechecker {
     // per-platform overrides and is normally empty (the browser default was
     // used). The verify driver's live guard is what actually re-reads the
     // account in the current browser window.
-    const gate = identityGate({ accounts, platform: run.platform, profileId: run.profileId, now: nowMs })
+    const gate = target.legacy
+      ? identityGate({ accounts, platform: run.platform, profileId: run.profileId, now: nowMs })
+      : identityGate({
+        accounts, platform: run.platform,
+        profileId: target.profileId ?? run.profileId,
+        expected: target.expected, now: nowMs,
+      })
     // A stale record is fine here only because the read-only verify driver
     // runs the live identity guard before it opens the manage page. Profile
     // changes, mismatches, login loss and unavailable records still stop us.
@@ -129,7 +272,8 @@ export class ReceiptRechecker {
       throw new Error(`复查前的账号核对没有通过（${gate.label || gate.status}）：${gate.reason || '请重新核对账号。'} 请先到「账号」页重新核对，或人工更新回执。`)
     }
 
-    const approvedItem = (run.authorization?.items || []).find((item) => item.platform === run.platform) || null
+    const approvedItem = target.item
+      || (run.authorization?.items || []).find((item) => item.platform === run.platform) || null
     const approvedConfig = approvedItem?.config || null
     const resultTitle = String(run.result?.title || approvedItem?.title || run.receipt?.title || '').trim()
     let work = null
@@ -157,7 +301,26 @@ export class ReceiptRechecker {
       work.platforms[run.platform] = { ...(work.platforms[run.platform] || {}), ...approvedConfig }
     }
 
-    const baseInput = buildDriverInput({ work, platform: run.platform, accounts, rehearsal: false })
+    // A frozen draft that has since been pointed at another account must not
+    // reuse this run's receipt: stop instead of mixing two destinations.
+    if (!target.legacy && isObject(work?.target)) {
+      const resolved = resolveTarget(work, run.platform)
+      if (resolved.issue) {
+        throw new Error(`任务当前的发布账号无法确认（${resolved.issue.message}）；这条记录是按「${target.expected}」提交的，请到平台人工核实。`)
+      }
+      if (resolved.expected && !sameAccount(resolved.expected, target.expected)) {
+        throw new Error(`任务已切换到「${resolved.expected}」，与这条记录批准时的「${target.expected}」不同；不能把新账号的作品当成原回执，请到平台人工核实。`)
+      }
+    }
+
+    // The driver's verify-only path runs the same live guard as a real
+    // submission. Give it this run's approved account and stable key; the
+    // global account page is never consulted for a frozen target.
+    const driverAccounts = accountsForVerify(accounts, run.platform, target, iso(now))
+    const baseInput = buildDriverInput({
+      work, platform: run.platform, accounts: driverAccounts, rehearsal: false,
+      ...(target.legacy ? {} : { expected: target.expected }),
+    })
     const verifyWorkId = String(run.receipt?.workId || run.result?.workId || '').trim() || null
     const input = {
       ...baseInput,

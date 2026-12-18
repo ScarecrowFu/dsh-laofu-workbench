@@ -56,7 +56,7 @@ export function withInput(source, input) {
  * The INPUT a driver expects: the flat publish.json shape (platform-targeted),
  * plus the run-time fields the CLI wrappers used to add.
  */
-export function buildDriverInput({ work, platform, accounts = { defaults: {} }, spaceId = null, rehearsal = false, now = new Date() }) {
+export function buildDriverInput({ work, platform, accounts = { defaults: {} }, spaceId = null, rehearsal = false, now = new Date(), expected = undefined }) {
   const out = toPublishJson(work, platform)
   const p = out.platforms[platform] ? { ...out.platforms[platform] } : {}
   const defaults = accounts.defaults?.[platform] || {}
@@ -111,7 +111,7 @@ export function buildDriverInput({ work, platform, accounts = { defaults: {} }, 
     ...out,
     spaceId,
     profileId: accounts.profiles?.[platform] || undefined,
-    expectedIdentity: guardExpectedIdentity(platform, accounts),
+    expectedIdentity: guardExpectedIdentity(platform, accounts, expected),
     ...(DRIVERS[platform]?.rehearsal ? { noSubmit: Boolean(rehearsal) } : {}),
     ...(platform === 'wechat' ? { videoSizeMB: Math.round(Number(work.videoBytes || 0) / 1048576) || undefined } : {}),
   }

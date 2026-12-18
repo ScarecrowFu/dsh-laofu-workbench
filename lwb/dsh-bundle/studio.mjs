@@ -53,6 +53,121 @@ const EXPERIMENT_SET_MEDIA_LIMIT = 100
 const MEDIA_PATH_LIMIT = 500
 
 /**
+ * A conversation excerpt is a draft work: the creator selected it by hand, and
+ * the full text is kept byte-for-byte. These limits refuse an oversized save
+ * instead of truncating the creator's own words.
+ */
+const CONVERSATION_MATERIAL_TITLE_LIMIT = 120
+const CONVERSATION_MATERIAL_ITEM_LIMIT = 8
+const CONVERSATION_MATERIAL_ITEM_CHARS = 12000
+const CONVERSATION_MATERIAL_TOTAL_CHARS = 24000
+
+/**
+ * The smallest immutable destination a work may carry: which local creator
+ * wrote it and which platform accounts that creator expects. Cookies, browser
+ * profiles and verification records never enter this snapshot; a platform's
+ * real logged-in identity is still read back by the publishing pack.
+ *
+ * A channel without an expected name is not a usable target. Dropping it here
+ * keeps "no credential" and "no expectation" out of the handoff instead of
+ * letting an empty string later stand in for an account.
+ */
+const TARGET_CHANNEL_MAX = 8
+const TARGET_CHANNEL_PLATFORM_MAX = 40
+const TARGET_CHANNEL_EXPECTED_MAX = 120
+
+function creatorTarget(creator) {
+  if (!creator?.id) return null
+  const seen = new Set()
+  const channels = []
+  for (const channel of Array.isArray(creator.channels) ? creator.channels : []) {
+    const platform = clean(channel?.platform, TARGET_CHANNEL_PLATFORM_MAX).toLowerCase()
+    const expected = clean(channel?.expected, TARGET_CHANNEL_EXPECTED_MAX)
+    if (!platform || !expected) continue
+    const key = `${platform}\u0000${expected}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    channels.push({ platform, expected })
+    if (channels.length >= TARGET_CHANNEL_MAX) break
+  }
+  return {
+    schema: 1,
+    creator: { id: clean(creator.id, 60), name: clean(creator.name, 60) },
+    channels,
+  }
+}
+
+/** Identity of a snapshot; origin/source versions are not part of who the target is. */
+function targetSignature(target) {
+  if (!target) return null
+  return JSON.stringify([target.creator?.id || '', target.creator?.name || '', target.channels || []])
+}
+
+/** The same snapshot, bound to the handoff that is being sent right now. */
+function targetForHandoff(target, from, id, version) {
+  if (!target) return null
+  const source = { from, id, version }
+  // `origin` is where the creator was first captured; `source` is the item this
+  // particular handoff starts from. Both are versions, never account secrets.
+  return { ...target, origin: target.origin || source, source }
+}
+
+function uniqueTarget(list, message) {
+  const unique = new Map()
+  for (const target of list) {
+    const snapshot = target?.schema === 1 ? target : null
+    const signature = snapshot ? targetSignature(snapshot) : 'none'
+    if (!unique.has(signature)) unique.set(signature, snapshot)
+  }
+  if (unique.size > 1) throw new Error(message)
+  return [...unique.values()][0]
+}
+
+/**
+ * Follow the recorded source relation backwards. A project or episode the
+ * studio handed off keeps one link; that link is the only trustworthy place to
+ * learn which creator it belongs to. Several inbound targets are a conflict,
+ * not something to resolve by title or by whichever account is active now.
+ */
+function resolveInheritedTarget(state, from, id) {
+  return uniqueTarget(
+    state.links.filter(link => link.to === from && link.result?.id === id).map(link => link.target),
+    '这个作品关联了多个不同的创作账号，无法确定发布目标；请从原作品重新交接，不会自行猜测。',
+  )
+}
+
+/**
+ * A work may be handed to more than one pack. The first handoff froze its
+ * destination; later handoffs of the same work must keep that snapshot even if
+ * someone edited the creator account in between.
+ */
+function resolveCarriedTarget(state, from, id) {
+  const inherited = resolveInheritedTarget(state, from, id)
+  const previous = uniqueTarget(
+    state.links.filter(link => link.from === from && link.id === id && link.target).map(link => link.target),
+    '这个作品此前已交给不同的创作账号，无法确定目标；请从原作品重新交接，不会自行猜测。',
+  )
+  if (inherited && previous && targetSignature(inherited) !== targetSignature(previous)) {
+    throw new Error('这个作品关联了多个不同的创作账号，无法确定发布目标；请从原作品重新交接，不会自行猜测。')
+  }
+  return inherited || previous || null
+}
+
+function resolveInheritedTargets(state, from, ids) {
+  const found = []
+  for (const id of ids) {
+    const target = resolveCarriedTarget(state, from, id)
+    if (target) found.push(target)
+  }
+  if (!found.length) return null
+  const unique = new Map(found.map(target => [targetSignature(target), target]))
+  if (unique.size > 1) {
+    throw new Error('所选作品来自多个不同的创作账号，无法确定发布目标；请只选择同一账号的作品，不会自行猜测。')
+  }
+  return [...unique.values()][0]
+}
+
+/**
  * A recorded artifact is addressed by a `/`-separated path relative to its
  * run. Absolute paths, drive letters, backslashes and traversal never cross
  * the host: the target must not be able to name a file elsewhere on disk.
@@ -115,6 +230,75 @@ function normalizeExperimentMedia(value, index) {
     seen.add(key)
     return { runId, path: entry.path }
   })
+}
+
+/**
+ * The browser sends exactly what the creator selected: answer excerpts and
+ * text they picked from disk. The host bounds that payload, keeps its order and
+ * source, and refuses anything oversized rather than changing the words.
+ */
+function normalizeConversationMaterial(value) {
+  if (!Array.isArray(value) || !value.length) {
+    throw new Error('先选择至少一段回答或一个文本附件，再保存作品。')
+  }
+  if (value.length > CONVERSATION_MATERIAL_ITEM_LIMIT) {
+    throw new Error(`一次最多保存 ${CONVERSATION_MATERIAL_ITEM_LIMIT} 项材料；未保存。`)
+  }
+  const seen = new Set()
+  let totalChars = 0
+  let sessionIdOfMaterial = ''
+  const items = value.map((row, index) => {
+    const kind = row?.kind
+    if (kind !== 'answer' && kind !== 'file') {
+      throw new Error(`第 ${index + 1} 项材料类型无效；未保存。`)
+    }
+    if (typeof row.text !== 'string' || !row.text.trim()) {
+      throw new Error(`第 ${index + 1} 项没有可保存的文字；未保存。`)
+    }
+    if (row.text.length > CONVERSATION_MATERIAL_ITEM_CHARS) {
+      throw new Error(`第 ${index + 1} 项内容 ${row.text.length} 字，超过 ${CONVERSATION_MATERIAL_ITEM_CHARS} 字上限；未保存，也不会截断。`)
+    }
+    totalChars += row.text.length
+    if (totalChars > CONVERSATION_MATERIAL_TOTAL_CHARS) {
+      throw new Error(`全部材料共 ${totalChars} 字，超过 ${CONVERSATION_MATERIAL_TOTAL_CHARS} 字上限；未保存，也不会截断。`)
+    }
+    let source
+    let key
+    if (kind === 'answer') {
+      const sessionId = clean(row.source?.sessionId, 200)
+      if (!sessionId) throw new Error(`第 ${index + 1} 段回答缺少来源对话；未保存。`)
+      if (!sessionIdOfMaterial) sessionIdOfMaterial = sessionId
+      else if (sessionId !== sessionIdOfMaterial) {
+        throw new Error('同一件作品只能来自同一个对话；未保存，也不会自动合并其他会话。')
+      }
+      const sessionTitle = clean(row.source?.sessionTitle, 200)
+      const messageId = clean(row.source?.messageId, 200)
+      source = { sessionId, ...(sessionTitle ? { sessionTitle } : {}), ...(messageId ? { messageId } : {}) }
+      key = `answer\0${sessionId}\0${row.text}`
+    } else {
+      const name = clean(row.source?.name, 240)
+      if (!/\.(?:txt|md)$/iu.test(name)) {
+        throw new Error(`第 ${index + 1} 个附件不是 .txt 或 .md 文本文件；未保存。`)
+      }
+      source = { name }
+      key = `file\0${name}\0${row.text}`
+    }
+    if (seen.has(key)) throw new Error(`第 ${index + 1} 项与前面的材料重复；请只保留一项。`)
+    seen.add(key)
+    return { kind, text: row.text, source }
+  })
+  return { items, totalChars }
+}
+
+/** A short, honest provenance line for the work row; the full text stays in `material`. */
+function conversationMaterialNote(items, totalChars) {
+  const answers = items.filter(item => item.kind === 'answer').length
+  const files = items.length - answers
+  const titles = [...new Set(items
+    .filter(item => item.kind === 'answer' && item.source.sessionTitle)
+    .map(item => item.source.sessionTitle))]
+  const origin = titles.length ? `来自对话「${titles.join('」「')}」` : '来自对话'
+  return `${origin}：${answers} 段回答${files ? `、${files} 个文本附件` : ''}，共 ${items.length} 项、${totalChars} 字；尚未定稿。`
 }
 
 function mediaKey(row) {
@@ -854,16 +1038,42 @@ export class Studio {
     // never build `items`, so this branch cannot be reached by the background
     // runner; a hand-edited plan has its step input rebuilt without them.
     if (Array.isArray(input?.items)) return this.#handoffMany(state, input, now)
-    const target = this.providers.get(input.to)
-    const actions = target?.provider.actions
+    const targetProvider = this.providers.get(input.to)
+    const actions = targetProvider?.provider.actions
     if (!actions || !Object.hasOwn(actions, input.action)) throw new Error('请先加载目标能力。')
     const action = actions[input.action]
     const from = this.providers.get(input.from)
     const instruction = clean(input.instruction, 500)
-    const key = JSON.stringify([input.from, input.id, input.version, input.to, input.action, instruction])
+    // The base key names the source and request only. A destination snapshot is
+    // added to the stored key, but replay/dedupe always looks the base up: once
+    // a target has been frozen for a work, editing its creator later must not
+    // create a second project or silently re-attribute the first one.
+    const baseKey = JSON.stringify([input.from, input.id, input.version, input.to, input.action, instruction])
+    const sameBase = row => row.baseKey ? row.baseKey === baseKey : row.key === baseKey
+    const existing = state.links.find(sameBase)
+    let pending = state.pendingHandoffs.find(sameBase)
+    // A finished handoff still validates the source bytes on replay, but it
+    // never re-resolves who owns the work: the recorded snapshot is the target.
+    let destination = existing ? existing.target ?? null : (pending ? pending.target ?? null : null)
+    if (!existing && !pending) {
+      // The work may already carry a frozen target from an earlier handoff.
+      // Reuse it before looking at the creator again, so editing the account
+      // cannot retroactively move an old work to another set of platforms.
+      destination = resolveCarriedTarget(state, input.from, input.id)
+      if (!destination && input.from === 'studio') {
+        const row = state.briefs.find(item => item.id === input.id && !item.archived)
+        const creator = row?.creatorId ? state.creators.find(item => item.id === row.creatorId) : null
+        destination = creatorTarget(creator)
+      }
+      destination = targetForHandoff(destination, input.from, input.id, input.version)
+    }
+    const key = JSON.stringify([
+      input.from, input.id, input.version, input.to, input.action, instruction,
+      ...(destination ? [targetSignature(destination)] : []),
+    ])
     // Fail closed before even asking the source again: a target that cannot
-    // deduplicate a handoff must not be called twice for this key.
-    if (state.pendingHandoffs.some(row => row.key === key) && action.handoffIdempotent !== true) throw new Error(HANDOFF_UNCERTAIN)
+    // deduplicate a handoff must not be called twice for this base key.
+    if (pending && action.handoffIdempotent !== true) throw new Error(HANDOFF_UNCERTAIN)
     const read = async () => {
       if (input.from !== 'studio') {
         if (!from?.provider.export) throw new Error('来源已卸载，请重新加载。')
@@ -907,19 +1117,21 @@ export class Studio {
     if (!artifact || artifact.version !== input.version || !action.accepts.includes(artifact.type)) {
       throw new Error('来源已变更或不适用，请刷新后重新选择。')
     }
-    const existing = state.links.find(link => link.key === key)
     if (existing) return { result: existing.result, replayed: true }
+    // The host is the authority on which creator produced the source; a pack's
+    // export cannot substitute another destination.
+    const material = destination ? { ...artifact, target: destination } : artifact
 
     // Persist the intent before calling the target. The handoffId is the
     // idempotency key the receiver keeps on its own record, so a crash
     // between receive and the link write can be retried without creating a
     // second task/project. The pending write deliberately leaves revision
     // alone: the success path still bumps it exactly once, as before.
-    let pending = state.pendingHandoffs.find(row => row.key === key)
     if (!pending) {
       pending = {
-        key, handoffId: randomUUID(), from: input.from, id: input.id, version: artifact.version,
+        baseKey, key, handoffId: randomUUID(), from: input.from, id: input.id, version: artifact.version,
         to: input.to, action: input.action, label: action.label, instruction,
+        ...(destination ? { target: destination } : {}),
         createdAt: now, updatedAt: now, attempts: 0,
       }
       state.pendingHandoffs.unshift(pending)
@@ -928,7 +1140,7 @@ export class Studio {
     const handoffId = pending.handoffId
     let result
     try {
-      result = await target.request(context => action.receive(context, artifact, instruction, { handoffId, key }))
+      result = await targetProvider.request(context => action.receive(context, material, instruction, { handoffId, key }))
     } catch (error) {
       // Keep the pending record; record the last failure only as best
       // effort, because the durable pending record is what matters.
@@ -942,7 +1154,10 @@ export class Studio {
       throw error
     }
     state.pendingHandoffs = state.pendingHandoffs.filter(row => row.key !== key && row.handoffId !== handoffId)
-    state.links.unshift({ key, from: input.from, id: input.id, to: input.to, at: now, label: action.label, result })
+    state.links.unshift({
+      baseKey, key, from: input.from, id: input.id, to: input.to, at: now, label: action.label, result,
+      ...(destination ? { target: destination } : {}),
+    })
     return { result, replayed: false }
   }
 
@@ -956,8 +1171,8 @@ export class Studio {
    * idempotency key also carries every selected video's content fingerprint.
    */
   async #handoffMany(state, input, now) {
-    const target = this.providers.get(input.to)
-    const actions = target?.provider.actions
+    const targetProvider = this.providers.get(input.to)
+    const actions = targetProvider?.provider.actions
     if (!actions || !Object.hasOwn(actions, input.action)) throw new Error('请先加载目标能力。')
     const action = actions[input.action]
     const from = this.providers.get(input.from)
@@ -975,6 +1190,7 @@ export class Studio {
       version: item.version,
       media: item.media.map(media => ({ runId: media.runId, path: media.path })),
     }))
+    const inheritedTarget = () => resolveInheritedTargets(state, input.from, selection.map(item => item.id))
     let outcome = null
 
     await from.request(async context => {
@@ -994,31 +1210,45 @@ export class Studio {
       const artifact = await from.provider.exportMany(context, items)
       const prepared = verifyExperimentSet(artifact, selection)
 
-      // The key binds the source, action, ordered selection and versions, and
-      // the content fingerprint of every recording. A re-encoded or replaced
-      // file is therefore a new handoff, while an unchanged retry reuses the
-      // durable pending record and the target's handoffId.
+      // The base key binds the source, action, ordered selection and versions,
+      // and the content fingerprint of every recording. A re-encoded or
+      // replaced file is therefore a new handoff, while an unchanged retry
+      // reuses the durable pending record and the target's handoffId. The
+      // destination snapshot is appended only to the stored key; a work that
+      // already has a pending/link keeps that snapshot even if its creator was
+      // edited afterwards.
       const fingerprints = new Map(prepared.media.map(entry => [mediaKey(entry), entry.sha256]))
-      const key = JSON.stringify([
+      const baseKey = JSON.stringify([
         input.from, 'handoff', input.to, input.action,
         selection.map(item => [item.id, item.version]),
         selection.flatMap(item => item.media.map(media => [
           item.id, media.runId, media.path, fingerprints.get(mediaKey({ taskId: item.id, runId: media.runId, path: media.path })),
         ])),
       ])
+      const sameBase = row => row.baseKey ? row.baseKey === baseKey : row.key === baseKey
 
-      const existing = state.links.find(link => link.key === key)
+      const existing = state.links.find(sameBase)
       if (existing) { outcome = { result: existing.result, replayed: true }; return }
-      if (state.pendingHandoffs.some(row => row.key === key) && action.handoffIdempotent !== true) {
-        throw new Error(HANDOFF_UNCERTAIN)
-      }
+      let pending = state.pendingHandoffs.find(sameBase)
+      if (pending && action.handoffIdempotent !== true) throw new Error(HANDOFF_UNCERTAIN)
+      const destination = pending
+        ? pending.target ?? null
+        : targetForHandoff(inheritedTarget(), input.from, selection[0].id, selection[0].version)
+      const key = JSON.stringify([
+        input.from, 'handoff', input.to, input.action,
+        selection.map(item => [item.id, item.version]),
+        selection.flatMap(item => item.media.map(media => [
+          item.id, media.runId, media.path, fingerprints.get(mediaKey({ taskId: item.id, runId: media.runId, path: media.path })),
+        ])),
+        ...(destination ? [targetSignature(destination)] : []),
+      ])
 
-      let pending = state.pendingHandoffs.find(row => row.key === key)
       if (!pending) {
         pending = {
-          key, handoffId: randomUUID(), from: input.from, id: selection[0].id, version: selection[0].version,
-          to: input.to, action: input.action, label: action.label, instruction,
-          items, createdAt: now, updatedAt: now, attempts: 0,
+          baseKey, key, handoffId: randomUUID(), from: input.from, id: selection[0].id, version: selection[0].version,
+          to: input.to, action: input.action, label: action.label, instruction, items,
+          ...(destination ? { target: destination } : {}),
+          createdAt: now, updatedAt: now, attempts: 0,
         }
         state.pendingHandoffs.unshift(pending)
         await this.writeState(state)
@@ -1029,8 +1259,11 @@ export class Studio {
         // `items` is included because the target re-checks every recording
         // against the selection it was shown. Streams and answers live only in
         // this call. The target request stays nested inside the source request.
-        const material = { type: 'experiment-set', title: prepared.title, items, experiments: prepared.experiments, media: prepared.media }
-        result = await target.request(targetContext => action.receive(targetContext, material, instruction, { handoffId, key }))
+        const material = {
+          type: 'experiment-set', title: prepared.title, items, experiments: prepared.experiments, media: prepared.media,
+          ...(destination ? { target: destination } : {}),
+        }
+        result = await targetProvider.request(targetContext => action.receive(targetContext, material, instruction, { handoffId, key }))
       } catch (error) {
         const current = state.pendingHandoffs.find(row => row.handoffId === handoffId)
         if (current) {
@@ -1046,12 +1279,13 @@ export class Studio {
       // home groups by the first source, so one project is shown once; every
       // other source can still find its destination through `sources`.
       state.links.unshift({
-        key, from: input.from, id: selection[0].id, version: selection[0].version,
+        baseKey, key, from: input.from, id: selection[0].id, version: selection[0].version,
         to: input.to, at: now, label: action.label, result,
         sources: selection.map(item => ({ from: input.from, id: item.id, version: item.version })),
         media: prepared.media.map(entry => ({
           taskId: entry.taskId, runId: entry.runId, path: entry.path, bytes: entry.bytes, sha256: entry.sha256,
         })),
+        ...(destination ? { target: destination } : {}),
       })
       outcome = { result, replayed: false }
     })
@@ -1222,6 +1456,33 @@ export class Studio {
         }
         // Return the stable id/version even for a fresh brief. The browser must
         // bind its guidance card to this record, not to a same-titled work.
+        result = { saved: true, brief, revision: state.revision + 1 }
+      } else if (op === 'conversation-material') {
+        // The creator explicitly selected every excerpt; this stays an
+        // unfinished work. It never calls a model, hands off, or reads a path.
+        const rawTitle = typeof input.title === 'string' ? input.title : ''
+        const title = rawTitle.trim()
+        if (!title) throw new Error('先写下作品标题。')
+        if (title.length > CONVERSATION_MATERIAL_TITLE_LIMIT) {
+          throw new Error(`标题 ${title.length} 字，超过 ${CONVERSATION_MATERIAL_TITLE_LIMIT} 字上限；未保存，也不会截断。`)
+        }
+        const { items, totalChars } = normalizeConversationMaterial(input.items)
+        const requested = clean(input.creatorId, 60)
+        if (requested && !state.creators.some(creator => creator.id === requested)) {
+          throw new Error('找不到这个创作账号。')
+        }
+        // A preview that opened before any creator existed must stay
+        // unassigned; falling back to a creator created later would silently
+        // change the account the creator saw.
+        const creatorId = input.assignCreator === false ? '' : requested || state.activeCreatorId
+        const brief = {
+          title,
+          note: conversationMaterialNote(items, totalChars),
+          material: { version: 1, items },
+          id: randomUUID(), version: 1, updatedAt: now,
+          ...(creatorId ? { creatorId } : {}),
+        }
+        state.briefs.unshift(brief)
         result = { saved: true, brief, revision: state.revision + 1 }
       } else if (op === 'script-import') {
         // An imported manuscript is authored elsewhere. Keep it as one local

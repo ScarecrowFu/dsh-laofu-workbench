@@ -88,6 +88,91 @@ const ASSET_COVER_RATIOS = ['16:9', '4:3', '3:4', '9:16']
 const DERIVED_COVER_RATIOS = ['4:3', '3:4']
 const SHA256 = /^[a-f0-9]{64}$/u
 
+/**
+ * A handoff may carry the smallest destination snapshot the studio keeps:
+ * creator id/name and the platform accounts that creator expects. It never
+ * carries credentials, cookies or a verification record.
+ *
+ * The snapshot is frozen when the draft is created. `targetSelection` records
+ * an explicit choice when the same platform has several expected accounts; it
+ * is changed only through the dedicated store/gateway operation, never through
+ * an ordinary form save.
+ */
+const TARGET_CHANNEL_MAX = 8
+const TARGET_PLATFORM_MAX = 40
+const TARGET_EXPECTED_MAX = 120
+const TARGET_REF_MAX = 200
+
+function targetRefOf(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const from = text(value.from, TARGET_PLATFORM_MAX).trim()
+  const id = text(value.id, TARGET_REF_MAX).trim()
+  if (!from || !id) return null
+  const version = value.version
+  if (!['string', 'number'].includes(typeof version) || String(version).length > TARGET_REF_MAX) return null
+  return { from, id, version }
+}
+
+export function normalizeTarget(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const creatorId = text(value.creator?.id, 60).trim()
+  if (!creatorId) return null
+  const seen = new Set()
+  const channels = []
+  for (const channel of Array.isArray(value.channels) ? value.channels : []) {
+    const platform = text(channel?.platform, TARGET_PLATFORM_MAX).trim().toLowerCase()
+    const expected = text(channel?.expected, TARGET_EXPECTED_MAX).trim()
+    if (!platform || !expected || !PLATFORMS[platform]) continue
+    const key = `${platform}\u0000${expected}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    channels.push({ platform, expected })
+    if (channels.length >= TARGET_CHANNEL_MAX) break
+  }
+  const origin = targetRefOf(value.origin)
+  const source = targetRefOf(value.source)
+  return {
+    schema: 1,
+    creator: { id: creatorId, name: text(value.creator?.name, 60).trim() },
+    channels,
+    ...(origin ? { origin } : {}),
+    ...(source ? { source } : {}),
+  }
+}
+
+function targetSelectionOf(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out = {}
+  for (const platform of PLATFORM_ORDER) {
+    const expected = text(value[platform], TARGET_EXPECTED_MAX).trim()
+    if (expected) out[platform] = expected
+  }
+  return out
+}
+
+/**
+ * Record one explicit choice for a platform whose creator has several expected
+ * accounts. The caller must already hold the task revision it read, and the
+ * choice must be one of the frozen candidates; picking an account that is not
+ * in the snapshot is a conflict, never an implicit re-target.
+ */
+export function withTargetSelection(task, platform, expected) {
+  if (!PLATFORMS[platform]) throw new Error('平台无效。')
+  const target = normalizeTarget(task?.target)
+  if (!target) throw new Error('这条草稿没有创作账号目标，不能在这里选择平台账号。')
+  const want = text(expected, TARGET_EXPECTED_MAX).trim()
+  if (!want) throw new Error('请选择发布账号。')
+  const candidates = target.channels.filter(channel => channel.platform === platform)
+  if (!candidates.length) throw new Error('这条作品的创作账号没有登记该平台的预期账号。')
+  const match = candidates.find(channel => channel.expected === want)
+  if (!match) throw new Error('所选账号不在该作品创作账号的目标里，请重新选择。')
+  return {
+    ...task,
+    target,
+    targetSelection: { ...targetSelectionOf(task?.targetSelection), [platform]: match.expected },
+  }
+}
+
 function shaOf(value) {
   const sha = text(value, 64).trim().toLowerCase()
   return SHA256.test(sha) ? sha : ''
@@ -189,6 +274,8 @@ export function blankTask(now = new Date()) {
     updatedAt: at,
     instruction: '',
     intake: { unresolved: [], notes: [], negations: {} },
+    target: null,
+    targetSelection: {},
     video: { path: '', bytes: 0, name: '' },
     copy: { title: '', description: '', tags: [], hashtags: [] },
     covers: { '16:9': '', '4:3': '', '3:4': '' },
@@ -211,6 +298,12 @@ const task = {
     revision: base.revision,
     createdAt: base.createdAt,
     updatedAt: base.updatedAt,
+    // A destination is frozen when the draft is created. Later ordinary saves
+    // carry the stored snapshot forward verbatim: neither the creator, the
+    // candidate accounts, the frozen source version nor an explicit selection
+    // may be rewritten through the normal task form.
+    target: previous ? normalizeTarget(previous.target) : normalizeTarget(input.target),
+    targetSelection: previous ? targetSelectionOf(previous.targetSelection) : {},
     intake: intakeOf(input.intake, previous?.intake || base.intake),
     video: {
       path: text(input.video?.path ?? base.video.path, 2000).trim(),

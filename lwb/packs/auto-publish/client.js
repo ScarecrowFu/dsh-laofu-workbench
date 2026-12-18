@@ -414,7 +414,7 @@ window.__ModuleLoader__.load({
             const tone = live ? 'live' : failed ? 'bad' : runs.some((run) => run.status === 'succeeded') ? 'ok' : undefined;
             const enabled = ORDER.filter((platform) => task.platforms?.[platform]?.enabled !== false);
             const doneCount = enabled.filter((platform) => ['succeeded','submitted','scheduled','reviewing'].includes(byPlatform[platform]?.status)).length;
-            const gates = enabled.map(platform => data.checks?.[platform]?.gate || null);
+            const gates = enabled.map(platform => (task.target ? data.targetChecks?.[task.id]?.[platform]?.gate : data.checks?.[platform]?.gate) || null);
             const latestCheck = Math.max(0, ...gates.map(gate => gate?.checkedAt ? Date.parse(gate.checkedAt) : 0));
             const identityLine = enabled.map((platform, index) => {
               const gate = gates[index];
@@ -432,6 +432,7 @@ window.__ModuleLoader__.load({
                 !runs.length ? h(Badge, { tone: 'muted' }, '还没发') : null),
               h('div', { className: 'ap-sub' },
                 `${task.video?.name || '没有视频'} · ${enabled.length} 个平台`,
+                task.target?.creator?.name ? ` · 创作账号 ${task.target.creator.name}` : '',
                 runs.length ? ` · 已提交 ${doneCount}/${enabled.length}` : '',
                 ` · 更新 ${fmt(task.updatedAt)}`)),
             h('div', { className: 'ap-faint', style: { lineHeight: 1.5 } },
@@ -680,6 +681,35 @@ window.__ModuleLoader__.load({
           return result.task;
         } catch (cause) { setError(errorText(cause)); return null; }
         finally { setSaving(''); }
+      };
+
+      /* A platform with several expected accounts must be chosen explicitly.
+         The choice lives on the task through its own operation, so a normal
+         form save cannot rewrite the frozen target or the chosen account. */
+      const chooseTarget = async (platform, expected) => {
+        if (!expected || saving) return;
+        setSaving('target'); setError(''); setNote('');
+        try {
+          const saved = await api('saveTask', { id: draft.id, task: draft, expectedRevision: draft.revision });
+          const result = await api('selectTarget', {
+            id: draft.id, platform, expected, expectedRevision: saved.task.revision,
+          });
+          setDraft(result.task); setIssues(result.issues || []);
+          setNote(`已选择${NAME[platform]}发布账号「${expected}」，请核对当前登录账号。`);
+          onChanged?.();
+          if (query.reload) await query.reload();
+        } catch (cause) { setError(errorText(cause)); }
+        setSaving('');
+      };
+
+      const checkTarget = async (platform) => {
+        setSaving('check:' + platform); setError(''); setNote('');
+        try {
+          const result = await api('checkIdentity', { platform, taskId: draft.id });
+          setNote(`${NAME[platform]}：${result.gate?.label || '已读取平台账号'}`);
+          if (query.reload) await query.reload();
+        } catch (cause) { setError(errorText(cause)); }
+        setSaving('');
       };
 
       const adapt = async () => {
@@ -982,10 +1012,57 @@ window.__ModuleLoader__.load({
                 `派生自 ${derived.sourceRatio} 封面 · 源 SHA-256 ${String(derived.sourceSha256 || '').slice(0, 12)}…`) : null);
           }))));
 
+      const target = draft.target || null;
+      const targetChecks = query.value?.checks || {};
+      const targetRow = (platform) => {
+        if (draft.platforms?.[platform]?.enabled === false) return null;
+        const channels = (target?.channels || []).filter(channel => channel.platform === platform);
+        const check = targetChecks[platform] || null;
+        const selected = draft.targetSelection?.[platform] || '';
+        return h('div', { key: 'target-' + platform, className: 'ap-row', 'data-test': 'publish-target-' + platform, style: { justifyContent: 'space-between', gap: 10 } },
+          h('span', null, NAME[platform]),
+          channels.length > 1
+            ? h('select', {
+              className: 'ap-select', style: { width: 'auto', minWidth: 180 }, value: selected,
+              'aria-label': `${NAME[platform]}发布账号`,
+              disabled: Boolean(saving),
+              onChange: event => void chooseTarget(platform, event.target.value),
+            },
+              h('option', { value: '' }, '请选择发布账号'),
+              channels.map(channel => h('option', { key: channel.expected, value: channel.expected }, channel.expected)))
+            : channels.length === 1
+              ? h('strong', { 'data-test': 'publish-target-account-' + platform }, channels[0].expected)
+              : h('span', { className: 'ap-error' }, '创作账号没有登记这个平台的预期账号'),
+          channels.length
+            ? h('button', {
+              type: 'button', className: 'lwb-plain-button', disabled: Boolean(saving || (channels.length > 1 && !selected)),
+              onClick: () => void checkTarget(platform),
+            }, saving === 'check:' + platform ? '正在读取…' : '核对当前账号')
+            : null,
+          check?.issue
+            ? h('span', { className: 'ap-error' }, check.issue.message)
+            : check?.gate
+              ? h('span', { className: check.gate.ok ? 'ap-faint' : 'ap-error' }, check.gate.label)
+              : null);
+      };
+      const targetBlock = target
+        ? h('div', { className: 'ap-note', 'data-test': 'publish-target', style: { display: 'grid', gap: 8 } },
+          h('div', { className: 'ap-row', style: { justifyContent: 'space-between' } },
+            h('strong', null, '创作账号 · ' + (target.creator?.name || target.creator?.id || '未命名')),
+            target.source
+              ? h('span', { className: 'ap-faint' }, `来源版本 v${target.source.version}`)
+              : null),
+          h('span', { className: 'ap-faint' },
+            '平台预期账号来自这篇作品的创作账号；在这里核对和选择，不会改动账号页，也不会切换当前登录账号。'),
+          ...enabled.map(targetRow).filter(Boolean))
+        : h('p', { className: 'ap-faint', 'data-test': 'publish-target-legacy' },
+          '这条旧草稿没有创作账号目标，沿用账号页的预期账号。');
+
       const stepPlatforms = h(Step, {
-        key: 'platforms', index: '4', title: '平台与时间', hint: `${enabled.length} 个平台`,
+        key: 'platforms', index: '4', title: '平台与时间', hint: target ? '目标来自创作账号' : `${enabled.length} 个平台`,
         action: h('button', { type: 'button', className: 'lwb-primary-button', disabled: saving === 'adapt', onClick: () => void adapt() }, saving === 'adapt' ? '正在适配…' : '按平台适配'),
       },
+      targetBlock,
       h('div', { className: 'ap-plats' }, ORDER.map((platform) => platformRow(platform))),
       h('div', { className: 'ap-fields' },
         h('div', { className: 'ap-field wide' },
@@ -1170,14 +1247,19 @@ window.__ModuleLoader__.load({
         ],
       },
       identityBlocked ? h('p', { className: 'ap-error' },
-        '有平台账号还没核实：请关闭本页，到「账号」填写预期账号并点「核对当前账号」，再回来重新核对方案。浏览器身份不能代替平台账号。') : null,
+        plan.target
+          ? '有平台的发布账号还没核实，或当前登录账号与作品目标不一致。请关闭本页，在「平台与时间」里选择/核对这篇作品的发布账号，再回来重新核对方案。浏览器身份不能代替平台账号。'
+          : '有平台账号还没核实：请关闭本页，到「账号」填写预期账号并点「核对当前账号」，再回来重新核对方案。浏览器身份不能代替平台账号。') : null,
       verifyBlocked ? h('p', { className: 'ap-error' },
         '有以前进入提交阶段但还没核实的记录。请先在下方「这次发布」打开回执，核实并更新，不要直接重发。') : null,
       h('p', { className: 'ap-note' }, '目标时间不是平台排期，提交成功也不等于已经公开。提交后以平台回读或人工核实的回执为准。预演也会真实上传，可能产生草稿。'),
+      plan.target ? h('p', { className: 'ap-note', 'data-test': 'confirm-target' },
+        `创作账号：${plan.target.creator?.name || plan.target.creator?.id || '未命名'}。下面每个平台只使用这份作品冻住的目标账号；未核实或与所选不符时不能提交。`) : null,
       plan.items.map(item => {
-        const { id, config, title, profile, body, visibility, covers, resumeSpace, identity, plannedFor } = item;
+        const { id, config, title, profile, body, visibility, covers, resumeSpace, identity, plannedFor, target } = item;
         return h('article', { className: 'ap-step', key: id },
           h('strong', null, [NAME[id], '浏览器身份 ' + profile, visibility, resumeSpace && '继续原上传窗口'].filter(Boolean).join(' · ')),
+          target?.expected ? h('span', { className: 'ap-faint', 'data-test': 'confirm-target-account-' + id }, '作品目标账号：' + target.expected) : null,
           h('div', { className: 'ap-row' },
             h(Badge, { tone: identity?.ok ? 'ok' : 'bad' }, identity?.label || '账号尚未核实'),
             identity?.ok ? h('span', { className: 'ap-faint' }, '实际账号：' + (identity.actual || identity.expected || '—') +

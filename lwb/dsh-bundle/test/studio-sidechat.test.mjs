@@ -25,7 +25,7 @@ function loadHelpers() {
       SIDE_CHAT_WIDE_MIN_WIDTH, SIDE_CHAT_STORAGE_KEY, SIDE_CHAT_SELECTION_LIMIT,
       sideChatItemKey, sideChatItemLabel, sideChatItemStatus, sideChatWorkItem, sideChatSameWorkItem,
       sideChatResolvedWorkItem, sideChatWorkIdentity, sideChatWorkKey, sideChatPathIn,
-      sideChatWorkspaceFor, sideChatWorkspaceLabel, sideChatDefaultOpen, sideChatClip,
+      sideChatWorkspaceFor, sideChatWorkspaceLabel, sideChatDefaultOpen, sideChatNarrow, sideChatClip,
       sideChatSelectionText, sideChatContextRows, sideChatContextText,
       sideChatReadAssociations, sideChatStoredSession, sideChatRemember, sideChatForget,
       createSideChatSession, insertSideChatContext,
@@ -207,6 +207,11 @@ test('wide pages open the aside and narrow pages keep it closed until asked', ()
   assert.equal(h.sideChatDefaultOpen(h.SIDE_CHAT_WIDE_MIN_WIDTH), true)
   assert.equal(h.sideChatDefaultOpen(h.SIDE_CHAT_WIDE_MIN_WIDTH - 1), false)
   assert.equal(h.sideChatDefaultOpen(undefined), true)
+  assert.equal(h.sideChatNarrow(1440), false)
+  assert.equal(h.sideChatNarrow(h.SIDE_CHAT_WIDE_MIN_WIDTH), false)
+  assert.equal(h.sideChatNarrow(h.SIDE_CHAT_WIDE_MIN_WIDTH - 1), true)
+  assert.equal(h.sideChatNarrow(390), true)
+  assert.equal(h.sideChatNarrow(undefined), false)
   assert.ok(source.includes(`@media (max-width:${h.SIDE_CHAT_WIDE_MIN_WIDTH}px)`))
   assert.ok(source.includes('.lwb-sidechat-panel[data-open="false"]'))
 })
@@ -310,12 +315,46 @@ function createHookRuntime() {
   }
 }
 
+/* Focus hand-offs are observable because a real renderer commits object refs
+   before running effects; the harness resolves them while creating the tree. */
+const focusEvents = []
+
 function h(type, props, ...children) {
-  return {
+  const node = {
     type,
     props: props || {},
     children: children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false && child !== true),
   }
+  if (node.props.ref && typeof node.props.ref === 'object') node.props.ref.current = node
+  if (type === 'button') node.focus = () => { focusEvents.push(node) }
+  return node
+}
+
+function createEventTarget() {
+  const listeners = new Map()
+  return {
+    addEventListener(type, handler) {
+      if (!listeners.has(type)) listeners.set(type, new Set())
+      listeners.get(type).add(handler)
+    },
+    removeEventListener(type, handler) {
+      listeners.get(type)?.delete(handler)
+    },
+    dispatch(type, event = {}) {
+      for (const handler of [...(listeners.get(type) || [])]) handler(event)
+    },
+  }
+}
+
+function createWindow(width) {
+  return Object.assign(createEventTarget(), {
+    innerWidth: width,
+    getSelection: () => undefined,
+    resize(next) {
+      this.innerWidth = next
+      this.dispatch('resize', {})
+    },
+  })
 }
 
 function walk(node, visit) {
@@ -428,6 +467,110 @@ test('the panel creates only on an explicit click, inserts the checked context, 
     'collapsing must hide the aside without unmounting the retained conversation')
   assert.ok(find(panel.tree, node => String(node.props?.className || '').includes('lwb-sidechat-handle')),
     'a collapsed aside leaves a way to reopen it')
+
+  panel.dispose()
+})
+
+test('narrowing the window collapses the drawer and keeps the work, Session and a way back', async () => {
+  focusEvents.length = 0
+  const helpers = loadHelpers()
+  const panelStart = source.indexOf('function SideChatPanel(')
+  const panelEnd = source.indexOf('function SideChatWorkspace(', panelStart)
+  assert.ok(panelStart >= 0 && panelEnd > panelStart)
+
+  const storage = createStorage()
+  const workspaces = { phase: 'ready', items: [{ workspaceId: 'w1', title: '测试工作区', path: '/root/work', sessionIds: ['main'] }] }
+  const sessions = { phase: 'ready', ids: ['main'], byId: { main: { cwd: '/root/work' } } }
+  const services = {
+    sessions: {
+      list: { getSnapshot: () => sessions },
+      create: async () => 'session-side-1',
+      binding: () => undefined,
+      retain: () => {},
+    },
+    workspaces: { list: { getSnapshot: () => workspaces } },
+    uiSession: { adapter: { current: { getSnapshot: () => ({ key: 'main' }) } } },
+  }
+  const runtime = createHookRuntime()
+  const view = createWindow(1380)
+  const doc = createEventTarget()
+  const context = {
+    React: runtime.React,
+    h,
+    services,
+    useObservable(observable, fallback) {
+      return observable?.getSnapshot ? observable.getSnapshot() : fallback
+    },
+    window: view,
+    document: doc,
+    localStorage: storage,
+    EmbeddedConversationHost: 'EmbeddedConversationHost',
+    showConversation: () => {},
+  }
+  const api = vm.runInNewContext(`(() => {
+    ${helperSource()}
+    ${source.slice(panelStart, panelEnd)}
+    return { SideChatPanel }
+  })()`, context)
+
+  const panel = runtime.mount(api.SideChatPanel, {
+    pack: { id: 'spoken-video', name: '口播视频' },
+    menu: { label: '写稿' },
+    workItem: { id: 'ep17', title: '第三课' },
+    workRef: { current: { contains: () => false } },
+    renderSlot: () => null,
+    renderFactorySlot: () => null,
+    SessionProvider: 'SessionProvider',
+  })
+  await panel.settle()
+
+  await panel.click(find(panel.tree, node => node.type === 'button' && textOf(node).includes('开始独立创作会话')))
+  const aside = () => find(panel.tree, node => String(node.props?.className || '').includes('lwb-sidechat-panel'))
+  const handle = () => find(panel.tree, node => node.type === 'button' && String(node.props?.className || '').includes('lwb-sidechat-handle'))
+  assert.equal(aside().props['data-open'], 'true')
+
+  // 1380 -> 390 is the wide-to-narrow crossing that used to leave the drawer
+  // covering the page and its menus.
+  view.resize(390)
+  await panel.settle()
+  assert.equal(aside().props['data-open'], 'false', 'entering the narrow layout collapses the drawing assistant')
+  assert.ok(handle(), 'the collapsed assistant stays reachable through its handle')
+  assert.equal(find(panel.tree, node => String(node.props?.className || '').includes('lwb-sidechat-backdrop')), undefined,
+    'a collapsed drawer leaves no backdrop over the work page')
+  assert.equal(focusEvents.at(-1), handle(), 'auto-collapse hands keyboard focus to the reopen handle')
+  assert.ok(find(panel.tree, node => node.type === 'EmbeddedConversationHost' && node.props.sessionId === 'session-side-1'),
+    'collapsing never unmounts the work Session')
+  assert.equal(helpers.sideChatStoredSession(storage, 'w1::spoken-video::ep17'), 'session-side-1')
+
+  // Widening again must not reopen it on the user's behalf.
+  view.resize(1380)
+  await panel.settle()
+  assert.equal(aside().props['data-open'], 'false', 'returning to a wide window does not force the assistant open')
+
+  // The explicit handle still opens it in the narrow layout.
+  view.resize(390)
+  await panel.settle()
+  await panel.click(handle())
+  assert.equal(aside().props['data-open'], 'true')
+  const close = find(panel.tree, node => node.type === 'button' && node.props['aria-label'] === '关闭助理，返回工作页')
+  assert.equal(focusEvents.at(-1), close, 'an explicit open moves focus into the assistant')
+
+  // Resizing inside the same narrow layout is not a crossing and must not
+  // yank the drawer out from under the user.
+  view.resize(360)
+  await panel.settle()
+  assert.equal(aside().props['data-open'], 'true')
+
+  let prevented = false
+  doc.dispatch('keydown', { key: 'Escape', preventDefault: () => { prevented = true } })
+  await panel.settle()
+  assert.equal(prevented, true)
+  assert.equal(aside().props['data-open'], 'false', 'Escape collapses the assistant')
+  assert.equal(focusEvents.at(-1), handle(), 'Escape returns focus to the reopen handle')
+  assert.ok(find(panel.tree, node => node.type === 'EmbeddedConversationHost' && node.props.sessionId === 'session-side-1'),
+    'Escape closing keeps the work Session mounted')
+  assert.equal(helpers.sideChatStoredSession(storage, 'w1::spoken-video::ep17'), 'session-side-1',
+    'the work association survives every collapse')
 
   panel.dispose()
 })

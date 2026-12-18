@@ -10,7 +10,7 @@ import { mkdir, readdir, readFile, unlink } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { PLATFORM_ORDER, PLATFORMS, DEFAULT_TIMEZONE } from './auto-publish-constraints.mjs'
-import { blankTask, normalizeTask } from './auto-publish-task.mjs'
+import { blankTask, normalizeTask, withTargetSelection } from './auto-publish-task.mjs'
 import { removeTaskAssets } from './auto-publish-assets.mjs'
 
 const ID = /^[a-f0-9-]{36}$/u
@@ -183,6 +183,33 @@ export class AutoPublishStore {
       const seen = expectedRevision ?? input?.revision
       if (seen !== current.revision) throw new Error('这条任务已经改过了，刷新后再保存。')
       const task = normalizeTask(input, current)
+      task.id = key
+      task.revision = current.revision + 1
+      task.createdAt = current.createdAt
+      task.updatedAt = nowIso()
+      await writeJsonAtomic(this.#file(key), task)
+      this.cache.set(key, task)
+      return clone(task)
+    })
+  }
+
+  /**
+   * Explicitly choose one of the frozen platform accounts of a handoff draft.
+   * This is a separate operation because an ordinary save may never change the
+   * target scope, the candidate list or the frozen source version.
+   */
+  async selectTarget(id, platform, expected, expectedRevision) {
+    const key = assertTaskId(id)
+    return this.writes.run(`task:${key}`, async () => {
+      const current = await this.#readTask(key)
+      if (!current) throw new Error('找不到这条发布任务。')
+      const seen = expectedRevision ?? current.revision
+      if (seen !== current.revision) throw new Error('这条任务已经改过了，刷新后再选择。')
+      const next = withTargetSelection(current, platform, expected)
+      const task = normalizeTask(next, current)
+      // normalizeTask copies the previous selection on purpose; the dedicated
+      // operation is the one path allowed to replace it.
+      task.targetSelection = next.targetSelection
       task.id = key
       task.revision = current.revision + 1
       task.createdAt = current.createdAt

@@ -31,9 +31,11 @@ function clean(value, max = 120) {
  * approved identity record; a stale/mismatched record contributes no account
  * key, so the guard falls back to the expected account name only.
  */
-export function guardExpectedIdentity(platform, accounts) {
+export function guardExpectedIdentity(platform, accounts, expectedOverride = undefined) {
   if (!GUARDED_PLATFORMS.includes(platform)) return null
-  const expected = clean(accounts?.identities?.[platform]?.expected)
+  // A handoff draft may carry a frozen platform target. That target wins over
+  // the account page's global expectation; undefined keeps the old behavior.
+  const expected = clean(expectedOverride === undefined ? accounts?.identities?.[platform]?.expected : expectedOverride)
   if (!expected) return null
   const last = accounts?.lastCheck?.[platform]
   const lastExpected = clean(last?.expected)

@@ -12,6 +12,58 @@ export function profileFor(platform, accounts, browser) {
 }
 
 /**
+ * Which platform account this draft is allowed to publish to.
+ *
+ * A handoff-created draft carries a frozen creator snapshot. For that draft a
+ * platform with one candidate is preselected; two candidates must be chosen
+ * explicitly; zero candidates is a blocker. A draft without a snapshot is a
+ * legacy draft and keeps reading the account page's expectation.
+ */
+export function resolveTarget(task, platform) {
+  const target = task?.target
+  if (!target || !Array.isArray(target.channels)) return { legacy: true, candidates: [] }
+  const platformName = PLATFORMS[platform]?.name || platform
+  const creator = target.creator?.name || target.creator?.id || '未命名创作账号'
+  const candidates = target.channels.filter(channel => channel.platform === platform)
+  if (!candidates.length) {
+    return {
+      legacy: false,
+      candidates,
+      issue: {
+        code: 'TARGET_NO_ACCOUNT',
+        message: `创作账号「${creator}」没有登记${platformName}的预期账号；请先在工作室完善这个账号，或取消该平台。`,
+      },
+    }
+  }
+  if (candidates.length === 1) {
+    return { legacy: false, expected: candidates[0].expected, selected: candidates[0].expected, candidates }
+  }
+  const selected = typeof task?.targetSelection?.[platform] === 'string' ? task.targetSelection[platform].trim() : ''
+  if (!selected) {
+    return {
+      legacy: false,
+      candidates,
+      issue: {
+        code: 'TARGET_AMBIGUOUS',
+        message: `创作账号「${creator}」在${platformName}有 ${candidates.length} 个预期账号，请先明确选择本次使用哪一个，不会自动挑一个。`,
+      },
+    }
+  }
+  const match = candidates.find(channel => channel.expected === selected)
+  if (!match) {
+    return {
+      legacy: false,
+      candidates,
+      issue: {
+        code: 'TARGET_SELECTION_INVALID',
+        message: `已选的${platformName}账号「${selected}」不在这个创作账号的目标里，请重新选择。`,
+      },
+    }
+  }
+  return { legacy: false, expected: match.expected, selected: match.expected, candidates }
+}
+
+/**
  * Bind one confirmation to the actual bytes, destination account, mode and
  * wording that will be submitted.
  *
@@ -35,7 +87,9 @@ export async function preparePlan(task, accounts, browser, mode, { now = new Dat
     if (rehearsal && !rehearsalSupported(id)) throw new Error(platform.name + ' 不支持预演，请取消勾选。')
     const profile = profileFor(id, accounts, browser)
     if (!profile) throw new Error(platform.name + ' 缺少有效浏览器身份，请在账号页重新选择。')
-    const input = buildDriverInput({ work, platform: id, accounts, rehearsal })
+    const resolvedTarget = resolveTarget(task, id)
+    const expected = resolvedTarget.legacy ? undefined : (resolvedTarget.expected || '')
+    const input = buildDriverInput({ work, platform: id, accounts, rehearsal, expected })
     const config = input.platforms[id]
     const covers = []
     const coverDigests = []
@@ -45,7 +99,9 @@ export async function preparePlan(task, accounts, browser, mode, { now = new Dat
       coverDigests.push([ratio, cover.sha256])
     }
     const lockedConflict = conflicts.find(conflict => conflict.platform === id) || null
-    const identity = identityGate({ accounts, platform: id, profileId: profile.id, now: now.getTime() })
+    const identity = resolvedTarget.legacy
+      ? identityGate({ accounts, platform: id, profileId: profile.id, now: now.getTime() })
+      : identityGate({ accounts, platform: id, profileId: profile.id, expected, now: now.getTime() })
     items.push({
       id, profileId: profile.id, profile: profile.name || profile.id, title: input.title,
       body: input.description, config, covers,
@@ -55,6 +111,12 @@ export async function preparePlan(task, accounts, browser, mode, { now = new Dat
       plannedFor: config.schedule?.at || null,
       lockedConflict,
       identity,
+      target: resolvedTarget.legacy ? null : {
+        expected: expected || '',
+        selected: resolvedTarget.selected || null,
+        candidates: resolvedTarget.candidates,
+      },
+      targetIssue: resolvedTarget.issue || null,
     })
   }
   for (const item of items) {
@@ -67,12 +129,22 @@ export async function preparePlan(task, accounts, browser, mode, { now = new Dat
       title: item.title,
       body: item.body,
       config: item.config,
+      expected: item.identity?.expected || null,
       identityKey: item.identity?.key || null,
+      targetIssue: item.targetIssue?.code || null,
     })
   }
+  const targetView = task.target ? {
+    creator: { id: task.target.creator?.id || '', name: task.target.creator?.name || '' },
+    channels: task.target.channels || [],
+    selection: task.targetSelection || {},
+    origin: task.target.origin || null,
+    source: task.target.source || null,
+  } : null
   const digest = digestValue({
     mode,
     task: { id: task.id, revision: task.revision, copy: task.copy, covers: task.covers, video: task.video, platforms: task.platforms, adapt: task.adapt, intake: task.intake },
+    target: targetView,
     items: items.map(item => ({
       id: item.id, fingerprint: item.fingerprint, profileId: item.profileId,
       contentSha256: item.contentSha256, identity: item.identity ? {
@@ -80,10 +152,16 @@ export async function preparePlan(task, accounts, browser, mode, { now = new Dat
         actual: item.identity.actual, key: item.identity.key, profileId: item.identity.profileId,
         evidence: item.identity.evidence,
       } : null,
+      targetIssue: item.targetIssue?.code || null,
       lockedConflict: item.lockedConflict ? { platform: item.lockedConflict.platform, digest: item.lockedConflict.digest } : null,
     })),
     contentSha256: video.sha256,
     video,
   })
-  return { digest, items, mode, video, contentSha256: video.sha256, lockedConflicts: conflicts, checkedAt: new Date().toISOString() }
+  return {
+    digest, items, mode, video, contentSha256: video.sha256, lockedConflicts: conflicts,
+    target: targetView,
+    targetProblems: items.filter(item => item.targetIssue).map(item => ({ platform: item.id, ...item.targetIssue })),
+    checkedAt: new Date().toISOString(),
+  }
 }

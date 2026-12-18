@@ -63,6 +63,10 @@ export function publishingStudio(store, runs) {
             draft.coversDerived = frozen.coversDerived
             draft.instruction = instruction
             if (sourceHandoff) draft.sourceHandoff = sourceHandoff
+            // The studio resolved this creator from the work's own source
+            // relation. Freeze it with the draft; this request path is the only
+            // one that may set a target, and ordinary saves preserve it.
+            if (video?.target) draft.target = video.target
             const accounts = store.getAccounts()
             const intent = parseDistributionIntent(instruction, {
               now: new Date(), timezone: accounts.prefs?.timezone || undefined,
