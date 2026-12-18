@@ -91,6 +91,30 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The host's question when a route change would drop unsaved draft edits.
+     * Only local, not-yet-saved form changes count: saved drafts, locked copy,
+     * receipts and run records are persisted elsewhere and are not lost.
+     */
+    function draftLeaveGuardNotice({ dirty = false, title = '' } = {}) {
+      if (!dirty) return null;
+      const name = String(title || '').trim();
+      return {
+        title: '发布草稿里还有没保存的修改',
+        detail: (name ? `「${name}」的` : '这份草稿的') +
+          '平台文字、开关、时间、可见性或封面设置还没保存；离开会丢掉这些修改。已经保存的草稿、锁定专稿、回执和发布记录会保留。',
+        hint: '想保留这些修改，请先选择「继续编辑」，点「保存」后再离开。',
+        keepLabel: '继续编辑',
+        leaveLabel: '放弃未保存的修改并离开',
+      };
+    }
+
+    /** Register with the host's leave guard and follow the latest page state. */
+    function attachDraftLeaveGuard(leaveGuard, stateRef) {
+      if (!leaveGuard || typeof leaveGuard.register !== 'function' || !stateRef) return () => {};
+      return leaveGuard.register(() => draftLeaveGuardNotice(stateRef.current || {}));
+    }
+
+    /**
      * Apply a reuse response without dropping input typed while it was in
      * flight. Reuse only carries wording fields on the chosen platforms; a
      * field the creator changed after the request began keeps the newer local
@@ -428,7 +452,7 @@ window.__ModuleLoader__.load({
 
     /* ---------------------------------------------------------------- Publish */
 
-    function PublishPage({ openPackMenu, studioItem, onWorkItemChange }) {
+    function PublishPage({ openPackMenu, studioItem, onWorkItemChange, leaveGuard }) {
       const overview = useQuery('overview', undefined, '');
       const [openId, setOpenId] = React.useState(studioItem || null);
       const [busy, setBusy] = React.useState(false);
@@ -475,6 +499,7 @@ window.__ModuleLoader__.load({
           data,
           onBack: () => { setOpenId(null); void overview.reload(); },
           onChanged: () => { void overview.reload(); },
+          leaveGuard,
         });
       }
 
@@ -608,7 +633,7 @@ window.__ModuleLoader__.load({
         } });
     }
 
-    function TaskView({ taskId, data, onBack, onChanged }) {
+    function TaskView({ taskId, data, onBack, onChanged, leaveGuard }) {
       const query = useQuery('task', { id: taskId }, taskId);
       const [draft, setDraft] = React.useState(null);
       const [issues, setIssues] = React.useState([]);
@@ -643,6 +668,8 @@ window.__ModuleLoader__.load({
       const [coverPreviews, setCoverPreviews] = React.useState({});
       const [dragVideo, setDragVideo] = React.useState(false);
       const [progress, setProgress] = React.useState('');
+      const [leaveConfirm, setLeaveConfirm] = React.useState(false);
+      const leaveStateRef = React.useRef({ dirty: false, title: '' });
       const previewUrls = React.useRef(new Set());
       const movieUrl = React.useRef(null);
       const coverPreviewUrls = React.useRef({});
@@ -745,11 +772,30 @@ window.__ModuleLoader__.load({
         return () => clearInterval(timer);
       }, [runs, query.reload, query.value?.activeBatch]);
 
-      if (query.error) return h('div', { className: 'ap-root' }, h('p', { className: 'ap-error' }, query.error));
-      if (!draft) return h('div', { className: 'ap-root' }, h('p', { className: 'ap-muted' }, '读取中…'));
+      React.useEffect(() => attachDraftLeaveGuard(leaveGuard, leaveStateRef), [leaveGuard]);
+      React.useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const warn = (event) => {
+          if (!leaveStateRef.current?.dirty) return;
+          event.preventDefault();
+          event.returnValue = '';
+        };
+        window.addEventListener('beforeunload', warn);
+        return () => window.removeEventListener('beforeunload', warn);
+      }, []);
+
+      if (query.error) {
+        leaveStateRef.current = { dirty: false, title: '' };
+        return h('div', { className: 'ap-root' }, h('p', { className: 'ap-error' }, query.error));
+      }
+      if (!draft) {
+        leaveStateRef.current = { dirty: false, title: '' };
+        return h('div', { className: 'ap-root' }, h('p', { className: 'ap-muted' }, '读取中…'));
+      }
       draftRef.current = draft;
       const savedTask = savedRef.current;
       const formDirty = Boolean(savedTask && formSignature(draft) !== formSignature(savedTask));
+      leaveStateRef.current = { dirty: formDirty, title: draft.copy?.title || '' };
 
       const enabled = ORDER.filter((platform) => draft.platforms?.[platform]?.enabled !== false);
       const byPlatform = runsByPlatform(runs);
@@ -1714,7 +1760,10 @@ window.__ModuleLoader__.load({
             ? `${draft.video.name}${draft.video.bytes ? ` · ${mb(draft.video.bytes)}` : ''} · 更新 ${fmt(draft.updatedAt)}`
             : '还没有选视频',
           actions: [
-            h('button', { key: 'back', type: 'button', className: 'lwb-plain-button', onClick: onBack }, '返回列表'),
+            h('button', { key: 'back', type: 'button', className: 'lwb-plain-button', onClick: () => {
+              if (formDirty) { setLeaveConfirm(true); return; }
+              onBack();
+            } }, '返回列表'),
             h('button', { key: 'save', type: 'button', className: 'lwb-plain-button', disabled: Boolean(saving), onClick: () => void save() }, saving === 'save' ? '保存中…' : '保存'),
           ],
         }),
@@ -1735,7 +1784,21 @@ window.__ModuleLoader__.load({
         stepRuns,
         footer,
         confirm ? h(ConfirmPanel, { draft, plan: confirm, busy: Boolean(saving), onClose: () => setConfirm(false), onStart: (approval) => void startTask(approval) }) : null,
-        viewRun ? h(RunPanel, { runId: viewRun, onClose: () => setViewRun(null), onChanged: () => { void query.reload(); } }) : null);
+        viewRun ? h(RunPanel, { runId: viewRun, onClose: () => setViewRun(null), onChanged: () => { void query.reload(); } }) : null,
+        leaveConfirm ? h(Panel, {
+          title: '还有没保存的修改',
+          hint: '返回列表会丢掉这些修改',
+          onClose: () => setLeaveConfirm(false),
+          footer: [
+            h('button', { key: 'stay', type: 'button', className: 'lwb-primary-button', onClick: () => setLeaveConfirm(false) }, '继续编辑'),
+            h('button', {
+              key: 'leave', type: 'button', className: 'lwb-plain-button', 'data-test': 'publish-leave-confirm',
+              onClick: () => { setLeaveConfirm(false); onBack(); },
+            }, '放弃修改并返回列表'),
+          ],
+        },
+          h('p', { className: 'ap-note' }, '平台文字、开关、时间、可见性或封面设置还没保存。返回列表会丢掉这些修改；已经保存的草稿、锁定专稿、回执和发布记录会保留。'),
+          h('p', { className: 'ap-faint' }, '想保留这些修改，点「继续编辑」，再点「保存」。')) : null);
     }
     function ConfirmPanel({ draft, plan, busy, onClose, onStart }) {
       const [approved, setApproved] = React.useState(false);

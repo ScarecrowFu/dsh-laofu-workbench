@@ -9,7 +9,7 @@ assert.ok(start >= 0 && end > start)
 const page = source.slice(start, end)
 
 test('the publish page reports the task it has open, not just the pack', () => {
-  assert.match(page, /function PublishPage\(\{ openPackMenu, studioItem, onWorkItemChange \}\)/u)
+  assert.match(page, /function PublishPage\(\{ openPackMenu, studioItem, onWorkItemChange, leaveGuard \}\)/u)
   assert.match(page, /const openTask = openId \? tasks\.find\(task => task\.id === openId\) \|\| null : null/u)
   assert.match(page, /const openTaskTitle = openTask \? \(openTask\.copy\?\.title \|\| openTask\.video\?\.name \|\| ''\) : ''/u)
   assert.match(page, /onWorkItemChange\(openId \? \{ id: openId, title: openTaskTitle, status: openTaskStatus \} : null\)/u)
