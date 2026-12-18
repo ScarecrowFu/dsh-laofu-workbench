@@ -23,6 +23,7 @@ import { computeFacts, fill } from './facts.mjs'
 import { parseScript } from './script.mjs'
 import { validateStoryboard } from './storyboard.mjs'
 import { buildVoiceTimeline } from './timeline.mjs'
+import { cutCacheKey, fileSha256, publishCut, reuseCut } from './preview-cut-cache.mjs'
 
 const execFileAsync = promisify(execFile)
 const PACK_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -271,8 +272,14 @@ export function resolveMark(info, mark) {
   return marks[mark]
 }
 
-/** Create one trimmed clip for a shot segment; skip when the fingerprint is unchanged. */
-async function cutClip({ sourcePath, info, src, duration, dest, size, signal, auto = false }) {
+/**
+ * Create one trimmed clip for a shot segment; skip when the fingerprint is
+ * unchanged. With a `cutCacheDir` (preview only) an unchanged shot can come
+ * from the episode's verified cut cache instead of running FFmpeg again; the
+ * chapter fingerprint, source verification and `hyperframes check` are not
+ * affected by that cache.
+ */
+export async function cutClip({ sourcePath, info, src, duration, dest, size, signal, auto = false, cutCacheDir = null }) {
   let start = resolveMark(info, src.in)
   if (start === undefined) throw new SceneError(`素材标记不存在：${src.in}`, 'SCENE_MARK')
   const rate = Number(src.rate ?? 1)
@@ -308,13 +315,25 @@ async function cutClip({ sourcePath, info, src, duration, dest, size, signal, au
   }
   filters.push('setsar=1', `setpts=(PTS-STARTPTS)/${rate}`, 'fps=30', `tpad=stop_mode=clone:stop_duration=${duration + 1}`)
   const input = image ? [] : ['-ss', String(start), '-t', String(need + 0.3)]
-  await runCommand(ffmpegCommand(), [
+  const args = [
     '-nostdin', '-v', 'error', '-y',
     ...input, '-i', sourcePath, '-an',
     '-vf', filters.join(','), '-t', String(duration + 0.12),
     '-c:v', 'libx264', '-crf', '17', '-preset', 'veryfast', '-g', '15', '-pix_fmt', 'yuv420p',
     dest,
-  ], { signal })
+  ]
+  // The signature is the real argv with paths replaced: resolved in-point,
+  // original-precision durations, crop, fit, size and rate are all in there.
+  const signature = args.map((arg) => (arg === sourcePath ? '<source>' : arg === dest ? '<dest>' : arg))
+  const cacheKey = cutCacheDir ? cutCacheKey(info.sha256, signature) : null
+  // The digest was verified before planning, but an asset can be replaced
+  // while a preview is being built. A changed source is never allowed to
+  // receive the old cut (cache hit) or to publish its cut under the old key.
+  const sourceIntact = async () => cacheKey
+    && await fileSha256(sourcePath, signal).catch(() => null) === info.sha256
+  if (cacheKey && await sourceIntact() && await reuseCut({ cacheDir: cutCacheDir, key: cacheKey, dest, signal })) return
+  await runCommand(ffmpegCommand(), args, { signal })
+  if (cacheKey && await sourceIntact()) await publishCut({ cacheDir: cutCacheDir, key: cacheKey, source: dest, signal })
 }
 
 function engineVersion() {
@@ -426,7 +445,7 @@ export async function planChapter({
  * isolated edit preview). Returns `{name, id, frames, start, sounds, reused}`.
  */
 export async function buildChapter({
-  episodeDir, index, rows, frames, shots, accent, cuts, assetInfo, signal, buildRoot,
+  episodeDir, index, rows, frames, shots, accent, cuts, assetInfo, signal, buildRoot, cutCacheDir = null,
 }) {
   const plan = await planChapter({ episodeDir, index, rows, frames, shots, accent, cuts, assetInfo })
   const { name, timeline, segments, source, cutPlan, version, sounds, title } = plan
@@ -480,6 +499,7 @@ export async function buildChapter({
         size: item.size,
         signal,
         auto: item.auto,
+        cutCacheDir,
       })
     }
   }

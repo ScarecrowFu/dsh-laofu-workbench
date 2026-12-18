@@ -319,17 +319,34 @@ export async function archivePreviousDeliverables({ episodeDir, now = new Date()
   return archiveDir
 }
 
-/** Exact video frame count, used when an old master predates `frames` in master.json. */
-async function probeFrameCount(path, { signal } = {}) {
+/**
+ * Exact video frame count.
+ *
+ * Counting packets only demuxes the file: it reads the actual packet index
+ * instead of trusting a declared `nb_frames` header field that a damaged or
+ * truncated file might still carry. On the H.264/MP4 files this engine writes
+ * and reads, one video packet is one frame. A file without a usable packet
+ * count falls back to decoding every frame with `-count_frames` (seconds on a
+ * chapter master, so the fallback is deliberately rare). Anything missing,
+ * non-numeric or zero is refused instead of being accepted as a count.
+ */
+export async function probeFrameCount(path, { signal } = {}) {
+  const run = async (args) => {
+    const { stdout } = await execFileAsync(ffprobe(), args, { encoding: 'utf8', signal, windowsHide: true })
+    return String(stdout).trim()
+  }
   try {
-    const { stdout } = await execFileAsync(ffprobe(), [
+    const packets = await run([
+      '-v', 'error', '-select_streams', 'v:0', '-count_packets',
+      '-show_entries', 'stream=nb_read_packets', '-of', 'default=nokey=1:noprint_wrappers=1', path,
+    ])
+    if (/^\d+$/u.test(packets) && Number(packets) > 0) return Number(packets)
+    const frames = await run([
       '-v', 'error', '-select_streams', 'v:0', '-count_frames',
-      '-show_entries', 'stream=nb_read_frames', '-of', 'default=nokey=1:noprint_wrappers=1',
-      path,
-    ], { encoding: 'utf8', signal, windowsHide: true })
-    const frames = Number(String(stdout).trim())
-    if (!Number.isFinite(frames) || frames <= 0) throw new Error('没有读到帧数')
-    return frames
+      '-show_entries', 'stream=nb_read_frames', '-of', 'default=nokey=1:noprint_wrappers=1', path,
+    ])
+    if (!/^\d+$/u.test(frames) || Number(frames) <= 0) throw new Error('没有读到帧数')
+    return Number(frames)
   } catch (error) {
     throw new RenderError(`读取 ${basename(path)} 帧数失败：${String(error?.message ?? error).slice(0, 200)}`, 'PROBE')
   }

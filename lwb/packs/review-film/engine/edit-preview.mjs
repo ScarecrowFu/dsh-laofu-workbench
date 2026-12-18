@@ -38,7 +38,7 @@ import { probeMedia, sha256File } from './assets.mjs'
 import { computeFacts, fill } from './facts.mjs'
 import { attachPreviewProof } from './preview-proof.mjs'
 import { withBeforeClip } from './preview-cache.mjs'
-import { makeBgm, makeSfx, previewRangeFor, renderChapterMaster, validateChapterFrameRange } from './render.mjs'
+import { makeBgm, makeSfx, previewRangeFor, probeFrameCount, renderChapterMaster, validateChapterFrameRange } from './render.mjs'
 import {
   buildChapter, planChapter, readSavedChapter, reusableChapterTiming, runCommand,
 } from './scene-compiler.mjs'
@@ -418,13 +418,7 @@ async function readMaster(project, chapterName) {
   if (!state?.id || !state?.sha256) return null
   let frames = Number(state.frames)
   if (!Number.isFinite(frames) || frames <= 0) {
-    try {
-      const { stdout } = await execFileAsync(ffprobe(), [
-        '-v', 'error', '-select_streams', 'v:0', '-count_frames',
-        '-show_entries', 'stream=nb_read_frames', '-of', 'default=nokey=1:noprint_wrappers=1', path,
-      ], { encoding: 'utf8', windowsHide: true })
-      frames = Number(String(stdout).trim())
-    } catch { return null }
+    frames = await probeFrameCount(path).catch(() => NaN)
   }
   if (!Number.isFinite(frames) || frames <= 0) return null
   if (await sha256(path) !== state.sha256) return null
@@ -467,7 +461,7 @@ async function prepareOutputDirectory(dir) {
  */
 export async function ensureChapterMaster({
   side, chapterIndex, project, timeline, bounds, storyboardShots, assetInfo,
-  affected, reuseSource, freshMasters, workRoot, signal, progress, segment,
+  affected, reuseSource, freshMasters, workRoot, signal, progress, segment, cutCacheDir = null,
 }) {
   const bound = bounds.find((item) => item.sec === chapterIndex + 1)
   if (!bound) throw new EditPreviewError(`${side} 第 ${chapterIndex + 1} 章不存在。`, 'EDIT_PREVIEW_CHAPTER')
@@ -579,6 +573,7 @@ export async function ensureChapterMaster({
     assetInfo,
     signal,
     buildRoot,
+    cutCacheDir,
   })
   const work = join(buildRoot, bound.name)
   // A cold preview may only need a few seconds of a long chapter. When no
@@ -892,6 +887,7 @@ export function recordVoiceEvidence(evidence, id, buffer) {
 async function renderSide({
   side, project, timeline, bounds, storyboardShots, assetInfo, window, affected,
   reuseSource, freshMasters, voiceOverrides = {}, voiceEvidence, workRoot, outputDir, signal, progress,
+  cutCacheDir = null,
 }) {
   const windowStart = window.startFrame / FPS
   const windowEnd = window.endFrame / FPS
@@ -937,6 +933,7 @@ async function renderSide({
         workRoot,
         signal,
         progress,
+        cutCacheDir,
         segment: {
           startFrame: start - bound.startFrame,
           endFrame: end - bound.startFrame,
@@ -1252,6 +1249,7 @@ export async function renderEditPreview({
         outputDir: dir,
         signal,
         progress,
+        cutCacheDir: cacheDir,
       }),
     })
 
@@ -1281,6 +1279,7 @@ export async function renderEditPreview({
       outputDir: dir,
       signal,
       progress,
+      cutCacheDir: cacheDir,
     })
     // Both clips are fully written at this point; a failure above removed
     // them in the catch so the caller never sees half a pair. The proof names
