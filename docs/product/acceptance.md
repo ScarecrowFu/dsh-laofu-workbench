@@ -558,3 +558,12 @@
 **回归**　Node 24.22.3、本机 Chrome。`npm test` 退出 0：`check-syntax: 583 files OK`；宿主 618 项 + 能力包 1,896 项 = **2,514 项通过，零失败零跳过**。`npm run test:integration` 退出 0（真实 Host 七包生命周期、数据保留、启动恢复与脚本化模型会话）。新增 `client-leave-guard.test.mjs` 4 项；`client-work-item.test.mjs` 的 PublishPage 签名断言同步。见 `round8/full/test.log`、`round8/full/int.log`。
 
 **未验**　auto-publish 账号页、口播脚本、复盘等其它表单还没有离页保护；刷新/关闭只有原生 `beforeunload` 提示，本轮没有在自动化中真正关窗；种子样包 `0.1.9-test.2026121804` 早于本轮，不含这次改动。
+
+## 2026-12-18 深夜 · 第九轮样包更新至第八轮
+
+起点 `4e931e0`（第八轮文档提交，含发布草稿未保存保护）。从该提交 `git archive` 隔离重建 Apple Silicon community 样包：
+
+- `.tooling/lead/round9/build/LaoFuWorkbench.app`：`0.1.9-test.2026121805`，`build.json.id=1ab51d32465c78c94d3f3e0b`，约 1.5G。848 个源码文件 `missing=0 / extra=0 / changed=0`，`build-fingerprint.json` `pass=true`，打包验收通过，`codesign --verify --deep --strict` 通过（ad-hoc unsigned）。日志 `round9/build.log`、`round9/build-result.md`。
+- 种子入口 `.tooling/artifacts/.../LaoFuWorkbench.app` 切到 1805；上一个 1804 备份在 `.tooling/lead/seed3-backup-2026121804/`。种子数据根仍不存在，无旧数据迁移。
+- 在同一套全新临时 HOME / 产品根 / 用户数据下重复实机 CDP 烟雾：`round9/desktopqa/` 9/9（空白工作室、保存 1 条作品、刷新保留、打开场景能力包）与重启后 3/3（恢复上次页、经导航回工作室、作品仍在）通过；0 pageerror，无模型/上传/身份探测。截图 `desktop-01`…`desktop-04`。`restart.py` 仍按旧假设等待默认回工作室而超时，`smoke_after.py` 重连并经导航验证通过（未改产品）。
+- 本轮未新增产品代码；证据表明 1805 含第六至八轮改动。未验项同第七轮：原生文件/目录选择器、完整生产、中断恢复、窄屏键盘、并行渲染波动、人工用时对照；真实长录屏/配音/发布仍未验。
