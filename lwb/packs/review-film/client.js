@@ -4336,9 +4336,7 @@ window.__ModuleLoader__.load({
             setEditResume(reattach.run ? { episodeId, run: reattach.run } : null);
             if (reattach.run) resumedRunIds.current.add(reattach.run.id);
             setEditTarget({ lineId: reattach.lineId, shotIndex: reattach.shotIndex ?? null });
-            setNotice(reattach.run
-              ? '检测到这句的本地预览仍在生成，已回到改稿面板；可以继续等待或取消。'
-              : '已回到这句的改稿面板；上次本地预览已完成，正在载入前后片段，不需要重新渲染。');
+            setNotice('已回到本次预览的改稿面板，沿用同一任务。');
             return;
           }
           // Drop a marker that can no longer describe the current candidate:
