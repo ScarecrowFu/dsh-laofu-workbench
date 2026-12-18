@@ -222,8 +222,8 @@ test('reuse copy says only wording moves and avoids internal packaging terms', (
 test('locked copy and old-draft comparison stay readable before re-adaptation', () => {
   const block = source.slice(source.indexOf('const adapted = Boolean'), source.indexOf('const stepRuns'))
   assert.ok(block.includes('const stepDiff = showFinalCopy'), 'the section is conditional, not always on')
-  assert.match(block, /const showFinalCopy = enabled\.length > 0 && \(adapted \|\| hasLockedCopy \|\| reuseRows\.length > 0\)/u,
-    'a locked copy or an old draft is viewable even when adapt.at is empty')
+  assert.match(block, /const showFinalCopy = enabled\.length > 0 && \(adapted \|\| hasLockedCopy \|\| reuseRows\.length > 0 \|\| hasPreferences\)/u,
+    'a locked copy, an old draft or a frozen preference snapshot is viewable even when adapt.at is empty')
   assert.match(block, /'还没重新适配：这里不表示已按当前底稿完成适配'/u)
   assert.match(block, /'publish-final-copy-stale'/u)
   assert.match(block, /draft\.adapt\?\.notes\?\.\[platform\]/u, 'missing adaptation notes must not throw')

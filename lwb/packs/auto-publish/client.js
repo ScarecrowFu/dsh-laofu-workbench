@@ -63,6 +63,34 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The frozen writing preferences shown beside one platform draft.
+     *
+     * The stored snapshot is already whitelisted, but this view drops anything
+     * it does not have a local label for instead of rendering raw keys, and
+     * caps each value again. These are references, not the platform copy.
+     */
+    function preferenceRows(snapshot, platform) {
+      const fields = { audience: '目标观众', style: '写作风格', tone: '语气', avoid: '避免', notes: '补充说明' };
+      const sources = { general: '通用偏好', account: '创作账号', series: '系列设置', platform: '平台设置', instruction: '本次指令', confirmedDraft: '已确认平台稿' };
+      const list = snapshot?.platforms?.[platform];
+      if (!Array.isArray(list)) return [];
+      const seen = new Set();
+      return list.slice(0, 12).flatMap((field) => {
+        const key = String(field?.key || '');
+        const label = fields[key];
+        const value = typeof field?.value === 'string' ? field.value.trim().slice(0, 500) : '';
+        if (!label || !value || seen.has(key)) return [];
+        seen.add(key);
+        return [{ key, label, value, source: sources[field?.source] || '来源未说明' }];
+      });
+    }
+
+    /** Step 5 is readable before adaptation whenever a snapshot has content. */
+    function hasPreferenceRows(task, platforms) {
+      return (platforms || []).some(platform => preferenceRows(task?.preferences, platform).length > 0);
+    }
+
+    /**
      * Apply a reuse response without dropping input typed while it was in
      * flight. Reuse only carries wording fields on the chosen platforms; a
      * field the creator changed after the request began keeps the newer local
@@ -1558,16 +1586,59 @@ window.__ModuleLoader__.load({
          for "按平台适配" and confirmation still requires a fresh plan. */
       const adapted = Boolean(draft.adapt?.at);
       const hasLockedCopy = enabled.some(platform => draft.platforms?.[platform]?.locked === true);
-      const showFinalCopy = enabled.length > 0 && (adapted || hasLockedCopy || reuseRows.length > 0);
+      const hasPreferences = hasPreferenceRows(draft, enabled);
+      const showFinalCopy = enabled.length > 0 && (adapted || hasLockedCopy || reuseRows.length > 0 || hasPreferences);
+      /* The frozen writing preferences belong to the platform draft they were
+         resolved for. They are shown here as references only: they never claim
+         the copy was changed, and they do not stand in for the platform copy,
+         the account, the schedule or any confirmation. */
+      const preferenceBlock = (platform) => {
+        const rows = preferenceRows(draft.preferences, platform);
+        if (!rows.length) {
+          // A draft may enable a platform the work target never named. Say so
+          // instead of borrowing another platform's preferences or silently
+          // showing nothing.
+          if (!draft.preferences || !Object.keys(draft.preferences.platforms || {}).length) return null;
+          return h('p', {
+            className: 'ap-faint', 'data-test': 'publish-preferences-empty-' + platform, style: { marginTop: 8 },
+          }, '这个平台没有随稿偏好快照：作品目标里没有这个平台，或当时没有可用的偏好；不会按其他平台推断。');
+        }
+        const series = String(draft.preferences?.series || '').trim();
+        const account = String(draft.preferences?.account?.name || '').trim();
+        return h('div', {
+          className: 'ap-note', 'data-test': 'publish-preferences-' + platform,
+          style: { display: 'grid', gap: 6, marginTop: 8 },
+        },
+          h('strong', null, '随稿冻结的写稿偏好（仅供参考）'),
+          h('span', { className: 'ap-faint' },
+            '按这篇作品的归属、系列和交接时的设置解析，每项标出来源；没有依据的内容不会补写。'),
+          h('span', { className: 'ap-faint', 'data-test': 'publish-preferences-context-' + platform },
+            `本次按${NAME[platform]}解析` + (series ? ` · 系列「${series}」` : ' · 系列未设置') +
+            (account ? ` · 创作账号「${account}」` : '')),
+          ...rows.map(row => h('div', {
+            key: row.key, className: 'ap-row', style: { justifyContent: 'space-between', gap: 10 },
+          },
+            h('span', null, row.label),
+            h('span', { className: 'ap-faint', style: { textAlign: 'right', overflowWrap: 'anywhere' } },
+              `${row.value} · 来源：${row.source}`))),
+          h('span', { className: 'ap-faint' },
+            '这些偏好不是平台专稿，也不代表本稿已经改过：这次实际发到哪个平台和账号、什么时间，仍以本页的开关、账号、排期和「已锁定」文字为准。'));
+      };
       const stepDiff = showFinalCopy
         ? h(Step, {
           key: 'diff', index: '5',
-          title: adapted ? '平台最终稿' : hasLockedCopy ? '已锁定专稿与旧稿对照' : '旧版平台文字对照',
-          hint: adapted ? '手动改过的专稿会锁定，重新适配时保留' : '还没重新适配：这里不表示已按当前底稿完成适配',
+          title: adapted ? '平台最终稿'
+            : hasLockedCopy ? '已锁定专稿与旧稿对照'
+              : hasPreferences ? '随稿写稿偏好与平台文字' : '旧版平台文字对照',
+          hint: adapted ? '手动改过的专稿会锁定，重新适配时保留'
+            : hasPreferences ? '还没适配：偏好仅供写稿参考，不代表已改动本稿'
+              : '还没重新适配：这里不表示已按当前底稿完成适配',
           testId: 'publish-final-copy', adapted,
         },
           !adapted && h('p', { className: 'ap-note', 'data-test': 'publish-final-copy-stale' },
-            '还没重新适配：下面显示已锁定的平台专稿和旧稿对照，不代表已按当前底稿生成最终稿。可以先查看、沿用旧稿或解锁，准备好后再点「按平台适配」并核对发布方案。'),
+            '还没重新适配：下面可能显示随稿偏好、已锁定的平台专稿和旧稿对照，不代表已按当前底稿生成最终稿。可以先查看、沿用旧稿或解锁，准备好后再点「按平台适配」并核对发布方案。'),
+          hasPreferences && h('p', { className: 'ap-note', 'data-test': 'publish-preferences-note' },
+            '写稿偏好按平台显示在下面，是交接时冻结的参考，不是授权：不会改变账号、排期、可见性、视频、封面、锁定专稿或确认，也不会发给模型。'),
           reuseBlock,
           enabled.map(platform => {
             const cfg = draft.platforms[platform];
@@ -1581,8 +1652,10 @@ window.__ModuleLoader__.load({
                 onChange: e => patchPlatform(platform, { [key]: e.target.value, locked: true }) }));
             const tags = platform === 'bilibili' ? 'tags' : 'hashtags';
             const conflict = lockConflicts.find(item => item.platform === platform) || null;
+            const preferenceCount = preferenceRows(draft.preferences, platform).length;
             return h('details', { className: 'ap-step', key: platform },
-              h('summary', { style: { cursor: 'pointer' } }, NAME[platform] + ' · ' + (cfg.title || cfg.shortTitle || draft.copy.title) + (cfg.locked ? ' · 已锁定' : '') + (conflict ? ' · 旧基准有差异' : '')),
+              h('summary', { style: { cursor: 'pointer' } }, NAME[platform] + ' · ' + (cfg.title || cfg.shortTitle || draft.copy.title) + (cfg.locked ? ' · 已锁定' : '') + (conflict ? ' · 旧基准有差异' : '') + (preferenceCount ? ` · 写稿偏好 ${preferenceCount} 项` : '')),
+              preferenceBlock(platform),
               h('p', { className: 'ap-faint' }, draft.adapt?.notes?.[platform]?.join(' · ')),
               conflict ? h('p', { className: 'ap-error' }, `${conflict.summary}发布前需要明确核对保留这份专稿，或解锁后重新适配；普通保存和只改一个字段都不会清除这个差异。`) : null,
               TITLE_MAX[platform] && input('title', '标题', cfg.title),

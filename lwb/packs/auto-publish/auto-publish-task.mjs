@@ -309,6 +309,68 @@ function sourceHandoffOf(input, previous) {
   return { handoffId, ...(key ? { key } : {}) }
 }
 
+/**
+ * The bounded writing-preference snapshot a studio-origin handoff may carry.
+ *
+ * It is read-only advice for the publish page. The target pack must never use
+ * it to set an account, a schedule, visibility, media, a locked platform copy
+ * or a confirmation, and the adapt model must not receive it. Only the five
+ * text fields are kept; unknown keys, platforms and sources are dropped rather
+ * than displayed, so a hand-edited record cannot smuggle extra copy in.
+ */
+export const PREFERENCE_SNAPSHOT_FIELDS = Object.freeze([
+  { key: 'audience', max: 300 },
+  { key: 'style', max: 500 },
+  { key: 'tone', max: 200 },
+  { key: 'avoid', max: 300 },
+  { key: 'notes', max: 500 },
+])
+const PREFERENCE_SNAPSHOT_FIELD_KEYS = new Map(PREFERENCE_SNAPSHOT_FIELDS.map(field => [field.key, field]))
+const PREFERENCE_SNAPSHOT_SOURCES = new Set(['general', 'account', 'series', 'platform', 'instruction', 'confirmedDraft'])
+const PREFERENCE_SNAPSHOT_PLATFORM_IDS = new Set(PLATFORM_ORDER)
+const PREFERENCE_SNAPSHOT_MAX_PLATFORMS = 8
+const PREFERENCE_SNAPSHOT_MAX_FIELDS = 12
+
+export function normalizePreferencesSnapshot(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.schema !== 1) return null
+  const platforms = {}
+  for (const [rawPlatform, rawFields] of Object.entries(value.platforms && typeof value.platforms === 'object' ? value.platforms : {})) {
+    const platform = text(rawPlatform, 40).trim().toLowerCase()
+    if (!PREFERENCE_SNAPSHOT_PLATFORM_IDS.has(platform) || !Array.isArray(rawFields)) continue
+    const fields = []
+    const seen = new Set()
+    for (const field of rawFields) {
+      const rule = PREFERENCE_SNAPSHOT_FIELD_KEYS.get(text(field?.key, 40).trim())
+      if (!rule || seen.has(rule.key)) continue
+      const clean = typeof field?.value === 'string' ? field.value.trim().slice(0, rule.max) : ''
+      if (!clean) continue
+      seen.add(rule.key)
+      const source = PREFERENCE_SNAPSHOT_SOURCES.has(field?.source) ? field.source : ''
+      fields.push({ key: rule.key, value: clean, ...(source ? { source } : {}) })
+      if (fields.length >= PREFERENCE_SNAPSHOT_MAX_FIELDS) break
+    }
+    if (fields.length) platforms[platform] = fields
+    if (Object.keys(platforms).length >= PREFERENCE_SNAPSHOT_MAX_PLATFORMS) break
+  }
+  if (!Object.keys(platforms).length) return null
+
+  const rawWork = value.work && typeof value.work === 'object' ? value.work : {}
+  const workId = text(rawWork.id, 200).trim()
+  const workVersion = rawWork.version
+  const versionValid = Number.isFinite(workVersion) ||
+    (typeof workVersion === 'string' && workVersion.length > 0 && workVersion.length <= 200)
+  const rawAccount = value.account && typeof value.account === 'object' ? value.account : {}
+  const accountId = text(rawAccount.id, 60).trim()
+  return {
+    schema: 1,
+    capturedAt: text(value.capturedAt, 40),
+    work: workId ? { from: 'studio', id: workId, ...(versionValid ? { version: workVersion } : {}) } : null,
+    account: accountId ? { id: accountId, name: text(rawAccount.name, 60) } : null,
+    series: text(value.series, 80).trim(),
+    platforms,
+  }
+}
+
 /** A blank task: nothing filled, every platform on, nothing scheduled. */
 export function blankTask(now = new Date()) {
   const at = now.toISOString()
@@ -323,6 +385,7 @@ export function blankTask(now = new Date()) {
     target: null,
     targetSelection: {},
     targetSupplements: {},
+    preferences: null,
     video: { path: '', bytes: 0, name: '' },
     copy: { title: '', description: '', tags: [], hashtags: [] },
     covers: { '16:9': '', '4:3': '', '3:4': '' },
@@ -353,6 +416,14 @@ export function normalizeTask(input, previous = null) {
     target,
     targetSelection: previous ? targetSelectionOf(previous.targetSelection) : {},
     targetSupplements: previous ? normalizeTargetSupplements(previous.targetSupplements, target) : {},
+    // The handoff freezes this snapshot once. Ordinary saves, account
+    // selection, supplements, reuse and adaptation carry the stored copy
+    // forward verbatim; a page or source pack cannot rewrite it. Only a
+    // creation that also records a studio handoff may introduce one, so an
+    // empty task, a folder import or an ordinary save cannot add it later.
+    preferences: previous
+      ? normalizePreferencesSnapshot(previous.preferences)
+      : (input.sourceHandoff ? normalizePreferencesSnapshot(input.preferences) : null),
     intake: intakeOf(input.intake, previous?.intake || base.intake),
     video: {
       path: text(input.video?.path ?? base.video.path, 2000).trim(),

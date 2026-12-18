@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readJson, writeJsonAtomic, SerialQueue } from '../pack-sdk/store.mjs'
-import { normalizePreferences, preferenceOverview, resolveStudioPreferences, normalizePreferenceContext, sanitizePreferenceValues } from './studio-preferences.mjs'
+import { normalizePreferences, preferenceOverview, resolveStudioPreferences, normalizePreferenceContext, sanitizePreferenceValues, studioPreferenceSnapshot } from './studio-preferences.mjs'
 import {
   normalizeCostState, costSummary, expireCostPlans, reservedCost, makeCostPlan, costBindings,
   costMismatch, recordSimulatedSpend, publicCostPlan, normalizeRoute, COST_COVERAGE,
@@ -165,6 +165,44 @@ function resolveInheritedTargets(state, from, ids) {
     throw new Error('所选作品来自多个不同的创作账号，无法确定发布目标；请只选择同一账号的作品，不会自行猜测。')
   }
   return [...unique.values()][0]
+}
+
+/**
+ * The per-platform writing preferences a publish handoff should carry.
+ *
+ * Provenance is the work's frozen target origin, not the current page: the
+ * studio work id points back to the row that supplied the creator and series.
+ * Series is read only when the work explicitly saved one; a missing series is
+ * left empty rather than guessed from the title. Values are the settings at
+ * this handoff, resolved per platform by `resolveStudioPreferences`.
+ */
+function publishPreferenceSnapshot(state, destination, now) {
+  const origin = destination?.origin
+  if (origin?.from !== 'studio' || !origin.id) return null
+  const platforms = []
+  for (const channel of Array.isArray(destination.channels) ? destination.channels : []) {
+    const platform = clean(channel?.platform, 40).toLowerCase()
+    if (platform && !platforms.includes(platform)) platforms.push(platform)
+  }
+  if (!platforms.length) return null
+  // An archived work still owns its series: archiving is not a reason to
+  // resolve the publish snapshot from another layer. A missing record stays
+  // empty rather than guessing a series from the title.
+  const row = state.briefs.find(item => item.id === origin.id) || null
+  const creatorId = clean(destination.creator?.id, 60)
+  const creator = creatorId ? state.creators.find(item => item.id === creatorId) || null : null
+  return studioPreferenceSnapshot(state, {
+    platforms,
+    series: clean(row?.series, 80),
+    account: creatorId ? {
+      id: creatorId,
+      name: clean(creator?.name || destination.creator?.name, 60),
+      audience: creator?.audience || '',
+      style: creator?.style || '',
+    } : null,
+    capturedAt: now,
+    work: { id: origin.id, version: origin.version },
+  })
 }
 
 /**
@@ -1118,9 +1156,24 @@ export class Studio {
       throw new Error('来源已变更或不适用，请刷新后重新选择。')
     }
     if (existing) return { result: existing.result, replayed: true }
+    // Only a handoff that carries a finished video can be a publish handoff.
+    // Its preference snapshot is frozen with the pending record, so a retry
+    // after settings changed still sends what the creator saw the first time.
+    const publishLike = Array.isArray(action.accepts) && action.accepts.includes('video')
+    let preferenceSnapshot = null
+    if (publishLike && destination) {
+      preferenceSnapshot = pending && Object.hasOwn(pending, 'preferences')
+        ? pending.preferences
+        : publishPreferenceSnapshot(state, destination, now)
+      if (pending && !Object.hasOwn(pending, 'preferences')) pending.preferences = preferenceSnapshot
+    }
     // The host is the authority on which creator produced the source; a pack's
-    // export cannot substitute another destination.
-    const material = destination ? { ...artifact, target: destination } : artifact
+    // export cannot substitute another destination or its own preference copy.
+    const material = {
+      ...artifact,
+      ...(destination ? { target: destination } : {}),
+      ...(publishLike ? { preferences: preferenceSnapshot || null } : {}),
+    }
 
     // Persist the intent before calling the target. The handoffId is the
     // idempotency key the receiver keeps on its own record, so a crash
@@ -1132,6 +1185,7 @@ export class Studio {
         baseKey, key, handoffId: randomUUID(), from: input.from, id: input.id, version: artifact.version,
         to: input.to, action: input.action, label: action.label, instruction,
         ...(destination ? { target: destination } : {}),
+        ...(publishLike ? { preferences: preferenceSnapshot } : {}),
         createdAt: now, updatedAt: now, attempts: 0,
       }
       state.pendingHandoffs.unshift(pending)

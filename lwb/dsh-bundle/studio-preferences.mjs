@@ -39,6 +39,7 @@ export const PREFERENCE_LAYERS = Object.freeze([
 
 const PLATFORM_LABELS = new Map(PREFERENCE_PLATFORMS.map(item => [item.id, item.label]))
 const MAX_LAYER_FIELDS = 12
+const MAX_SNAPSHOT_PLATFORMS = 8
 
 function text(value, max = 200) {
   return typeof value === 'string' ? value.trim().slice(0, max) : ''
@@ -200,4 +201,73 @@ export function preferenceOverview(state) {
 /** Limit a value map's field count for callers that build one by hand. */
 export function boundedFields(values) {
   return Object.fromEntries(Object.entries(values).slice(0, MAX_LAYER_FIELDS))
+}
+
+/**
+ * The text preference fields a publish handoff may carry. `platforms` is a
+ * saved list, not text advice for one platform, so it stays out of the
+ * snapshot. Anything a layer can hold beyond this list is deliberately absent.
+ */
+export const PREFERENCE_SNAPSHOT_FIELDS = Object.freeze(
+  PREFERENCE_FIELDS.filter(field => field.kind !== 'platforms'),
+)
+
+const SNAPSHOT_PLATFORM_IDS = new Set(PREFERENCE_PLATFORMS.map(item => item.id))
+const ACCOUNT_FIELDS = new Set(['audience', 'style'])
+
+/**
+ * Freeze the writing preferences that apply to one work, per platform, with
+ * the source of every field.
+ *
+ * This is advice the publish page may show beside the platform draft. It is
+ * deliberately not an authorization: the target pack never applies it to an
+ * account, a schedule, visibility, media, a locked platform copy or a
+ * confirmation, and the adapt model never reads it. Only bounded text from the
+ * saved layers is copied; history observations are still not rules, and an
+ * empty series stays empty instead of being guessed from a title.
+ *
+ * The account layer is the work's own creator (never the active account). Its
+ * audience/style fill a field only when the more specific layers did not, which
+ * is exactly how the studio's handoff profile treats the account.
+ */
+export function studioPreferenceSnapshot(state, input = {}) {
+  const platforms = [...new Set((Array.isArray(input.platforms) ? input.platforms : [])
+    .map(id => text(id, 40).toLowerCase()).filter(id => SNAPSHOT_PLATFORM_IDS.has(id)))]
+    .slice(0, MAX_SNAPSHOT_PLATFORMS)
+  const series = text(input.series, 80)
+  const account = input.account && typeof input.account === 'object' ? input.account : null
+  const snapshot = {}
+  for (const platform of platforms) {
+    const resolved = resolveStudioPreferences(state, { platform, series })
+    const fields = []
+    for (const field of PREFERENCE_SNAPSHOT_FIELDS) {
+      let value = resolved.values[field.key]
+      let source = resolved.sources[field.key]?.layer || ''
+      if (ACCOUNT_FIELDS.has(field.key) && account && typeof account[field.key] === 'string' &&
+        account[field.key].trim() && (!source || source === 'general')) {
+        value = account[field.key]
+        source = 'account'
+      }
+      if (typeof value !== 'string' || !value.trim()) continue
+      fields.push({ key: field.key, value: text(value, field.max), source: source || 'general' })
+      if (fields.length >= MAX_LAYER_FIELDS) break
+    }
+    if (fields.length) snapshot[platform] = fields
+  }
+  if (!Object.keys(snapshot).length) return null
+
+  const workId = text(input.work?.id, 200)
+  const workVersion = input.work?.version
+  const versionValid = Number.isFinite(workVersion) ||
+    (typeof workVersion === 'string' && workVersion.length > 0 && workVersion.length <= 200)
+  return {
+    schema: 1,
+    capturedAt: text(input.capturedAt, 40),
+    work: workId ? { from: 'studio', id: workId, ...(versionValid ? { version: workVersion } : {}) } : null,
+    account: account && text(account.id, 60)
+      ? { id: text(account.id, 60), name: text(account.name, 60) }
+      : null,
+    series,
+    platforms: snapshot,
+  }
 }

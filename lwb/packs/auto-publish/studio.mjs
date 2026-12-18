@@ -67,6 +67,10 @@ export function publishingStudio(store, runs) {
             // relation. Freeze it with the draft; this request path is the only
             // one that may set a target, and ordinary saves preserve it.
             if (video?.target) draft.target = video.target
+            // Writing preferences are advice the publish page displays beside
+            // each platform draft. They never set an account, schedule,
+            // visibility, media, locked copy or confirmation.
+            if (video?.preferences) draft.preferences = video.preferences
             const accounts = store.getAccounts()
             const intent = parseDistributionIntent(instruction, {
               now: new Date(), timezone: accounts.prefs?.timezone || undefined,
