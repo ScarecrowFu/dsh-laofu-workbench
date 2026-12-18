@@ -515,6 +515,33 @@
 
 ### 回归与未验
 
-**回归**　Node 24.22.3、本机 Chrome。`npm test` 退出 0：`check-syntax: 582 files OK`；宿主 618 项 + 能力包 1,892 项 = **2,510 项通过，零失败零跳过**。`npm run test:integration` 退出 0：真实 Host 七包加载/卸载/重载、数据保留、启动恢复与脚本化模型会话通过。见 `full/test.log`、`full/int.log`。新增定向：偏好 4 + 8 项、口播句预览 9 项、裁切缓存/帧数 11 项（含复审后补的归档作品保留系列、越界字幕句判不可信、源变更不缓存等回归）。全量前的一轮独立只读审阅提出 3 项 should-fix，均已在提交前修正并加测。
+**回归**　Node 24.22.3、本机 Chrome。`npm test` 退出 0：`check-syntax: 582 files OK`；宿主 618 项 + 能力包 1,892 项 = **2,510 项通过，零失败零跳过**。`npm run test:integration` 退出 0：真实 Host 七包加载/卸载/重载、数据保留、启动恢复与脚本化模型会话通过。见 `full/test.log`、`full/int.log`。新增定向：偏好 4 + 8 项、口播句预览 9 项、裁切缓存/帧数 11 项（含复审后补的归档作品保留系列、越界字幕句判不可信、源变更不缓存等回归）。全量前的一轮独立只读审阅提出 4 项 should-fix（帧数不能只信文件头、归档丢系列、末句越界、裁切缓存缺接线测试），均已在提交前修正并加测；并补了源摘要重核与字节上限。
 
 **未验**　真实长录屏、真实在线配音与整期制作；真实账号、上传、提交与发布；桌面样包仍为 `0.1.9-test.2026121803`（较早构建），未在本轮重打；人工用时对照未做。时间 A/B 的绝对耗时会随本机负载波动（早前同组曾为 51.7 / 27.1 / 27.6 秒），只适合同一时段串行对照。口播只按字幕句定位，不保证逐镜精确对齐；预览复用只在单期串行预览下验证。
+
+## 2026-12-18 深夜 · 第七轮桌面样包重建与实机烟雾
+
+起点 `ed5c2b5`（第六轮文档提交）。将 `git archive` 出的 1,293 文件源码快照（归档摘要 `e30f613f…`，临时快照提交 `0997c224…`）放在隔离根中，复用 vendor / 依赖 clone 与本机 Electron checksum 缓存，用 Node 24.22.3 执行 `npm run package:desktop -- --edition community --unsigned --dir`（`LWB_DESKTOP_BUILD_NUMBER=2026121804`，不预热 Remotion 浏览器）。第一次误用 PATH 中的 Node 22 启动后立即取消，未留下产物；换回 Node 24 重新构建成功。
+
+### 构建产物与指纹
+
+- `.tooling/lead/round7/build/LaoFuWorkbench.app`：`0.1.9-test.2026121804`，`build.json.id=7d640a5c2db96c1fd0c78d60`，约 1.5G。
+- `build-fingerprint.json`：`pass=true`，848 个源码文件 `missing=0 / extra=0 / changed=0`（清单 SHA-256 `8db295d8…`）；`package.json`、`package-lock.json` 与快照逐字节一致；无随包符号链接。
+- 打包验收：`Packaged pack acceptance passed: disabled/enabled upgrade links, 7 load/unload/restore lifecycle(s), 7 host imports, browser graph and persistent account.`
+- `codesign --verify --deep --strict` 通过（ad-hoc unsigned，未公证）。构建过程对原 worktree/vendor/既有种子输出只读；快照完成后清理。证据：`round7/build.log`、`round7/build-result.md`、`round7/build-fingerprint.json`。
+
+### 种子入口
+
+`.tooling/artifacts/community/mac-arm64/mac-arm64/LaoFuWorkbench.app` 已用 `ditto` 从本轮构建替换，`build.json` 现为 `0.1.9-test.2026121804`；旧 `0.1.9-test.2026121802` 备份在 `.tooling/lead/seed2-backup-2026121802/`。`scripts/工作室种子试用.command` 未改路径。检查时 `~/Library/Application Support/LaoFuWorkbench-Studio-Seed` 不存在，因此没有读/写/迁移任何旧种子数据。未运行种子启动器本身（它使用持久数据根）。
+
+### 实机烟雾（打包应用 + CDP）
+
+`round7/desktopqa/`：独立临时 `HOME`、`LWB_PRODUCT_HOME`、`--user-data-dir`、临时端口、拒绝代理与 host-resolver 规则；`NODE_OPTIONS` 的 envguard 在首启与新进程都写出 `guard.loaded`；只操作本轮 pid（79763 → 80025），未碰既有实例（92622）。经 CDP 连接真实打包窗口（`dsh-app://app/`）：
+
+- `smoke.py` **9/9 通过**（23:00:03 启动、23:00:17 进入工作室，约 14 秒）：空白工作室显示“今天想做什么”；`textarea[aria-label="工作室指令"]` 输入“桌面复验 · 晨间咖啡…”→「继续」→“这条想法已保存为作品”→`product-home/studio/index.json` 有 1 条作品且标题一致→刷新后仍可见→可打开“场景能力包”目录；无 pageerror。截图 `desktop-01`…`desktop-03`。
+- `restart.py` 只停本轮实例并用同一组临时目录重启；重启后应用恢复上次停留的“场景能力包”页（不是默认回工作室）。`smoke_after.py` 经左侧“工作室”返回，**3/3 通过**：上次页恢复、作品仍在、仍是 `dsh-app://`。截图 `desktop-04`。截图与结果：`smoke-result.json`、`smoke-after-result.json`。
+- 隔离：`proxy-attempts.log` 只有本地就绪连接；无模型、上传、身份探测或发布。测试实例和代理已停止。
+
+### 未验
+
+系统原生文件/目录选择器、完整生产链路、中断恢复、窄屏与键盘操作、两次并行渲染波动、人工用时对照在本轮桌面烟雾中未覆盖；`restart.py` 自带的旧标题等待因应用恢复到能力包页而超时（是测试断言过时，重连后经导航验证通过，未改产品）。真实长录屏、真实在线配音、真实投稿与付费仍未验证。
