@@ -17,7 +17,7 @@ const video = page('VideoPreviewPageV2', '\n    function PublishPageV4(')
 const publish = page('PublishPageV4', '\n    async function apply(')
 
 test('the script page follows the manuscript or writing target selected on the page', () => {
-  assert.match(script, /function ScriptPage\(\{ packId, openConversation, openPackMenu, studioItem, openStudio, onWorkItemChange \}\)/u)
+  assert.match(script, /function ScriptPage\(\{ packId, openConversation, openPackMenu, studioItem, openStudio, onWorkItemChange, leaveGuard \}\)/u)
   assert.match(script, /const workProjectId = openProject \|\| form\.targetId \|\| null/u)
   assert.match(script, /title: workTitle, status: workStatus/u)
   assert.match(script, /\[onWorkItemChange, workProjectId, workTitle, workStatus\]/u, 'switching the manuscript re-reports the work')

@@ -2461,6 +2461,30 @@ window.__ModuleLoader__.load({
     function scriptDiffNode(parts) {
       return h('div', { className: 'sv-sc-diff' }, parts.map((part, index) => h('span', { key: index, className: `sv-sc-diff-${part.type}` }, part.text)));
     }
+    /**
+     * The host's question when leaving the script editor with unsaved edits.
+     * Only the text in the editor counts: a saved script revision and its
+     * downstream artifacts stay where they are, as do applied changes.
+     */
+    function scriptLeaveGuardNotice(state = {}) {
+      const { dirty = false, title = '' } = state || {};
+      if (!dirty) return null;
+      const name = String(title || '').trim();
+      return {
+        title: '写稿编辑器里还有没保存的修改',
+        detail: (name ? `「${name}」的` : '当前稿件的') +
+          '正文还没有保存；离开会丢掉编辑框里的新文字。已经保存的稿件版本和下游产物会保留。',
+        hint: '想保留这些文字，请先选择「继续编辑」，点「保存」后再离开。',
+        keepLabel: '继续编辑',
+        leaveLabel: '放弃未保存的修改并离开',
+      };
+    }
+
+    /** Register with the host's leave guard and follow the latest page state. */
+    function attachScriptLeaveGuard(leaveGuard, stateRef) {
+      if (!leaveGuard || typeof leaveGuard.register !== 'function' || !stateRef) return () => {};
+      return leaveGuard.register(() => scriptLeaveGuardNotice(stateRef.current || {}));
+    }
     // --- 写稿页保存前差异与影响结束 ---
     function originalityLabel(risk) { return risk === 'high' ? '高' : risk === 'medium' ? '中' : '低'; }
 
@@ -2473,7 +2497,7 @@ window.__ModuleLoader__.load({
      * when its topic is confirmed, and rebinding here would rewrite the topic
      * artifact and destroy the script plus every downstream stage.
      */
-    function ScriptPage({ packId, openConversation, openPackMenu, studioItem, openStudio, onWorkItemChange }) {
+    function ScriptPage({ packId, openConversation, openPackMenu, studioItem, openStudio, onWorkItemChange, leaveGuard }) {
       const { projects, refresh, error, setError } = useProjects(packId);
       const [topics, setTopics] = React.useState([]);
       const [accountLibrary, setAccountLibrary] = React.useState({ accounts: [], defaultAccountId: null });
@@ -2497,6 +2521,7 @@ window.__ModuleLoader__.load({
       const [versionView, setVersionView] = React.useState(null);
       const [undoBusy, setUndoBusy] = React.useState(false);
       const loadedScriptRef = React.useRef({ id: null, saved: '' });
+      const scriptLeaveRef = React.useRef({ dirty: false, title: '' });
       const compareTokenRef = React.useRef(0);
       const [report, setReport] = React.useState(null);
       const [reportBody, setReportBody] = React.useState('');
@@ -2617,6 +2642,7 @@ window.__ModuleLoader__.load({
       const hasSavedScript = Boolean(savedScript.trim());
       const approvalCurrent = Boolean(detail?.scriptApproval?.current);
       const dirty = Boolean(detail) && body !== savedScript;
+      scriptLeaveRef.current = { dirty, title: detail?.title || '' };
       React.useEffect(() => {
         const projectId = detail?.id || null;
         const saved = stageData(detail, 'script')?.body || '';
@@ -2650,6 +2676,17 @@ window.__ModuleLoader__.load({
         node.style.height = 'auto';
         node.style.height = `${node.scrollHeight}px`;
       }, [body, drawerMode]);
+      React.useEffect(() => attachScriptLeaveGuard(leaveGuard, scriptLeaveRef), [leaveGuard]);
+      React.useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const warn = (event) => {
+          if (!scriptLeaveRef.current?.dirty) return;
+          event.preventDefault();
+          event.returnValue = '';
+        };
+        window.addEventListener('beforeunload', warn);
+        return () => window.removeEventListener('beforeunload', warn);
+      }, []);
 
       if (!packId) return h(NeedPack, { openConversation });
 
