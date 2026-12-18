@@ -3,6 +3,7 @@ import { planProject } from './engine/project.mjs'
 import { randomUUID } from 'node:crypto'
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
+import { writeAtomic } from '../../pack-sdk/store.mjs'
 import {
   AssetError, MEDIA_EXT, aliasForPath, decodeBase64Strict,
 } from './engine/assets.mjs'
@@ -19,7 +20,28 @@ import {
 } from './engine/semantic.mjs'
 import { askSemanticSelector } from './engine/semantic-agent.mjs'
 import { assertNumbersSourced } from './engine/numbers.mjs'
-import { synthesizeVoiceover } from './engine/tts.mjs'
+import { synthesizeVoiceover, TTS_MODEL } from './engine/tts.mjs'
+import {
+  DEFAULT_VOICE,
+  VOICE_ACTIONS,
+  VoiceApprovalError,
+  accountUserId,
+  assertQuoteUsable,
+  claimQuote,
+  clearVoiceWords,
+  finishVoiceQuote,
+  knownMinimumPoints,
+  knownPointsBalance,
+  makeVoiceQuote,
+  normalizeVoiceSettings,
+  publicVoiceQuote,
+  readVoiceFingerprints,
+  readVoiceQuote,
+  voiceBindings,
+  voiceMismatch,
+  withVoiceApproval,
+  writeVoiceQuote,
+} from './engine/voice-approval.mjs'
 import { validateStoryboard } from './engine/storyboard.mjs'
 import { makePreview, renderEpisode } from './engine/render.mjs'
 import { verifyFinal } from './engine/verify.mjs'
@@ -51,6 +73,22 @@ const MAX_VOICE_BYTES = 20 * 1024 * 1024
 const MAX_PREVIEW_BYTES = 80 * 1024 * 1024
 const MAX_EDIT_CLIP_BYTES = 80 * 1024 * 1024
 const UPLOAD_ID = /^[a-f0-9-]{36}$/iu
+
+function normalizeVoiceAction(value) {
+  const action = String(value ?? 'preview')
+  if (!Object.hasOwn(VOICE_ACTIONS, action)) {
+    throw new AssetError('未知的配音操作。', 'VOICE_ACTION')
+  }
+  return action
+}
+
+/** Exactly the sentences one confirmed action will send to LWB. */
+function rowsForVoiceAction(plan, action, fingerprints) {
+  if (action === 'preview') return plan.rows.slice(0, 1)
+  if (action === 'full') return [...plan.rows]
+  const present = new Set(fingerprints.filter((entry) => entry.sha256).map((entry) => entry.stableId))
+  return plan.rows.filter((row) => !present.has(row.stableId))
+}
 
 
 /**
@@ -855,11 +893,14 @@ export class ReviewFilmGateway extends LwbPackGateway {
   voiceAccount() {
     return this.scope.request(async () => {
       const status = await this.scope.account.status('tts')
+      const points = await this.voicePoints()
       return {
         authenticated: Boolean(status?.authenticated),
         configured: Boolean(status?.configured),
+        accountBound: Boolean(status?.authenticated && accountUserId(status?.userId)),
         reason: status?.reason ?? null,
-        points: null,
+        points,
+        minimumPoints: knownMinimumPoints(status?.minimumPoints),
       }
     })
   }
@@ -1055,28 +1096,335 @@ export class ReviewFilmGateway extends LwbPackGateway {
     })
   }
 
+  /** Read-only range preview persisted as a short-lived, single-use consent. */
+  voiceQuote(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      // A live run may still be using its claimed quote (a run can outlast the
+      // 3-minute window). Do not overwrite the approval file underneath it.
+      if (this.runs.active(id)) {
+        throw new AssetError('这一期已经有任务在跑；请等任务结束后再查看或确认配音范围。', 'RUN_BUSY')
+      }
+      const action = normalizeVoiceAction(request?.action)
+      const project = await this.store.readProject(id)
+      const plan = planProject(project)
+      if (!plan.rows.length) throw new AssetError('还没有句子，先保存口播稿。', 'TTS_INPUT')
+      const fingerprints = await readVoiceFingerprints(project.dir, plan.rows)
+      const rows = rowsForVoiceAction(plan, action, fingerprints)
+      if (rows.length === 0) {
+        return { action, needed: false, quote: null }
+      }
+      const status = await this.scope.account.status('tts')
+      const balance = await this.voicePoints()
+      const model = this.voiceModel()
+      const voice = normalizeVoiceSettings(DEFAULT_VOICE)
+      const userId = status?.authenticated ? accountUserId(status.userId) : null
+      const route = { provider: 'lwb', service: 'tts', model, userId }
+      const quote = makeVoiceQuote({
+        project: project.episode,
+        action,
+        rows,
+        allRows: plan.rows,
+        fingerprints,
+        model,
+        voice,
+        route,
+        service: status ?? {},
+        balance,
+      })
+      // A quote is only a read-only range until it is claimed. Do not replace
+      // one that a run is already using: the claim's file identity is how a
+      // failed run and the UI agree on what happened.
+      await withVoiceApproval(project.dir, async () => {
+        const existing = await readVoiceQuote(project.dir)
+        if (existing?.status === 'claimed' && Date.parse(existing.expiresAt) > Date.now()) {
+          throw new VoiceApprovalError(
+            '这次配音确认正在使用，暂时不能重新报价；请等任务结束或确认过期后再试。',
+            'VOICE_APPROVAL_BUSY',
+          )
+        }
+        await writeVoiceQuote(project.dir, quote)
+      })
+      return { action, needed: true, quote: publicVoiceQuote(quote) }
+    })
+  }
+
+  /** The model this pack will use for LWB voice; bound into every confirmation. */
+  voiceModel() {
+    return process.env.LWB_REVIEW_FILM_TTS_MODEL?.trim() || TTS_MODEL
+  }
+
+  async voicePoints() {
+    if (typeof this.scope.account?.points !== 'function') return null
+    try {
+      return knownPointsBalance(await this.scope.account.points())
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Claim the displayed quote once. Everything the quote binds is re-read here:
+   * the episode revision, exact sentences, route/model, account identity and
+   * each existing WAV. A concurrent or repeated claim loses before any call.
+   */
+  async voiceClaimFor(id, action, input = {}) {
+    const initial = await this.store.readProject(id)
+    if (!planProject(initial).rows.length) throw new AssetError('还没有句子，先保存口播稿。', 'TTS_INPUT')
+    return withVoiceApproval(initial.dir, async () => {
+      const project = await this.store.readProject(id)
+      const plan = planProject(project)
+      if (!plan.rows.length) throw new AssetError('还没有句子，先保存口播稿。', 'TTS_INPUT')
+      const fingerprints = await readVoiceFingerprints(project.dir, plan.rows)
+      const rows = rowsForVoiceAction(plan, action, fingerprints)
+      // A fill quote is unnecessary once every sentence is voiced; the caller
+      // then continues fully locally.
+      if (rows.length === 0 && action === 'fill') return null
+      if (rows.length === 0) throw new AssetError('没有需要提交的句子。', 'VOICE_INPUT')
+      const status = await this.scope.account.status('tts')
+      const model = this.voiceModel()
+      const voice = normalizeVoiceSettings(DEFAULT_VOICE)
+      const userId = status?.authenticated ? accountUserId(status.userId) : null
+      const route = { provider: 'lwb', service: 'tts', model, userId }
+      const quote = await readVoiceQuote(project.dir)
+      assertQuoteUsable(quote, {
+        quoteId: input?.quoteId,
+        expectedRevision: input?.expectedRevision,
+        now: Date.now(),
+      })
+      if (quote.action !== action) {
+        throw new VoiceApprovalError(
+          `这次确认是「${VOICE_ACTIONS[quote.action]?.label ?? quote.action}」，不是当前操作；请重新确认。`,
+          'VOICE_APPROVAL_ACTION',
+        )
+      }
+      if (quote.blocked) throw new VoiceApprovalError(quote.blockReason || '当前不能使用 LWB 配音。', 'VOICE_APPROVAL_BLOCKED')
+      if (quote.route?.provider !== 'lwb' || quote.route?.service !== 'tts') {
+        throw new VoiceApprovalError('这次确认的配音服务路由无效；请重新查看范围后再确认。', 'VOICE_APPROVAL_ROUTE')
+      }
+      const mismatch = voiceMismatch(quote, voiceBindings({
+        project: project.episode,
+        action,
+        rows,
+        fingerprints,
+        model,
+        voice,
+        route,
+      }))
+      if (mismatch) throw new VoiceApprovalError(mismatch, 'VOICE_APPROVAL_STALE')
+      if (!status?.authenticated) throw new AssetError(status?.reason || '请先登录 LWB 账号。', 'TTS_ACCOUNT')
+      if (!userId) {
+        throw new AssetError(
+          '无法确认当前登录的 LWB 账号身份，不能开配音服务；请重新登录并重新确认，或逐句上传本地 WAV。',
+          'VOICE_ACCOUNT',
+        )
+      }
+      if (!status?.configured) throw new AssetError(status?.reason || 'LWB 配音服务暂不可用。', 'TTS_UNAVAILABLE')
+      // The quote may have been shown while the balance was healthy. Re-read
+      // the real points field at confirmation; a null/empty field stays unknown
+      // and does not by itself block, but a known zero or sub-minimum balance
+      // is refused here, not only in the card.
+      const balance = await this.voicePoints()
+      const minimum = knownMinimumPoints(status.minimumPoints)
+      if (Number.isFinite(balance) && balance <= 0) {
+        throw new VoiceApprovalError(
+          'LWB 积分余额已不足，不能提交配音；请先充值，或改为逐句上传本地 WAV。',
+          'VOICE_APPROVAL_BALANCE',
+        )
+      }
+      if (Number.isFinite(balance) && minimum !== null && balance < minimum) {
+        throw new VoiceApprovalError(
+          `LWB 积分不足：当前 ${balance}，配音服务至少需要 ${minimum}。请先充值，或改为逐句上传本地 WAV。`,
+          'VOICE_APPROVAL_BALANCE',
+        )
+      }
+      // Status, identity and points reads take time; the confirmation must
+      // still be inside its 3-minute window and unused when it is claimed.
+      assertQuoteUsable(quote, {
+        quoteId: input?.quoteId,
+        expectedRevision: input?.expectedRevision,
+        now: Date.now(),
+      })
+      claimQuote(quote)
+      await writeVoiceQuote(project.dir, quote)
+      return { quote, dir: project.dir, project, plan, rows, fingerprints, status }
+    })
+  }
+
+  /**
+   * Open the TTS service only after re-checking the account the quote bound.
+   * ATS `openService` also takes that user id, so a switched session cannot
+   * spend from a different account even if the status call raced.
+   */
+  async voiceServiceFor(claim) {
+    if (!claim?.quote || claim.quote.status !== 'claimed') {
+      throw new AssetError('这次配音没有已确认的一次性范围，已停止。请重新查看范围并确认。', 'VOICE_APPROVAL_REQUIRED')
+    }
+    const bound = accountUserId(claim.quote.route?.userId)
+    if (!bound) {
+      throw new AssetError(
+        '这次配音没有绑定可信的 LWB 账号身份，不能开配音服务；请重新登录并确认范围，或逐句上传本地 WAV。',
+        'VOICE_ACCOUNT',
+      )
+    }
+    if (claim.quote.route?.provider !== 'lwb' || claim.quote.route?.service !== 'tts') {
+      throw new AssetError('这次确认的配音服务路由无效，已停止；请重新确认。', 'VOICE_APPROVAL_ROUTE')
+    }
+    const model = this.voiceModel()
+    if (claim.quote.route?.model !== model) {
+      throw new AssetError(
+        `配音模型已从 ${claim.quote.route?.model || '未知'} 变为 ${model}，原确认不再适用；请重新确认。`,
+        'VOICE_APPROVAL_STALE',
+      )
+    }
+    const status = await this.scope.account.status('tts')
+    if (!status?.authenticated) throw new AssetError(status?.reason || '请先登录 LWB 账号。', 'TTS_ACCOUNT')
+    if (!status?.configured) throw new AssetError(status?.reason || 'LWB 配音服务暂不可用。', 'TTS_UNAVAILABLE')
+    const current = accountUserId(status.userId)
+    if (!current) {
+      throw new AssetError(
+        '无法确认当前登录的 LWB 账号身份，不能开配音服务；请重新登录并确认。',
+        'VOICE_ACCOUNT',
+      )
+    }
+    if (current !== bound) {
+      throw new AssetError('登录的 LWB 账号已变化，原配音确认不再适用；请重新确认。', 'VOICE_ACCOUNT_CHANGED')
+    }
+    const balance = await this.voicePoints()
+    const minimum = knownMinimumPoints(status.minimumPoints)
+    if (Number.isFinite(balance) && (balance <= 0 || (minimum !== null && balance < minimum))) {
+      throw new AssetError(
+        'LWB 积分余额已不足，不能提交配音；请先充值后再重新确认。',
+        'VOICE_APPROVAL_BALANCE',
+      )
+    }
+    const service = await this.scope.account.open('tts', { userId: bound })
+    if (accountUserId(service?.userId) !== bound) {
+      throw new AssetError('配音服务打开的账号与确认不一致，已停止；请重新登录并确认。', 'VOICE_ACCOUNT_CHANGED')
+    }
+    return service
+  }
+
+  /**
+   * Re-check one sentence immediately before submission and before it lands in
+   * the episode. A manual upload after the quote makes both checks refuse; a
+   * later recording is never overwritten by a stale synthesis.
+   */
+  voiceGuardFor(claim) {
+    return async ({ row }) => {
+      let record
+      try {
+        record = JSON.parse(await readFile(join(claim.dir, 'episode.json'), 'utf8'))
+      } catch {
+        throw new Error('无法读取作品版本，配音已停止；请重新确认。')
+      }
+      if (Number(record.revision) !== Number(claim.quote.project.revision)) {
+        throw new Error(`作品在配音期间已更新到 r${record.revision}，本次配音已停止；请重新确认。`)
+      }
+      const [fingerprint] = await readVoiceFingerprints(claim.dir, [row])
+      const expected = claim.quote.bindings?.existing?.find((entry) => entry.stableId === row.stableId)?.sha256 ?? null
+      if (claim.quote.action === 'fill') {
+        if (fingerprint.sha256) {
+          throw new Error(`第 ${row.index} 句在确认后已有新录音，已保留它；请重新查看范围后再补配。`)
+        }
+      } else if (fingerprint.sha256 !== expected) {
+        throw new Error(`第 ${row.index} 句的已有声音在确认后发生变化，已停止以免覆盖；请重新确认。`)
+      }
+    }
+  }
+
+  /**
+   * Copy staged audio into the episode only after every guard passes. On a
+   * failure it restores what this run replaced, unless a newer manual upload
+   * has already taken the sentence over.
+   */
+  async commitProjectVoice(claim, stagedDir, signal) {
+    // The same queue as saveVoice/removeVoice: a manual WAV that lands during
+    // the final guards either makes the guards refuse or wins afterwards. It
+    // can never be half-overwritten by a stale synthesis.
+    return this.store.writes.run('review-film:store', async () => {
+      signal?.throwIfAborted?.()
+      const backupDir = join(stagedDir, '.backup')
+      await mkdir(backupDir, { recursive: true, mode: 0o700 })
+      const written = []
+      try {
+        for (const row of claim.rows) {
+          signal?.throwIfAborted?.()
+          const target = join(claim.dir, 'voice', `${row.stableId}.wav`)
+          await this.voiceGuardFor(claim)({ row, target })
+          const staged = await readFile(join(stagedDir, `${row.stableId}.wav`))
+          let previous = null
+          try {
+            previous = await readFile(target)
+          } catch (error) {
+            if (error?.code !== 'ENOENT') throw error
+          }
+          if (previous) await writeFile(join(backupDir, `${row.stableId}.wav`), previous, { mode: 0o600 })
+          if (claim.quote.action === 'fill') {
+            try {
+              await writeFile(target, staged, { mode: 0o600, flag: 'wx' })
+            } catch (error) {
+              if (error?.code === 'EEXIST') {
+                throw new Error(`第 ${row.index} 句在配音期间已有新录音，已保留现有配音；请重新确认。`)
+              }
+              throw error
+            }
+          } else {
+            await writeAtomic(target, staged)
+          }
+          written.push({ row, target, staged, hadPrevious: Boolean(previous) })
+        }
+        await clearVoiceWords(claim.dir, claim.rows.map((row) => row.stableId))
+        return written
+      } catch (error) {
+        for (const item of written.reverse()) {
+          try {
+            const current = await readFile(item.target)
+            if (!current.equals(item.staged)) continue
+            const previous = await readFile(join(backupDir, `${item.row.stableId}.wav`)).catch(() => null)
+            if (previous) await writeAtomic(item.target, previous)
+            else await rm(item.target, { force: true })
+          } catch { /* a competing manual upload wins */ }
+        }
+        throw error
+      }
+    })
+  }
+
   /** Synthesize the first sentence only: a cheap way to verify login and billing. */
   testVoice(request) {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
-      const project = await this.store.readProject(request?.id)
-      const plan = planProject(project)
-      if (!plan.rows.length) throw new AssetError('还没有句子，先保存口播稿。', 'TTS_INPUT')
-      const service = await this.ttsService()
-      const dir = join(project.dir, 'voice', '.smoke')
-      const row = plan.rows[0]
+      const id = request?.id
+      if (this.runs.active(id)) throw new AssetError('这一期已经有任务在跑。', 'RUN_BUSY')
+      const project = await this.store.readProject(id)
+      if (!planProject(project).rows.length) throw new AssetError('还没有句子，先保存口播稿。', 'TTS_INPUT')
+      const claim = await this.voiceClaimFor(id, 'preview', {
+        quoteId: request?.quoteId,
+        expectedRevision: request?.expectedRevision,
+      })
+      const service = await this.voiceServiceFor(claim)
+      const row = claim.rows[0]
+      const dir = join(claim.dir, 'voice', '.smoke')
       const result = await synthesizeVoiceover({
         service,
         fetchImpl: this.scope.fetch,
         rows: [row],
-        voice: { source: 'system', rate: 1, volume: 1, pitch: 1 },
+        voice: claim.quote.voice,
+        model: claim.quote.route.model,
         voiceDir: dir,
-        cacheDir: join(project.dir, 'voice', 'tts'),
+        cacheDir: join(claim.dir, 'voice', 'tts'),
         signal: this.scope.signal,
         pollMs: 1000,
       })
       if (result.errors.length > 0) throw new AssetError(result.errors[0].message, 'TTS_FAILED')
+      const after = await this.store.readProject(id)
+      if (planProject(after).rows[0]?.text !== row.text) {
+        throw new AssetError('这一句在试听期间已改动，试听结果已作废；请重新确认。', 'VOICE_APPROVAL_STALE')
+      }
       const bytes = await readFile(join(dir, `${row.stableId}.wav`))
+      await finishVoiceQuote(claim.dir, claim.quote.id, 'consumed')
       return {
         stableId: row.stableId,
         text: row.sub,
@@ -1092,32 +1440,50 @@ export class ReviewFilmGateway extends LwbPackGateway {
       this.store.assertWorkspace(context)
       const id = request?.id
       if (this.runs.active(id)) throw new AssetError('这一期已经有任务在跑。', 'RUN_BUSY')
-      return this.runs.start('voice', id, ({ signal, progress }) => this.synthesizeProject(id, { signal, progress }))
+      const claim = await this.voiceClaimFor(id, 'full', {
+        quoteId: request?.quoteId,
+        expectedRevision: request?.expectedRevision,
+      })
+      return this.runs.start('voice', id, ({ signal, progress }) => this.synthesizeProject(id, { signal, progress, claim }))
     })
   }
 
-  /** One click after the storyboard is approved: voice (if missing) then cut. */
+  /**
+   * One click after the storyboard is approved: voice (if missing) then cut.
+   * Complete voice is entirely local. Missing voice sends only those sentences
+   * and only after the one-shot consent that named exactly that range.
+   */
   continueProduction(request) {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
       const id = request?.id
       if (this.runs.active(id)) throw new AssetError('这一期已经有任务在跑。', 'RUN_BUSY')
-      return this.runs.start('production', id, async ({ signal, progress }) => {
-        const project = await this.store.readProject(id)
-        const plan = planProject(project)
-        if (!plan.shots.length) throw new AssetError('分镜还没有确认。', 'PRODUCTION_NO_STORYBOARD')
-        assertNumbersSourced(plan)
-        let missing = 0
-        for (const row of plan.rows) {
-          const present = await stat(join(project.dir, 'voice', `${row.stableId}.wav`)).then(() => true, () => false)
-          if (!present) missing += 1
+      const project = await this.store.readProject(id)
+      const plan = planProject(project)
+      if (!plan.shots.length) throw new AssetError('分镜还没有确认。', 'PRODUCTION_NO_STORYBOARD')
+      assertNumbersSourced(plan)
+      const fingerprints = await readVoiceFingerprints(project.dir, plan.rows)
+      const missing = rowsForVoiceAction(plan, 'fill', fingerprints)
+      const localProduction = () => this.runs.start('production', id, async ({ signal, progress }) => {
+        const current = await this.store.readProject(id)
+        const currentPlan = planProject(current)
+        const currentMissing = rowsForVoiceAction(currentPlan, 'fill', await readVoiceFingerprints(current.dir, currentPlan.rows))
+        if (currentMissing.length > 0) {
+          throw new AssetError(`还有 ${currentMissing.length} 句没有配音，未开始出片；请先在声音页补齐。`, 'VOICE_MISSING')
         }
-        if (missing > 0) {
-          progress({ phase: 'voice', label: '生成配音', missing })
-          const voice = await this.synthesizeProject(id, { signal, progress })
-          if (voice.errors.length > 0) {
-            throw new AssetError(`还有 ${voice.errors.length} 句配音失败：${voice.errors[0].message}`, 'VOICE_FAILED')
-          }
+        return this.produceProject(id, { signal, progress })
+      })
+      if (missing.length === 0) return localProduction()
+      const claim = await this.voiceClaimFor(id, 'fill', {
+        quoteId: request?.quoteId,
+        expectedRevision: request?.expectedRevision,
+      })
+      if (!claim) return localProduction()
+      return this.runs.start('production', id, async ({ signal, progress }) => {
+        progress({ phase: 'voice', label: '生成缺失配音', missing: claim.rows.length })
+        const voice = await this.synthesizeProject(id, { signal, progress, claim })
+        if (voice.errors.length > 0) {
+          throw new AssetError(`还有 ${voice.errors.length} 句配音失败：${voice.errors[0].message}`, 'VOICE_FAILED')
         }
         return this.produceProject(id, { signal, progress })
       })
@@ -1133,40 +1499,77 @@ export class ReviewFilmGateway extends LwbPackGateway {
     })
   }
 
-  async ttsService() {
-    const status = await this.scope.account.status('tts')
-    if (!status?.authenticated) throw new AssetError(status?.reason || '请先登录 LWB 账号。', 'TTS_ACCOUNT')
-    if (!status?.configured) throw new AssetError(status?.reason || 'LWB 配音服务暂不可用。', 'TTS_UNAVAILABLE')
-    return this.scope.account.open('tts')
-  }
-
-  async synthesizeProject(id, { signal, progress }) {
+  /**
+   * Synthesize only the rows named by a claimed quote. There is deliberately no
+   * default row set: a missing claim fails before any service call.
+   */
+  async synthesizeProject(id, { signal, progress, claim }) {
+    if (!claim?.quote || !claim.rows?.length) {
+      throw new AssetError('这次配音没有一次性确认，已停止。请重新查看范围并确认。', 'VOICE_APPROVAL_REQUIRED')
+    }
     const project = await this.store.readProject(id)
     const plan = planProject(project)
     if (!plan.shots.length) throw new AssetError('分镜还没有确认。', 'PRODUCTION_NO_STORYBOARD')
     assertNumbersSourced(plan)
-    const service = await this.ttsService()
-    progress({ phase: 'voice', label: '生成配音', done: 0, total: plan.rows.length })
-    const result = await synthesizeVoiceover({
-      service,
-      fetchImpl: this.scope.fetch,
-      rows: plan.rows,
-      voice: { source: 'system', rate: 1, volume: 1, pitch: 1 },
-      voiceDir: join(project.dir, 'voice'),
-      cacheDir: join(project.dir, 'voice', 'tts'),
-      signal,
-      onProgress: (update) => progress({ phase: 'voice', ...update }),
-    })
-    if (result.errors.length > 0) {
-      return { ...result, timeline: null }
+    const fingerprints = await readVoiceFingerprints(project.dir, plan.rows)
+    const rows = rowsForVoiceAction(plan, claim.quote.action, fingerprints)
+    const expectedIds = claim.rows.map((row) => row.stableId)
+    if (rows.length !== expectedIds.length || rows.some((row, index) => row.stableId !== expectedIds[index])) {
+      throw new AssetError('配音范围在确认后已变化，已停止；请重新查看范围并确认。', 'VOICE_APPROVAL_STALE')
     }
-    const timeline = await buildVoiceTimeline({
-      episodeDir: project.dir,
-      rows: plan.rows,
-      episode: project.episode,
-      signal,
-    })
-    return { ...result, timeline }
+    const mismatch = voiceMismatch(claim.quote, voiceBindings({
+      project: project.episode,
+      action: claim.quote.action,
+      rows,
+      fingerprints,
+      model: claim.quote.route.model,
+      voice: claim.quote.voice,
+      route: claim.quote.route,
+    }))
+    if (mismatch) throw new AssetError(mismatch, 'VOICE_APPROVAL_STALE')
+    const service = await this.voiceServiceFor(claim)
+    const stagedDir = join(project.dir, 'voice', '.pending', claim.quote.id)
+    await rm(stagedDir, { recursive: true, force: true })
+    progress({ phase: 'voice', label: '生成配音', done: 0, total: rows.length })
+    try {
+      const result = await synthesizeVoiceover({
+        service,
+        fetchImpl: this.scope.fetch,
+        rows,
+        voice: claim.quote.voice,
+        model: claim.quote.route.model,
+        voiceDir: stagedDir,
+        cacheDir: join(project.dir, 'voice', 'tts'),
+        signal,
+        onProgress: (update) => progress({ phase: 'voice', ...update }),
+        assertTarget: this.voiceGuardFor(claim),
+      })
+      if (result.errors.length > 0) return { ...result, timeline: null }
+      // The episode revision and the exact text read must still be the ones
+      // that were confirmed; otherwise the staged audio is discarded.
+      const after = await this.store.readProject(id)
+      const afterPlan = planProject(after)
+      if (Number(after.episode.revision) !== Number(claim.quote.project.revision)) {
+        throw new AssetError(`作品在配音期间已更新到 r${after.episode.revision}，本次配音已作废；请重新确认。`, 'VOICE_APPROVAL_STALE')
+      }
+      const afterById = new Map(afterPlan.rows.map((row) => [row.stableId, row]))
+      for (const row of claim.rows) {
+        if (afterById.get(row.stableId)?.text !== row.text) {
+          throw new AssetError('要朗读的文字在配音期间已变化，本次配音已作废；请重新确认。', 'VOICE_APPROVAL_STALE')
+        }
+      }
+      await this.commitProjectVoice(claim, stagedDir, signal)
+      const timeline = await buildVoiceTimeline({
+        episodeDir: project.dir,
+        rows: afterPlan.rows,
+        episode: after.episode,
+        signal,
+      })
+      await finishVoiceQuote(claim.dir, claim.quote.id, 'consumed')
+      return { ...result, timeline }
+    } finally {
+      await rm(stagedDir, { recursive: true, force: true }).catch(() => {})
+    }
   }
 
   async produceProject(id, { signal, progress }) {
@@ -1416,6 +1819,7 @@ const remotes = declareRemotes(ReviewFilmGateway.prototype, [
   'checkEnvironment',
   'voiceStatus',
   'voiceAccount',
+  'voiceQuote',
   'startDraft',
   'suggestStoryboard',
   'applyStoryboardSuggestion',

@@ -15,6 +15,7 @@ import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/
 import { join } from 'node:path'
 import { runCommand } from './scene-compiler.mjs'
 import { parseWav } from './timeline.mjs'
+import { VOICE_TEXT_LIMIT } from './voice-approval.mjs'
 
 export const TTS_PATH = '/api/v2/audio/speech'
 export const TTS_MODEL = 'qwen-audio-3.1-tts-plus'
@@ -48,6 +49,20 @@ function delay(milliseconds, signal) {
   })
 }
 
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return
+  throw signal.reason instanceof Error ? signal.reason : new TtsError('配音已取消。', 'TTS_ABORTED')
+}
+
+/**
+ * Only a structured 429 is a clear rate-limit rejection. Arbitrary error text
+ * that happens to contain "429" must not trigger a paid resubmission.
+ */
+function rateLimited(value) {
+  const codes = [value?.code, value?.status, value?.error?.code, value?.error?.status]
+  return codes.some((code) => code === 429 || code === '429')
+}
+
 function stringAt(value, paths) {
   for (const path of paths) {
     let current = value
@@ -63,7 +78,7 @@ export function serviceData(body, label) {
   if (body?.code === 'ok' && body.data && typeof body.data === 'object') return body.data
   if (body && typeof body === 'object' && body.code === undefined && body.success === undefined) return body
   const detail = body?.message || body?.error?.message || `${label}没有返回有效数据。`
-  throw new TtsError(String(detail), 'TTS_SERVICE')
+  throw new TtsError(String(detail), rateLimited(body) ? 'TTS_RATE_LIMIT' : 'TTS_SERVICE')
 }
 
 async function request(service, path, init, label) {
@@ -73,6 +88,7 @@ async function request(service, path, init, label) {
   } catch (error) {
     if (error instanceof TtsError) throw error
     const message = String(error?.message ?? error)
+    if (rateLimited(error)) throw new TtsError(`${label}被限流：${message}`, 'TTS_RATE_LIMIT')
     if (/abort|timeout/iu.test(message)) throw new TtsError(`${label}超时，请稍后重试。`, 'TTS_TIMEOUT')
     throw new TtsError(`${label}失败：${message}`, 'TTS_SERVICE')
   }
@@ -86,14 +102,17 @@ async function pace(gate, signal, gapMs) {
   if (at > now) await delay(at - now, signal)
 }
 
-async function submitTts({ service, body, signal, gate, gapMs, label }) {
+async function submitTts({ service, body, signal, gate, gapMs, label, assertTarget, row, target }) {
   for (let attempt = 1; attempt <= MAX_SUBMIT_ATTEMPTS; attempt += 1) {
     await pace(gate, signal, gapMs)
+    // The target may change while this line waits for its submission slot.
+    // These are the last checks before the paid POST, on every attempt.
+    throwIfAborted(signal)
+    await assertWritable(assertTarget, row, target)
     try {
       return await request(service, TTS_PATH, { method: 'POST', body: JSON.stringify(body), signal }, label)
     } catch (error) {
-      const limited = /rate limit|too many requests|429/iu.test(String(error?.message ?? error))
-      if (!limited || attempt === MAX_SUBMIT_ATTEMPTS) throw error
+      if (error?.code !== 'TTS_RATE_LIMIT' || attempt === MAX_SUBMIT_ATTEMPTS) throw error
       const seconds = Number(/retry after (\d+)/iu.exec(String(error.message))?.[1] ?? 15)
       gate.blockedUntil = Date.now() + (seconds + 1) * 1000
     }
@@ -146,7 +165,21 @@ async function convertToContract(source, destination, signal) {
   }
 }
 
-async function synthesizeOne({ service, fetchImpl, row, voice, model, cacheDir, voiceDir, signal, pollMs, gate, submitGapMs }) {
+async function assertWritable(assertTarget, row, target) {
+  if (!assertTarget) return
+  try {
+    await assertTarget({ row, target })
+  } catch (error) {
+    throw error instanceof TtsError
+      ? error
+      : new TtsError(String(error?.message ?? error), 'TTS_TARGET_CHANGED')
+  }
+}
+
+async function synthesizeOne({
+  service, fetchImpl, row, voice, model, cacheDir, voiceDir, signal, pollMs, gate, submitGapMs,
+  assertTarget, exclusiveTarget,
+}) {
   const key = cacheKey(row, voice, model)
   const cached = join(cacheDir, `${key}.wav`)
   const target = join(voiceDir, `${row.stableId}.wav`)
@@ -171,6 +204,7 @@ async function synthesizeOne({ service, fetchImpl, row, voice, model, cacheDir, 
     }
     const submitted = await submitTts({
       service, body, signal, gate, gapMs: submitGapMs, label: `第 ${row.index} 句配音提交`,
+      assertTarget, row, target,
     })
     const jobId = stringAt(submitted, [['jobId'], ['job_id'], ['task_id'], ['id']])
     if (!jobId) throw new TtsError('LWB 配音没有返回任务标识。', 'TTS_SUBMIT')
@@ -191,7 +225,23 @@ async function synthesizeOne({ service, fetchImpl, row, voice, model, cacheDir, 
     duration = parseWav(await readFile(cached)).frames / 24_000
   }
 
-  await copyFile(cached, target)
+  // The last check runs after the audio is ready, so a manual upload made while
+  // the job was pending still wins. `exclusiveTarget` then refuses to truncate
+  // an existing file at all when filling a missing sentence.
+  await assertWritable(assertTarget, row, target)
+  if (exclusiveTarget) {
+    const bytes = await readFile(cached)
+    try {
+      await writeFile(target, bytes, { mode: 0o600, flag: 'wx' })
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        throw new TtsError('这句在配音期间已经有新录音，已保留现有配音；请重新确认后再补配。', 'TTS_TARGET_CHANGED')
+      }
+      throw error
+    }
+  } else {
+    await copyFile(cached, target)
+  }
   return { stableId: row.stableId, file: `${row.stableId}.wav`, duration: Math.round(duration * 1000) / 1000 }
 }
 
@@ -202,9 +252,19 @@ async function synthesizeOne({ service, fetchImpl, row, voice, model, cacheDir, 
 export async function synthesizeVoiceover({
   service, fetchImpl = globalThis.fetch, rows, voice = {}, model = process.env.LWB_REVIEW_FILM_TTS_MODEL?.trim() || TTS_MODEL,
   voiceDir, cacheDir, signal, onProgress, concurrency = CONCURRENCY, pollMs = POLL_MS, submitGapMs = SUBMIT_GAP_MS,
+  assertTarget, exclusiveTarget = false,
 }) {
   if (!service?.request) throw new TtsError('LWB 配音服务不可用，请先登录 LWB 账号。', 'TTS_ACCOUNT')
   if (!Array.isArray(rows) || rows.length === 0) throw new TtsError('没有可配音的句子。', 'TTS_INPUT')
+  // The service rejects an over-limit request with a raw 400. Stop before any
+  // submission so a long sentence cannot half-spend a batch.
+  const tooLong = rows.find((row) => String(row?.text ?? '').length > VOICE_TEXT_LIMIT)
+  if (tooLong) {
+    throw new TtsError(
+      `第 ${tooLong.index ?? tooLong.stableId ?? '?'} 句有 ${String(tooLong.text).length} 字，超过 LWB 单次配音上限 ${VOICE_TEXT_LIMIT} 字；请先拆分或缩短这句。`,
+      'TTS_TEXT_LIMIT',
+    )
+  }
   await mkdir(voiceDir, { recursive: true, mode: 0o700 })
   await mkdir(cacheDir, { recursive: true, mode: 0o700 })
   const settings = { source: 'system', rate: 1, volume: 1, pitch: 1, ...voice }
@@ -219,7 +279,10 @@ export async function synthesizeVoiceover({
       signal?.throwIfAborted?.()
       const row = rows[index]
       try {
-        results[index] = await synthesizeOne({ service, fetchImpl, row, voice: settings, model, cacheDir, voiceDir, signal, pollMs, gate, submitGapMs })
+        results[index] = await synthesizeOne({
+          service, fetchImpl, row, voice: settings, model, cacheDir, voiceDir, signal, pollMs, gate, submitGapMs,
+          assertTarget, exclusiveTarget,
+        })
       } catch (error) {
         results[index] = {
           stableId: row.stableId,
