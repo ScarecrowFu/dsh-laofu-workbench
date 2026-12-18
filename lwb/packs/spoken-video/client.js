@@ -524,6 +524,27 @@ window.__ModuleLoader__.load({
       .sv-video-task-detail span { white-space:nowrap; }
       .sv-video-task .sv-video-stage { margin:0; padding:8px; border-radius:8px; }
       .sv-video-task .sv-video-stage video { max-height:360px; }
+      .sv-video-preview { display:grid; gap:9px; }
+      .sv-video-preview-meta { display:flex; flex-wrap:wrap; gap:4px 12px; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.5; }
+      .sv-video-clip-panel { display:grid; gap:9px; padding:11px; border:1px solid var(--lwb-line); border-radius:9px; background:var(--lwb-page); }
+      .sv-video-clip-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px 12px; }
+      .sv-video-clip-head strong { color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
+      .sv-video-clip-head span { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); }
+      .sv-video-clip-scope { margin:0; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); line-height:1.5; }
+      .sv-video-clip-bar { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+      .sv-video-clip-bar > span { flex:1 1 170px; color:var(--lwb-ink); font-size:var(--lwb-text-sm,13px); font-weight:700; }
+      .sv-video-clip-list { display:grid; gap:5px; max-height:280px; margin:0; padding:0; overflow:auto; list-style:none; }
+      .sv-video-clip-cue { display:grid; grid-template-columns:92px minmax(0,1fr); gap:9px; width:100%; padding:8px 9px; border:1px solid var(--lwb-line); border-radius:7px; color:var(--lwb-ink); background:var(--lwb-surface); cursor:pointer; font:inherit; text-align:left; }
+      .sv-video-clip-cue:hover { border-color:var(--sv-ok-line); }
+      .sv-video-clip-cue:disabled { opacity:.55; cursor:not-allowed; }
+      .sv-video-clip-cue[data-active="true"] { border-color:var(--sv-ok); background:var(--sv-ok-wash); }
+      .sv-video-clip-cue:focus-visible { outline:2px solid var(--sv-ok); outline-offset:1px; }
+      .sv-video-clip-time { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); font-variant-numeric:tabular-nums; }
+      .sv-video-clip-text { overflow:hidden; font-size:var(--lwb-text-sm,13px); line-height:1.5; text-overflow:ellipsis; }
+      .sv-video-manual { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) auto; gap:8px; align-items:end; }
+      .sv-video-manual label { display:grid; gap:4px; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); font-weight:700; }
+      .sv-video-clip-ended { margin:0; color:var(--sv-ok); font-size:var(--lwb-text-sm,13px); }
+      @media (max-width:560px) { .sv-video-manual { grid-template-columns:1fr; } .sv-video-clip-cue { grid-template-columns:1fr; gap:2px; } }
       .sv-video-progress { display:grid; gap:8px; padding:10px 11px; border:1px solid var(--lwb-line); border-radius:8px; background:var(--lwb-page); }
       .sv-video-progress-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px 12px; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.5; }
       .sv-video-progress-head strong { color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
@@ -3887,22 +3908,232 @@ window.__ModuleLoader__.load({
         ? h('audio', { controls: true, preload: 'metadata', src: audioUrl })
         : h('p', null, '正在加载音频…'));
     }
+    // A sentence preview keeps a little air before and after the cue, without
+    // walking into the middle of the neighbouring sentence.
+    const VIDEO_CLIP_CONTEXT_SECONDS = 0.8;
+    const SRT_CLOCK = /^(\d{2}):(\d{2}):(\d{2}),(\d{3})$/u;
+    function srtClockSeconds(value) {
+      const match = SRT_CLOCK.exec(String(value || '').trim());
+      if (!match) return null;
+      return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) + Number(match[4]) / 1000;
+    }
+    /** Parse a frozen task SRT into timeline windows; invalid blocks stay null. */
+    function subtitleCueWindows(srt) {
+      return String(srt || '').trim().split(/\n\s*\n/u).filter(Boolean).map((block) => {
+        const lines = block.split('\n');
+        const timeIndex = lines.findIndex((line) => line.includes('-->'));
+        if (timeIndex < 0) return null;
+        const [rawStart, rawEnd] = lines[timeIndex].split('-->').map((part) => part.trim());
+        const startSeconds = srtClockSeconds(rawStart);
+        const endSeconds = srtClockSeconds(rawEnd);
+        const text = lines.slice(timeIndex + 1).join('\n').trim();
+        if (startSeconds === null || endSeconds === null || endSeconds <= startSeconds || !text) return null;
+        return { startSeconds, endSeconds, time: lines[timeIndex].trim(), text };
+      });
+    }
+    /** Cue times are only trustworthy when they fit the rendered film's own duration. */
+    function videoSubtitleTimeline(srt, durationSeconds) {
+      if (typeof srt !== 'string' || !srt.trim()) return { cues: [], reliable: false, reason: 'missing' };
+      const cues = subtitleCueWindows(srt);
+      if (!cues.length || cues.some((cue) => !cue)) return { cues: [], reliable: false, reason: 'invalid' };
+      const ordered = cues.every((cue, index) => index === 0 || cue.startSeconds >= cues[index - 1].startSeconds);
+      if (!ordered) return { cues: [], reliable: false, reason: 'invalid' };
+      const duration = Number(durationSeconds);
+      if (!Number.isFinite(duration) || duration <= 0) return { cues, reliable: false, reason: 'duration' };
+      const first = cues[0];
+      // Every cue must be reachable in this film: a trailing cue that starts
+      // after the end would otherwise get a "window" ending before it starts,
+      // and an earlier overrun must not hide behind a later cue's end.
+      const latestStart = Math.max(...cues.map((cue) => cue.startSeconds));
+      const latestEnd = Math.max(...cues.map((cue) => cue.endSeconds));
+      if (first.startSeconds < 0 || latestStart >= duration || latestEnd > duration + 0.25) {
+        return { cues, reliable: false, reason: 'mismatch' };
+      }
+      return { cues, reliable: true, reason: null };
+    }
+    /**
+     * Only this task's frozen snapshot can locate a sentence in this task's cut.
+     * The project's current subtitle artifact may belong to a later recording.
+     */
+    function videoTaskSubtitleTimeline(task, durationSeconds) {
+      if (task?.input?.subtitleEnabled === false) return { cues: [], reliable: false, reason: 'disabled' };
+      const srt = task?.source?.subtitles?.srt;
+      if (typeof srt !== 'string' || !srt.trim()) return { cues: [], reliable: false, reason: 'missing' };
+      return videoSubtitleTimeline(srt, durationSeconds);
+    }
+    function videoClipWindow(cues, index, durationSeconds) {
+      const cue = cues?.[index];
+      const duration = Number(durationSeconds);
+      if (!cue || !Number.isFinite(duration) || duration <= 0) return null;
+      const previous = cues[index - 1] || null;
+      const next = cues[index + 1] || null;
+      const startFloor = previous ? Math.max(0, (previous.startSeconds + previous.endSeconds) / 2) : 0;
+      const endCeiling = next ? Math.min(duration, (next.startSeconds + next.endSeconds) / 2) : duration;
+      let start = Math.max(startFloor, cue.startSeconds - VIDEO_CLIP_CONTEXT_SECONDS);
+      start = Math.max(0, Math.min(start, cue.startSeconds, duration));
+      let end = Math.min(endCeiling, cue.endSeconds + VIDEO_CLIP_CONTEXT_SECONDS);
+      end = Math.max(end, Math.min(cue.endSeconds, duration));
+      end = Math.max(0, Math.min(end, duration));
+      return end > start ? { start, end } : null;
+    }
+    function videoManualWindow(startSeconds, endSeconds, durationSeconds) {
+      const duration = Number(durationSeconds);
+      const start = Number(startSeconds);
+      const end = Number(endSeconds);
+      if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(start) || !Number.isFinite(end)) return null;
+      const low = Math.max(0, Math.min(start, duration));
+      const high = Math.max(0, Math.min(end, duration));
+      return high - low >= 0.2 ? { start: low, end: high } : null;
+    }
+    function formatPreviewClock(value) {
+      const rounded = Math.round(Math.max(0, Number(value) || 0) * 10) / 10;
+      const whole = Math.floor(rounded);
+      const tenths = Math.round((rounded - whole) * 10) % 10;
+      return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}.${tenths}`;
+    }
+    function videoFallbackCopy(reason) {
+      if (reason === 'disabled') return '该任务创建时未启用字幕。可以播放全片，或按时间范围选取一段。';
+      if (reason === 'missing') return '该任务没有保存字幕快照，不能按句定位。可以播放全片，或按时间范围选取一段。';
+      if (reason === 'mismatch') return '任务字幕的时间与这条成片不一致，未按句定位，避免把估算当成准确镜头。请用全片或手动时间范围。';
+      if (reason === 'duration') return '尚未读到成片时长，暂时不能按句定位。可以播放全片，或手动填写时间范围。';
+      return '该任务没有可用的字幕时间。可以播放全片，或按时间范围选取一段。';
+    }
     function VideoTaskMediaPreview({ packId, task, stage, setError }) {
       const [mediaUrl, setMediaUrl] = React.useState(null);
+      const [loadedDuration, setLoadedDuration] = React.useState(0);
+      const [currentTime, setCurrentTime] = React.useState(0);
+      const [clip, setClip] = React.useState(null);
+      const [clipEnded, setClipEnded] = React.useState(false);
+      const [manualStart, setManualStart] = React.useState('0');
+      const [manualEnd, setManualEnd] = React.useState('');
+      const [manualError, setManualError] = React.useState(null);
+      const videoRef = React.useRef(null);
       React.useEffect(() => {
         let cancelled = false;
         setMediaUrl(null);
+        setLoadedDuration(0);
+        setCurrentTime(0);
+        setClip(null);
+        setClipEnded(false);
+        setManualStart('0');
+        setManualEnd('');
+        setManualError(null);
         void remote(packId, 'readVideoTaskMedia', { projectId: task.projectId, taskId: task.id, stage }).then((next) => {
           if (!cancelled) setMediaUrl(mediaDataUrl(next));
         }).catch((cause) => { if (!cancelled) setError(cause.message); });
         return () => { cancelled = true; };
       }, [packId, task.projectId, task.id, stage, setError]);
+      const duration = Math.max(0, Number(task.result?.video?.durationSeconds) || loadedDuration || 0);
+      // Hooks stay above the audio early return: a preview component never
+      // switches between audio and video stages, but the hook order must not
+      // depend on that assumption.
+      const timeline = React.useMemo(() => videoTaskSubtitleTimeline(task, duration), [task, duration]);
       if (stage === 'voiceover' || stage === 'bgm') return h('div', { className: 'sv-audio-player' }, mediaUrl
         ? h('audio', { controls: true, preload: 'metadata', src: mediaUrl })
         : h('p', null, stage === 'bgm' ? '正在加载任务 BGM…' : '正在加载任务配音…'));
-      return h('div', { className: 'sv-video-stage' }, mediaUrl
-        ? h('video', { controls: true, preload: 'metadata', src: mediaUrl })
-        : h('p', null, '正在加载成片预览…'));
+      const subtitleVersion = task.source?.subtitles?.revision;
+      const playWindow = (start, end, cueIndex = null) => {
+        setClip({ start, end, cueIndex });
+        setClipEnded(false);
+        const player = videoRef.current;
+        if (!player) return;
+        try { player.currentTime = start; } catch { /* metadata may still be loading */ }
+        const played = player.play();
+        if (played && typeof played.catch === 'function') played.catch(() => { /* the browser controls remain available */ });
+      };
+      const exitClip = () => {
+        setClip(null);
+        setClipEnded(false);
+        const player = videoRef.current;
+        if (!player) return;
+        const played = player.play();
+        if (played && typeof played.catch === 'function') played.catch(() => { /* the browser controls remain available */ });
+      };
+      const playManual = () => {
+        const window = videoManualWindow(Number(manualStart), manualEnd === '' ? duration : Number(manualEnd), duration);
+        if (!window) {
+          setManualError('请输入有效的起止时间：结束时间需大于开始时间，并落在成片时长内。');
+          return;
+        }
+        setManualError(null);
+        playWindow(window.start, window.end);
+      };
+      const onTimeUpdate = (event) => {
+        const player = event.currentTarget;
+        const time = Number(player.currentTime) || 0;
+        setCurrentTime(time);
+        if (clip && time >= clip.end - 0.05) {
+          player.pause();
+          setClipEnded(true);
+        } else if (clip && clipEnded && time < clip.end - 0.05) {
+          setClipEnded(false);
+        }
+      };
+      const onPreviewKeyDown = (event) => {
+        if (event.key !== 'Escape' || !clip) return;
+        event.preventDefault();
+        exitClip();
+      };
+      const activeCue = clip && clip.cueIndex !== null ? timeline.cues[clip.cueIndex] || null : null;
+      const clipLabel = clip ? `${formatPreviewClock(clip.start)}–${formatPreviewClock(clip.end)}` : '';
+      const cueList = timeline.reliable ? timeline.cues.map((cue, index) => {
+        const window = videoClipWindow(timeline.cues, index, duration);
+        if (!window) return null;
+        const active = clip?.cueIndex === index;
+        return h('li', { key: `${cue.startSeconds}-${index}` },
+          h('button', {
+            type: 'button',
+            className: 'sv-video-clip-cue',
+            'data-active': active ? 'true' : 'false',
+            'aria-pressed': active,
+            disabled: !mediaUrl,
+            title: `播放第 ${index + 1} 句，含前后衔接`,
+            onClick: () => playWindow(window.start, window.end, index),
+          },
+            h('span', { className: 'sv-video-clip-time' }, `${formatPreviewClock(window.start)}–${formatPreviewClock(window.end)}`),
+            h('span', { className: 'sv-video-clip-text' }, cue.text.replace(/\n/gu, ' ')),
+          ));
+      }) : null;
+      return h('div', { className: 'sv-video-preview', onKeyDown: onPreviewKeyDown },
+        h('div', { className: 'sv-video-stage' }, mediaUrl
+          ? h('video', {
+            ref: videoRef,
+            controls: true,
+            preload: 'metadata',
+            src: mediaUrl,
+            'aria-label': `成片预览 · ${task.projectTitle || '当前任务'}`,
+            onTimeUpdate,
+            onLoadedMetadata: (event) => setLoadedDuration(Number(event.currentTarget.duration) || 0),
+            onEnded: () => { if (clip) setClipEnded(true); },
+          })
+          : h('p', null, '正在加载成片预览…')),
+        h('div', { className: 'sv-video-preview-meta' },
+          h('span', null, `播放 ${formatPreviewClock(currentTime)} / ${duration ? formatPreviewClock(duration) : '—'}`),
+          h('span', null, `稿件版本 ${task.expectedRevision ?? '—'} · 字幕版本 ${subtitleVersion ?? (task.input?.subtitleEnabled === false ? '未启用' : '—')}`),
+        ),
+        clip ? h('div', { className: 'sv-video-clip-bar' },
+          h('span', { 'aria-live': 'polite' }, activeCue ? `第 ${clip.cueIndex + 1}/${timeline.cues.length} 句 · ${clipLabel}` : `自选区间 · ${clipLabel}`),
+          h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => playWindow(clip.start, clip.end, clip.cueIndex) }, clipEnded ? '重播片段' : '从头播放片段'),
+          h('button', { type: 'button', className: 'lwb-plain-button', onClick: exitClip }, '回到全片'),
+        ) : null,
+        clipEnded ? h('p', { className: 'sv-video-clip-ended', role: 'status' }, '片段已播完，可重播或回到全片。') : null,
+        h('div', { className: 'sv-video-clip-panel' },
+          h('div', { className: 'sv-video-clip-head' },
+            h('strong', null, '按字幕句预览'),
+            h('span', null, timeline.reliable ? `${timeline.cues.length} 句 · 前后各留约 ${VIDEO_CLIP_CONTEXT_SECONDS} 秒衔接` : '未按句定位'),
+          ),
+          h('p', { className: 'sv-video-clip-scope' }, '仅使用这条任务的成片和创建时冻结的字幕快照，不读取工程当前版本。'),
+          timeline.reliable ? h('ol', { className: 'sv-video-clip-list' }, cueList) : h(React.Fragment, null,
+            h('p', { className: 'sv-note' }, videoFallbackCopy(timeline.reason)),
+            h('div', { className: 'sv-video-manual' },
+              h('label', null, h('span', null, '开始（秒）'), h('input', { className: 'sv-input', type: 'number', min: '0', max: duration ? String(duration) : undefined, step: '0.1', value: manualStart, onChange: (event) => { setManualStart(event.target.value); setManualError(null); } })),
+              h('label', null, h('span', null, '结束（秒）'), h('input', { className: 'sv-input', type: 'number', min: '0', max: duration ? String(duration) : undefined, step: '0.1', value: manualEnd, placeholder: duration ? duration.toFixed(1) : '成片结束', onChange: (event) => { setManualEnd(event.target.value); setManualError(null); } })),
+              h('button', { type: 'button', className: 'lwb-plain-button', disabled: !mediaUrl || !duration, onClick: playManual }, '播放所选区间'),
+            ),
+            manualError ? h('p', { className: 'sv-error', role: 'alert' }, manualError) : null,
+          ),
+        ),
+      );
     }
     function LegacyAudioCaptionsPageV2({ packId, openConversation }) {
       const { projects, refresh, error, setError } = useProjects(packId);
