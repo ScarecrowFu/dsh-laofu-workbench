@@ -87,14 +87,21 @@ export function shotStart(row, shot) {
       position -= word.w.length
     }
   }
-  return round((time + Number(shot.off ?? 0)) * FPS) / FPS
+  const off = Number(shot.off ?? 0)
+  if (!Number.isFinite(off) || Math.abs(off) > 60) {
+    throw new SceneError('镜头偏移 off 需要 -60–60 秒', 'SCENE_OFFSET')
+  }
+  return round((time + off) * FPS) / FPS
 }
 
 /**
  * Build the chapter's annotation markup, GSAP calls and sound cue list.
  * `boxes` are the layout slots; `segments` are the window elements their ids.
+ *
+ * Exported for tests: number validation (delay, effect, decimals) is editorial
+ * input from the storyboard and must fail before anything is rendered.
  */
-function art(shot, index, startTime, endTime, boxes, segments, accent) {
+export function art(shot, index, startTime, endTime, boxes, segments, accent) {
   const tags = []
   const js = []
   const sounds = []
@@ -144,16 +151,43 @@ function art(shot, index, startTime, endTime, boxes, segments, accent) {
   if (shot.number !== undefined) {
     const value = String(shot.number)
     if (!/^\d{1,9}(?:\.\d+)?$/u.test(value)) throw new SceneError('number 需要正数', 'SCENE_NUMBER')
-    const [integer, , decimal = ''] = value.split('.')
-    const tag = element(
-      `<span class="odo"></span>${decimal ? `.${decimal}` : ''}<small> ${escapeHtml(shot.unit ?? '')}</small>`,
-      `left:96px;top:535px;font-size:${Math.min(200, Math.floor(1280 / value.length))}px;color:#fff`,
-      'slam',
-      'roll',
-      0.18,
-      'h1',
-    )
-    js.push(`K.odo("#${tag} .odo",${Number(integer)},${startTime + 0.18},${Math.min(0.7, (endTime - startTime) * 0.45)});`)
+    const delay = shot.numberDelay === undefined ? 0.18 : Number(shot.numberDelay)
+    if (!Number.isFinite(delay) || delay < 0 || delay > 30) {
+      throw new SceneError('numberDelay 需要 0–30 秒', 'SCENE_NUMBER_DELAY')
+    }
+    const effect = shot.numberEffect ?? 'roll'
+    if (effect !== 'roll' && effect !== 'pop') {
+      throw new SceneError('numberEffect 只能是 roll 或 pop', 'SCENE_NUMBER_EFFECT')
+    }
+    // A number that arrives with no room left is not a stylistic choice: the
+    // viewer never gets to read it. Block it before the frame is rendered.
+    const at = round(startTime + delay, 3)
+    if (!(endTime - at > 0.32)) {
+      throw new SceneError(
+        `数字出现太迟：镜头只剩 ${round(Math.max(0, endTime - at), 2)} 秒，至少需要 0.33 秒`,
+        'SCENE_NUMBER_LATE',
+      )
+    }
+    // `12.64` is integer 12 plus a literal `.64`; the old destructuring skipped
+    // the fractional part, so every decimal number rendered as a whole number.
+    const [integer, decimal = ''] = value.split('.')
+    const unit = escapeHtml(shot.unit ?? '')
+    const style = `left:96px;top:535px;font-size:${Math.min(200, Math.floor(1280 / value.length))}px;color:#fff`
+    if (effect === 'pop') {
+      // Direct final value, no odometer: the action says "the number is here".
+      element(escapeHtml(`${value}${unit ? ` ${shot.unit}` : ''}`), style, 'pop', 'pop', delay, 'h1')
+    } else {
+      const tag = element(
+        `<span class="odo"></span>${decimal ? `.${decimal}` : ''}<small> ${unit}</small>`,
+        style,
+        'slam',
+        'roll',
+        delay,
+        'h1',
+      )
+      const roll = Math.min(0.7, Math.max(0.12, (endTime - at) * 0.45))
+      js.push(`K.odo("#${tag} .odo",${Number(integer)},${at},${roll});`)
+    }
   }
 
   if (shot.bars) {
@@ -288,14 +322,21 @@ function engineVersion() {
 }
 
 /**
- * Compile one chapter. Returns `{name, id, frames, start, sounds, reused}`.
+ * Work out one chapter's timeline, shots, annotations and cache fingerprint
+ * without writing anything. The edit preview calls this to prove that an
+ * untouched chapter still hashes to the master already on disk; the production
+ * compiler calls it and then writes the result.
+ *
+ * The fingerprint intentionally includes chapter-relative rows, the rendered
+ * markup and every cut plan key. A previous chapter's length change moves this
+ * chapter's absolute start, but not these relative facts, so a real reuse is
+ * distinguishable from "we skipped the check".
  */
-export async function buildChapter({
-  episodeDir, index, rows, frames, shots, accent, cuts, assetInfo, signal,
+export async function planChapter({
+  episodeDir, index, rows, frames, shots, accent, cuts, assetInfo,
 }) {
   const name = `h${index}`
-  const work = join(episodeDir, 'build', name)
-  const film = join(work, 'film')
+  if (!rows.length) throw new SceneError(`${name} 没有口播`, 'SCENE_LINE')
   if (!shots.length || shots[0].line !== rows[0].stable_id) {
     throw new SceneError(`${name} 必须有从首句开始的镜头`, 'SCENE_START')
   }
@@ -375,7 +416,22 @@ export async function buildChapter({
     throw new SceneError('特殊场景不能引用外部地址', 'SCENE_TEMPLATE')
   }
   const source = template.replace('<!--markup-->', tags.join('\n')).replace('/*motion*/', animations.join('\n'))
-  const version = keyOf([timeline, source, segments, [...cutPlan.values()].map((item) => item.assetKey), accent, cuts, engineVersion()])
+  const assetKeys = [...cutPlan.values()].map((item) => item.assetKey)
+  const version = keyOf([timeline, source, segments, assetKeys, accent, cuts, engineVersion()])
+  return { name, total, timeline, segments, tags, animations, sounds, cutPlan, source, version, title: rows[0].name }
+}
+
+/**
+ * Compile one chapter into `build/<name>` (or `buildRoot/<name>` for an
+ * isolated edit preview). Returns `{name, id, frames, start, sounds, reused}`.
+ */
+export async function buildChapter({
+  episodeDir, index, rows, frames, shots, accent, cuts, assetInfo, signal, buildRoot,
+}) {
+  const plan = await planChapter({ episodeDir, index, rows, frames, shots, accent, cuts, assetInfo })
+  const { name, timeline, segments, source, cutPlan, version, sounds, title } = plan
+  const work = join(buildRoot ?? join(episodeDir, 'build'), name)
+  const film = join(work, 'film')
 
   let old = {}
   try {
@@ -404,7 +460,7 @@ export async function buildChapter({
   }
   await copyFile(join(PACK_ROOT, 'templates', 'hyperframes.json'), join(film, 'hyperframes.json'))
   await writeFile(join(film, 'compositions', 'h1.html'), source)
-  await writeFile(join(film, 'film.json'), JSON.stringify({ scenes: [{ id: 'h1', title: rows[0].name }], fps: 30 }))
+  await writeFile(join(film, 'film.json'), JSON.stringify({ scenes: [{ id: 'h1', title }], fps: 30 }))
   await writeFile(join(film, 'cuts.json'), JSON.stringify(cuts))
   await writeFile(join(film, 'shots', 'h1.json'), JSON.stringify(segments, null, 1))
   await mkdir(join(work, 'voice', 'build'), { recursive: true })
@@ -461,6 +517,56 @@ export async function buildEpisodeScenes({
   const scenes = []
   const cues = []
   let startFrames = 0
+
+  // A sentence-length change that is not a whole number of frames moves the
+  // next chapter's boundary by a few milliseconds. Its rows are rebuilt from
+  // absolute voice times minus the frame-aligned boundary, so that residue
+  // lands in the chapter fingerprint even when the chapter itself is untouched.
+  // The edit preview already places untouched chapters by their original
+  // chapter-relative timing; production should agree.
+  const canonical = (value) => {
+    if (Array.isArray(value)) return value.map(canonical)
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]))
+    }
+    return value
+  }
+  const relativeRowsKey = (rows) => {
+    const first = Number(rows[0]?.start)
+    if (!rows.length || !Number.isFinite(first)) return null
+    // Absolute word times are stored to the millisecond and the new chapter
+    // boundary may not be on that grid, so an untouched word can move by 1 ms.
+    // Compare the grid the renderer actually uses: chapter-relative frames.
+    const atFrame = (time) => Math.round((Number(time) - first) * FPS)
+    return JSON.stringify(canonical(rows.map((row) => ({
+      stable_id: row.stable_id,
+      sec: row.sec,
+      name: row.name,
+      sub: row.sub,
+      dur: row.dur,
+      file: row.file,
+      cues: row.cues,
+      start: atFrame(row.start),
+      words: (row.words ?? []).map((word) => [word.w, atFrame(word.t)]),
+    }))))
+  }
+  // Only a chapter that already finished a build has a fingerprint and a
+  // timeline worth reusing; a half-written cache must compile normally.
+  const previousChapter = async (sec) => {
+    const work = join(episodeDir, 'build', `h${sec}`)
+    let cache
+    try { cache = JSON.parse(await readFile(join(work, 'cache.json'), 'utf8')) } catch { return null }
+    if (!cache || typeof cache.id !== 'string' || !cache.id) return null
+    let saved
+    try {
+      saved = JSON.parse(await readFile(join(work, 'voice', 'build', 'timeline.json'), 'utf8'))
+    } catch { return null }
+    if (!saved || !Array.isArray(saved.lines) || !saved.lines.length) return null
+    const frames = Math.round(Number(saved.total) * FPS)
+    if (!Number.isFinite(frames) || frames <= 0) return null
+    return { rows: saved.lines, frames }
+  }
+
   for (const sec of chapters) {
     signal?.throwIfAborted?.()
     const nextLine = timeline.lines.find((line) => line.sec === sec + 1)
@@ -473,18 +579,40 @@ export async function buildEpisodeScenes({
     }))
     const rowIds = new Set(rows.map((row) => row.stable_id))
     const chapterShots = validation.shots.filter((shot) => rowIds.has(shot.line))
+    const frames = endFrames - startFrames
+    let buildRows = rows
+    let buildFrames = frames
+    const previous = await previousChapter(sec)
+    if (previous) {
+      const drift = Math.abs(Number(rows[0]?.start ?? 0) - Number(previous.rows[0]?.start ?? 0))
+      // Content, subtitles and word positions must be identical relative to the
+      // chapter's own first sentence; only the frame-aligned boundary moved.
+      const currentKey = relativeRowsKey(rows)
+      const sameRows = currentKey !== null && currentKey === relativeRowsKey(previous.rows)
+      if (sameRows && Math.abs(frames - previous.frames) <= 1 && drift <= 1 / FPS + 1e-9) {
+        // Feed the old relative timing and frame count back to buildChapter so
+        // its normal full-fingerprint check still decides reuse. Shots, assets,
+        // cuts, accent and templates come from the current episode either way,
+        // so a real change still misses the cache and recompiles.
+        buildRows = previous.rows
+        buildFrames = previous.frames
+      }
+    }
     const built = await buildChapter({
       episodeDir,
       index: sec,
-      rows,
-      frames: endFrames - startFrames,
+      rows: buildRows,
+      frames: buildFrames,
       shots: chapterShots,
       accent: episode.accent,
       cuts: episode.cuts ?? {},
       assetInfo,
       signal,
     })
-    scenes.push({ name: `h${sec}`, id: built.id, frames: endFrames - startFrames, start: startFrames })
+    // The new frame count is authoritative for the finished film; when the
+    // chapter master was reused at a different length, renderEpisode fits the
+    // one-frame tail instead of re-rendering the chapter.
+    scenes.push({ name: `h${sec}`, id: built.id, frames, start: startFrames })
     for (const [time, sound] of built.sounds) cues.push([round(startFrames / FPS + time, 3), sound])
     onProgress?.({ chapter: `h${sec}`, reused: built.reused, scenes: scenes.length, chapters: chapters.length })
     startFrames = endFrames

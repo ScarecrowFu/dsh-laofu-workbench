@@ -161,6 +161,28 @@ export function validateStoryboard(story, { rows = [], assets = {} } = {}) {
       }
     }
 
+    if (shot.numberDelay !== undefined) {
+      // A shot can carry the setting before it carries a number; the compiler
+      // only uses it when `number` is present. Reject impossible values, not
+      // an unused default.
+      const delay = Number(shot.numberDelay)
+      if (!Number.isFinite(delay) || delay < 0 || delay > 30) {
+        diagnostics.push(diagnostic('error', 'SHOT_NUMBER_DELAY', 'numberDelay 需要 0–30 秒。', where))
+      }
+    }
+    if (shot.numberEffect !== undefined) {
+      if (shot.numberEffect !== 'roll' && shot.numberEffect !== 'pop') {
+        diagnostics.push(diagnostic('error', 'SHOT_NUMBER_EFFECT', 'numberEffect 只能是 roll 或 pop。', where))
+      }
+    }
+
+    if (shot.off !== undefined) {
+      const off = Number(shot.off)
+      if (!Number.isFinite(off) || Math.abs(off) > 60) {
+        diagnostics.push(diagnostic('error', 'SHOT_OFFSET', '镜头偏移 off 需要 -60–60 秒。', where))
+      }
+    }
+
     if (shot.pin !== undefined) {
       const pin = shot.pin
       if (!Array.isArray(pin) || pin.length !== 3) {

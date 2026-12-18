@@ -24,6 +24,8 @@ import { validateStoryboard } from './engine/storyboard.mjs'
 import { makePreview, renderEpisode } from './engine/render.mjs'
 import { verifyFinal } from './engine/verify.mjs'
 import { buildVoiceTimeline, parseWav } from './engine/timeline.mjs'
+import { EditError, buildEditCandidate, editAfterProject, materializeEdit } from './engine/edit.mjs'
+import { RevisionConflictError } from './store.mjs'
 import { buildCovers as runCovers, readCover as runReadCover } from './engine/cover.mjs'
 import { archiveEpisode as runArchive, checkArchive as runCheckArchive } from './engine/archive.mjs'
 import {
@@ -47,6 +49,7 @@ const UPLOAD_CHUNK_LIMIT = 8 * 1024 * 1024
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
 const MAX_VOICE_BYTES = 20 * 1024 * 1024
 const MAX_PREVIEW_BYTES = 80 * 1024 * 1024
+const MAX_EDIT_CLIP_BYTES = 80 * 1024 * 1024
 const UPLOAD_ID = /^[a-f0-9-]{36}$/iu
 
 
@@ -204,6 +207,257 @@ export class ReviewFilmGateway extends LwbPackGateway {
       const episode = await this.store.saveMeta(request?.id, request?.patch, request?.expectedRevision)
       return { episode, plan: await this.planFor(request.id) }
     })
+  }
+
+  // ---------------------------------------------------------------------------
+  // Non-destructive edits: candidate, preview, apply, discard, undo.
+  //
+  // Staging and previewing never change the episode revision. Apply and undo
+  // each bump it once through the store's serial queue, so two pages cannot
+  // commit the same candidate twice or interleave a half-written script.
+  // ---------------------------------------------------------------------------
+
+  editState(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      return this.store.readEditState(request?.id)
+    })
+  }
+
+  async stageEdit(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      this.assertEditIdle(id)
+      const expectedRevision = this.editRevision(request?.expectedRevision)
+      const previousCandidateId = this.previousCandidateId(request?.previousCandidateId)
+      const reuseVoiceFrom = this.reuseVoiceCandidateId(request?.reuseVoiceFrom)
+      const project = await this.store.readProject(id)
+      if (expectedRevision !== Number(project.episode.revision)) {
+        throw new RevisionConflictError()
+      }
+      let baseline
+      try {
+        baseline = await this.store.readEditSource(id, String(request?.lineId ?? '').trim())
+      } catch (error) {
+        if (error?.code === 'INVALID_INPUT') throw new EditError('句子编号无效。', 'EDIT_LINE')
+        throw error
+      }
+      let built
+      try {
+        built = await buildEditCandidate({ project, request: request ?? {} })
+        if (reuseVoiceFrom && !request?.voiceData) {
+          const previous = await this.store.readCandidate(id)
+          if (!previous || previous.id !== reuseVoiceFrom) {
+            throw new EditError('要沿用配音的候选已不在，请刷新后重试。', 'EDIT_CANDIDATE_STALE')
+          }
+          if (previous.lineId !== built.candidate.lineId
+            || previous.after?.text !== built.candidate.after?.text) {
+            throw new EditError('正文已变更，不能沿用上一版候选的配音。', 'EDIT_VOICE_REUSE')
+          }
+          const reused = await this.store.readCandidateVoice(id, reuseVoiceFrom)
+          if (!reused) {
+            throw new EditError('上一版候选没有可沿用的配音。', 'EDIT_VOICE_REUSE')
+          }
+          built = await buildEditCandidate({ project, request: request ?? {}, voiceBytes: reused })
+        }
+      } catch (error) {
+        throw this.editFailure(error)
+      }
+      const candidate = await this.store.stageEditCandidate(
+        id,
+        expectedRevision,
+        built.candidate,
+        built.voiceBytes,
+        { previousCandidateId, expectedSource: baseline },
+      )
+      const state = await this.store.readEditState(id)
+      return { candidate, undo: state.undo }
+    })
+  }
+
+  /**
+   * Render one before/after clip pair for the current candidate.
+   *
+   * The renderer is injected for tests; in production it is the separately
+   * delivered `engine/edit-preview.mjs`. The operation writes only its own
+   * output directory, and a finished preview is attached only if the candidate
+   * is still current.
+   */
+  previewEdit(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      this.assertEditIdle(id)
+      const expectedRevision = this.editRevision(request?.expectedRevision)
+      const project = await this.store.readProject(id)
+      if (expectedRevision !== Number(project.episode.revision)) {
+        throw new RevisionConflictError()
+      }
+      const candidate = await this.store.readCandidate(id)
+      if (!candidate || candidate.id !== request?.candidateId) {
+        throw new EditError('没有这份改动候选，请刷新后重新修改。', 'EDIT_CANDIDATE')
+      }
+      if (Number(candidate.baseRevision) !== Number(project.episode.revision)) {
+        throw new EditError('这一期已经更新，这份改动已过期，请刷新后重新修改。', 'EDIT_STALE')
+      }
+      try {
+        await this.store.assertEditBaseline(id, candidate.id)
+      } catch (error) {
+        throw this.editFailure(error)
+      }
+      const voiceBytes = await this.store.readCandidateVoice(id, candidate.id)
+      let materialized
+      try {
+        materialized = materializeEdit({ project, candidate, voiceBytes })
+      } catch (error) {
+        throw this.editFailure(error)
+      }
+      const after = editAfterProject(project, materialized)
+      const voiceData = voiceBytes ? voiceBytes.toString('base64') : null
+      const needsSilence = !voiceData
+        && String(candidate.after?.text ?? '') !== String(candidate.before?.text ?? '')
+      const outputDir = this.store.editPreviewDir(id, randomUUID())
+      return this.runs.start('edit-preview', id, async ({ signal, progress }) => {
+        await mkdir(outputDir, { recursive: true, mode: 0o700 })
+        progress({
+          phase: 'preview',
+          label: voiceData
+            ? '渲染改动前后的局部片段'
+            : needsSilence
+              ? '现状片段 + 等长静音占位（需补配新声）'
+              : '渲染改动前后的局部片段',
+        })
+        let result
+        try {
+          const renderer = await this.editPreviewRenderer()
+          result = await renderer({
+            before: project,
+            after,
+            candidate,
+            outputDir,
+            voiceData,
+            signal,
+            progress,
+          })
+        } catch (error) {
+          await rm(outputDir, { recursive: true, force: true }).catch(() => {})
+          throw this.editFailure(error)
+        }
+        const preview = normalizeEditPreview(result)
+        try {
+          const saved = await this.store.recordEditPreview(id, candidate.id, candidate.baseRevision, preview, outputDir)
+          return { candidate: saved, preview }
+        } catch (error) {
+          await rm(outputDir, { recursive: true, force: true }).catch(() => {})
+          throw error
+        }
+      })
+    })
+  }
+
+  editClip(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      return this.store.readEditClip(request?.id, request?.candidateId, request?.side, MAX_EDIT_CLIP_BYTES)
+    })
+  }
+
+  async applyEdit(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      this.assertEditIdle(id)
+      let result
+      try {
+        result = await this.store.applyEdit(id, request?.expectedRevision, request?.candidateId)
+      } catch (error) {
+        throw this.editFailure(error)
+      }
+      return { ...result, plan: await this.planFor(id) }
+    })
+  }
+
+  async discardEdit(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      this.assertEditIdle(id)
+      try {
+        return await this.store.discardEdit(id, request?.expectedRevision, request?.candidateId)
+      } catch (error) {
+        throw this.editFailure(error)
+      }
+    })
+  }
+
+  async undoEdit(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const id = request?.id
+      this.assertEditIdle(id)
+      let result
+      try {
+        result = await this.store.undoEdit(id, request?.expectedRevision, request?.undoId)
+      } catch (error) {
+        throw this.editFailure(error)
+      }
+      return { ...result, plan: await this.planFor(id) }
+    })
+  }
+
+  /** Edits and production must not write the same episode at the same time. */
+  assertEditIdle(id) {
+    if (this.runs?.active?.(id)) {
+      throw new EditError('这一期还有任务在运行，完成后再改稿。', 'EDIT_BUSY')
+    }
+  }
+
+  /** Every edit mutation names the revision it saw; a missing number is refused. */
+  editRevision(value) {
+    const revision = Number(value)
+    if (value === undefined || value === null || value === ''
+      || !Number.isInteger(revision) || revision < 0) {
+      throw new EditError('缺少当前版本号，请刷新后再改稿。', 'EDIT_REVISION_REQUIRED')
+    }
+    return revision
+  }
+
+  /** `undefined` = create-only, `null` = no candidate, an id = replace that one. */
+  previousCandidateId(value) {
+    if (value === undefined) return undefined
+    if (value === null) return null
+    const id = String(value)
+    if (!UPLOAD_ID.test(id)) throw new EditError('改动标识无效。', 'INVALID_ID')
+    return id
+  }
+
+  reuseVoiceCandidateId(value) {
+    if (value === undefined || value === null || value === '') return null
+    const id = String(value)
+    if (!UPLOAD_ID.test(id)) throw new EditError('改动标识无效。', 'INVALID_ID')
+    return id
+  }
+
+  /** Normalize an engine error into the wire-facing type. */
+  editFailure(error) {
+    if (error instanceof EditError) return error
+    if (error?.name === 'EditError') return new EditError(error.message, error.code)
+    return error
+  }
+
+  /** Production always uses the engine renderer; tests override this method on the instance. */
+  async editPreviewRenderer() {
+    let module
+    try {
+      module = await import('./engine/edit-preview.mjs')
+    } catch {
+      throw new EditError('预览引擎尚未就绪，暂时不能生成改动片段。', 'EDIT_PREVIEW_UNAVAILABLE')
+    }
+    if (typeof module?.renderEditPreview !== 'function') {
+      throw new EditError('预览引擎没有导出 renderEditPreview。', 'EDIT_PREVIEW_UNAVAILABLE')
+    }
+    return module.renderEditPreview
   }
 
   /** Scan the episode's media folder, add unseen files as assets, probe everything. */
@@ -557,7 +811,9 @@ export class ReviewFilmGateway extends LwbPackGateway {
   uploadVoice(request) {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
-      const project = await this.store.readProject(request?.id)
+      const id = request?.id
+      this.assertEditIdle(id)
+      const project = await this.store.readProject(id)
       const plan = planProject(project)
       const row = plan.rows.find((item) => item.stableId === request?.stableId)
       if (!row) throw new AssetError('未知的句子编号。', 'VOICE_INPUT')
@@ -571,8 +827,9 @@ export class ReviewFilmGateway extends LwbPackGateway {
       if (wav.channels !== 1 || wav.bits !== 16 || wav.rate !== 24_000 || wav.code !== 1) {
         throw new AssetError('配音需要 24 kHz、16bit、单声道 PCM WAV。', 'VOICE_FORMAT')
       }
-      await mkdir(join(project.dir, 'voice'), { recursive: true, mode: 0o700 })
-      await writeFile(join(project.dir, 'voice', `${row.stableId}.wav`), bytes, { mode: 0o600 })
+      // Goes through the store queue so a staged edit and a manual upload can
+      // never both decide the same sentence's sound for one revision.
+      await this.store.saveVoice(id, row.stableId, bytes)
       return this.voiceView(project.dir, plan)
     })
   }
@@ -580,10 +837,12 @@ export class ReviewFilmGateway extends LwbPackGateway {
   deleteVoice(request) {
     return this.scope.request(async (context) => {
       this.store.assertWorkspace(context)
-      const project = await this.store.readProject(request?.id)
+      const id = request?.id
+      this.assertEditIdle(id)
+      const project = await this.store.readProject(id)
       const plan = planProject(project)
       if (!plan.rows.some((item) => item.stableId === request?.stableId)) throw new AssetError('未知的句子编号。', 'VOICE_INPUT')
-      await rm(join(project.dir, 'voice', `${request.stableId}.wav`), { force: true })
+      await this.store.removeVoice(id, request?.stableId)
       return this.voiceView(project.dir, plan)
     })
   }
@@ -1139,6 +1398,13 @@ const remotes = declareRemotes(ReviewFilmGateway.prototype, [
   'importLibrary',
   'auditLibrary',
   'updateEpisode',
+  'editState',
+  'stageEdit',
+  'previewEdit',
+  'editClip',
+  'applyEdit',
+  'discardEdit',
+  'undoEdit',
   'plan',
   'factCheck',
   'library',
@@ -1172,6 +1438,29 @@ const remotes = declareRemotes(ReviewFilmGateway.prototype, [
 ])
 
 export default ReviewFilmGateway
+
+/** One side of a rendered edit preview, in seconds. */
+function editPreviewWindow(value, label) {
+  if (!value || typeof value !== 'object') {
+    throw new EditError(`预览引擎没有返回${label}片段的起止时间。`, 'EDIT_PREVIEW_RESULT')
+  }
+  const start = Number(value.start)
+  const duration = Number(value.duration)
+  if (!Number.isFinite(start) || start < 0 || !Number.isFinite(duration) || duration <= 0) {
+    throw new EditError(`预览引擎返回的${label}片段时长无效。`, 'EDIT_PREVIEW_RESULT')
+  }
+  return { start, duration }
+}
+
+function normalizeEditPreview(result) {
+  if (!result || typeof result !== 'object') {
+    throw new EditError('预览引擎没有返回改动前后的片段。', 'EDIT_PREVIEW_RESULT')
+  }
+  return {
+    before: editPreviewWindow(result.before, '改前'),
+    after: editPreviewWindow(result.after, '改后'),
+  }
+}
 
 /** Newest `review-beats.jpg` under a chapter's `.hyperframes` folder, as a data URL. */
 async function newestReviewImage(filmDir) {

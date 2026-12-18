@@ -186,6 +186,10 @@ export function planProject(input = {}) {
       stableId: row.stableId,
       chapterIndex: row.chapterIndex,
       chapter: row.chapter,
+      // The editor must start from the unresolved source line, not the
+      // spoken/filled form: `{{fact}}` variables and pronounce rules belong
+      // to the script and are re-applied by the parser on the next plan.
+      raw: row.raw,
       text: row.text,
       sub: row.sub,
       chars: row.chars,
@@ -204,6 +208,12 @@ export function planProject(input = {}) {
       stamp: shot.stamp ?? null,
       bars: shot.bars ?? null,
       number: shot.number ?? null,
+      // Edit controls need the stored timing, not a zero default. Absent
+      // values stay null so the client can apply the engine's own defaults
+      // without silently resetting a shot that was already nudged.
+      off: shot.off ?? null,
+      numberDelay: shot.numberDelay ?? null,
+      numberEffect: shot.numberEffect ?? null,
     })),
     diagnostics,
     stages,

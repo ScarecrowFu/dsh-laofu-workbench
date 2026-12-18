@@ -144,6 +144,11 @@ export function parseScript(text, options = {}) {
       stableId,
       chapterIndex: current,
       chapter: chapters[current],
+      // `raw` is the sentence exactly as written: fact variables stay
+      // unresolved and pronounce replacements are not applied. The editor
+      // starts from this text so saving an untouched sentence cannot bake a
+      // filled value into the script.
+      raw: body,
       sub,
       text: spoken,
       chars: sub.length,

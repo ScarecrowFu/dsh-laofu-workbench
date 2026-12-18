@@ -118,7 +118,34 @@ window.__ModuleLoader__.load({
       .rf-rec-form { display:grid; gap:10px; grid-template-columns:minmax(220px,2fr) repeat(3,minmax(90px,1fr)); }
       .rf-lib { display:grid; gap:10px; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); }
       .rf-lib-item { display:grid; gap:6px; padding:12px; border:1px solid var(--lwb-line); border-radius:9px; background:var(--lwb-surface); }
-      @media (max-width:1100px) { .rf-layout, .rf-split { grid-template-columns:1fr; } }
+      .rf-edit { display:grid; gap:12px; border-color:var(--lwb-blue); box-shadow:0 0 0 1px var(--lwb-blue-soft) inset; }
+      .rf-edit-head { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:10px; }
+      .rf-edit-head h3 { margin:0; }
+      .rf-edit-head p { margin:4px 0 0; }
+      .rf-edit-grid { display:grid; grid-template-columns:minmax(0,1.05fr) minmax(300px,.95fr); gap:12px; align-items:start; }
+      .rf-edit-col { display:grid; gap:10px; min-width:0; }
+      .rf-edit-block { display:grid; gap:6px; padding:10px 12px; border:1px solid var(--lwb-line); border-radius:8px; background:var(--lwb-page); }
+      .rf-edit-block > b { font-size:var(--lwb-text-sm,13px); }
+      .rf-edit-inline { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); align-items:end; }
+      .rf-edit-picker { display:grid; gap:8px; }
+      .rf-edit-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+      .rf-edit-diff { display:grid; gap:6px; padding:10px 12px; border:1px solid var(--lwb-line); border-radius:8px; background:var(--lwb-surface); font-size:var(--lwb-text-sm,13px); line-height:1.65; }
+      .rf-edit-diff p { margin:0; }
+      .rf-edit-diff del { padding:0 1px; border-radius:3px; color:var(--lwb-red); background:var(--lwb-red-soft); text-decoration:line-through; }
+      .rf-edit-diff ins { padding:0 1px; border-radius:3px; color:var(--lwb-green); background:var(--lwb-green-soft); text-decoration:none; }
+      .rf-edit-list { display:grid; gap:5px; margin:0; padding:0; list-style:none; }
+      .rf-edit-list li { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; font-size:var(--lwb-text-sm,13px); line-height:1.55; }
+      .rf-edit-list b { min-width:64px; color:var(--lwb-muted); font-weight:600; }
+      .rf-edit-audio { display:grid; gap:10px; }
+      .rf-edit-audio audio { width:100%; }
+      .rf-edit-audio video { width:100%; max-height:280px; border-radius:6px; background:#000; }
+      .rf-edit-warn { margin:0; padding:9px 11px; border:1px solid var(--lwb-line-strong); border-radius:7px; color:var(--lwb-ink); background:var(--lwb-orange-soft, var(--lwb-page)); font-size:var(--lwb-text-sm,13px); line-height:1.55; }
+      .rf-edit-confirm { display:grid; gap:8px; padding:10px 12px; border:1px solid var(--lwb-line-strong); border-radius:8px; background:var(--lwb-orange-soft, var(--lwb-page)); }
+      .rf-edit-confirm p { margin:0; color:var(--lwb-ink); font-size:var(--lwb-text-sm,13px); line-height:1.55; }
+      .rf-edit-summary { border-color:var(--lwb-blue); }
+      .rf-row[data-editing="true"] { background:var(--lwb-blue-soft); }
+      .rf-button:focus-visible, .rf-input:focus-visible, .rf-textarea:focus-visible, .rf-select:focus-visible { outline:2px solid var(--lwb-blue); outline-offset:1px; }
+      @media (max-width:1100px) { .rf-layout, .rf-split, .rf-edit-grid { grid-template-columns:1fr; } }
       @media (max-width:700px) { .rf-rec-form { grid-template-columns:1fr 1fr; } }
     `;
 
@@ -140,8 +167,8 @@ window.__ModuleLoader__.load({
       return `当前：${name}`;
     }
 
-    function Chip({ children, tone }) {
-      return h('span', { className: 'rf-chip', 'data-tone': tone }, children);
+    function Chip({ children, tone, ...rest }) {
+      return h('span', { className: 'rf-chip', 'data-tone': tone, ...rest }, children);
     }
 
     const FACT_STATUS = {
@@ -315,7 +342,7 @@ window.__ModuleLoader__.load({
         h('small', null, stage.detail))));
     }
 
-    function ScriptTab({ detail, plan, busy, onSave }) {
+    function ScriptTab({ detail, plan, busy, onSave, onEditLine, editingLineId }) {
       const [text, setText] = React.useState(detail.script);
       const dirty = text !== detail.script;
       const factCheck = plan.factCheck || { rows: [], summary: null };
@@ -355,7 +382,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'rf-muted' }, `${chapter.lines} 句 · ${chapter.chars} 字`)),
               plan.rows.filter((row) => row.chapterIndex === chapter.index).map((row) => {
                 const fact = factByLine[row.stableId];
-                return h('div', { className: 'rf-row', key: row.stableId },
+                return h('div', { className: 'rf-row', key: row.stableId, 'data-editing': editingLineId === row.stableId ? 'true' : 'false' },
                   h('code', null, row.stableId),
                   h('div', null,
                     h('p', null, row.sub),
@@ -366,7 +393,14 @@ window.__ModuleLoader__.load({
                           h(FactBadge, { status: fact.status }),
                           h('span', null, fact.explanation))
                         : null)
-                      : row.hasNumber ? h('p', { className: 'rf-row-sub' }, '含数字，需核对来源') : null));
+                      : row.hasNumber ? h('p', { className: 'rf-row-sub' }, '含数字，需核对来源') : null,
+                    onEditLine
+                      ? h('div', { className: 'rf-actions', style: { marginTop: 5 } },
+                        h('button', {
+                          className: 'rf-button', type: 'button', 'data-edit-line': row.stableId,
+                          onClick: () => onEditLine(row.stableId, null),
+                        }, '改稿与节奏'))
+                      : null));
               }))))));
     }
 
@@ -382,6 +416,688 @@ window.__ModuleLoader__.load({
         binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + chunk));
       }
       return btoa(binary);
+    }
+
+    /* sentence edit helpers: pure, no React or DOM. */
+
+    // Same number rule as the script parser: digits, or a Chinese quantity with
+    // a unit. The edit panel uses it to decide whether number controls apply.
+    // The editor is a local draft until the creator stages it. These helpers
+    // keep every rule pure so the panel never has to write a candidate just to
+    // know what "unchanged" means.
+    const EDIT_NUMBER_EFFECTS = { roll: '滚动入数', pop: '直接弹出' };
+    const EDIT_OFF_LIMIT = 30;
+    const EDIT_NUMBER_DELAY_MAX = 30;
+    const EDIT_NUMBER_DELAY_DEFAULT = 0.18;
+    const EDIT_TEXT_LIMIT = 2000;
+
+    /** Number timing belongs to a shot, not to whichever text is typed. */
+    function editShotHasNumber(shot) {
+      return Boolean(shot)
+        && shot.number !== null
+        && shot.number !== undefined
+        && String(shot.number).trim() !== '';
+    }
+
+    function editPlanRows(plan) {
+      return Array.isArray(plan && plan.rows) ? plan.rows : [];
+    }
+
+    function editPlanShots(plan) {
+      return Array.isArray(plan && plan.shots) ? plan.shots : [];
+    }
+
+    function editFindRow(plan, lineId) {
+      return editPlanRows(plan).find((row) => row.stableId === lineId) || null;
+    }
+
+    function editExcerpt(text, limit = 28) {
+      const value = String(text ?? '').replace(/\s+/gu, ' ').trim();
+      return value.length > limit ? `${value.slice(0, limit)}…` : value;
+    }
+
+    function editLineLabel(plan, lineId) {
+      const rows = editPlanRows(plan);
+      const row = rows.find((item) => item.stableId === lineId);
+      if (!row) return '这一句已不在当前稿件';
+      const chapterIndex = Number.isInteger(row.chapterIndex) ? row.chapterIndex : 0;
+      const inChapter = rows.filter((item) => item.chapterIndex === chapterIndex);
+      const position = inChapter.findIndex((item) => item.stableId === lineId) + 1;
+      const chapter = Array.isArray(plan && plan.chapters)
+        ? plan.chapters.find((item) => item.index === chapterIndex)
+        : null;
+      const name = chapter && chapter.name ? `「${chapter.name}」` : '';
+      return `第 ${String(chapterIndex + 1).padStart(2, '0')} 章${name} · 第 ${position} 句`;
+    }
+
+    /** Shots that begin at this sentence; these are the ones an edit may nudge. */
+    function editShotsForLine(plan, lineId) {
+      return editPlanShots(plan).filter((shot) => shot.line === lineId);
+    }
+
+    function editShot(plan, shotIndex) {
+      if (shotIndex === null || shotIndex === undefined) return null;
+      return editPlanShots(plan).find((shot) => Number(shot.index) === Number(shotIndex)) || null;
+    }
+
+    /** The shot to open: an explicit entry wins, otherwise the line's first. */
+    function editShotForLine(plan, lineId, shotIndex) {
+      const shots = editShotsForLine(plan, lineId);
+      if (!shots.length) return null;
+      if (shotIndex === null || shotIndex === undefined) return shots[0];
+      return shots.find((shot) => Number(shot.index) === Number(shotIndex)) || shots[0];
+    }
+
+    /** The first shot of a chapter keeps its in-point; only later shots move. */
+    function editShotFixed(plan, shotIndex) {
+      const shot = editShot(plan, shotIndex);
+      if (!shot) return false;
+      const row = editFindRow(plan, shot.line);
+      if (!row) return false;
+      const first = editPlanShots(plan).find((item) => {
+        const owner = editFindRow(plan, item.line);
+        return Boolean(owner) && owner.chapterIndex === row.chapterIndex;
+      });
+      return Boolean(first) && Number(first.index) === Number(shot.index);
+    }
+
+    function editShotValue(value) {
+      if (value === '' || value === null || value === undefined) return null;
+      const number = Number(value);
+      return Number.isFinite(number) ? number : null;
+    }
+
+    function editNumber(value, fallback) {
+      if (value === '' || value === null || value === undefined) return fallback;
+      const number = Number(value);
+      return Number.isFinite(number) ? number : fallback;
+    }
+
+    /** The stored timing of one shot, using the same defaults as the engine. */
+    function editShotTiming(shot) {
+      return {
+        shotIndex: shot ? Number(shot.index) : null,
+        off: editNumber(shot && shot.off, 0),
+        numberDelay: editNumber(shot && shot.numberDelay, EDIT_NUMBER_DELAY_DEFAULT),
+        numberEffect: shot && shot.numberEffect === 'pop' ? 'pop' : 'roll',
+        hasNumber: editShotHasNumber(shot),
+      };
+    }
+
+    /**
+     * Timing to show for a shot. A staged candidate wins for the shot it
+     * belongs to; every other shot reads its own stored values so switching
+     * shots never resets a non-default in-point or effect.
+     */
+    function editTimingFor(plan, lineId, shotIndex, candidate = null) {
+      const shot = editShotValue(shotIndex) === null ? null : editShotForLine(plan, lineId, shotIndex);
+      const timing = editShotTiming(shot);
+      if (!shot || !candidate || candidate.shotIndex === null || candidate.shotIndex === undefined) return timing;
+      if (Number(candidate.shotIndex) !== Number(shot.index)) return timing;
+      const after = candidate.after || {};
+      return {
+        ...timing,
+        off: editNumber(after.off, timing.off),
+        numberDelay: editNumber(after.numberDelay, timing.numberDelay),
+        numberEffect: after.numberEffect === 'pop' ? 'pop' : 'roll',
+      };
+    }
+
+    function editFormFromCandidate(candidate) {
+      const after = (candidate && candidate.after) || {};
+      return {
+        text: typeof after.text === 'string' ? after.text : '',
+        shotIndex: candidate && candidate.shotIndex !== undefined ? candidate.shotIndex : null,
+        off: editNumber(after.off, 0),
+        numberDelay: editNumber(after.numberDelay, EDIT_NUMBER_DELAY_DEFAULT),
+        numberEffect: after.numberEffect === 'pop' ? 'pop' : 'roll',
+        voiceData: '',
+        voiceName: '',
+      };
+    }
+
+    /** Switch the selected shot without touching the text or a chosen WAV. */
+    function editFormForShot({ form, plan, lineId, shotIndex, candidate = null }) {
+      const timing = editTimingFor(plan, lineId, shotIndex, candidate);
+      return {
+        ...form,
+        shotIndex: timing.shotIndex,
+        off: timing.off,
+        numberDelay: timing.numberDelay,
+        numberEffect: timing.numberEffect,
+      };
+    }
+
+    /**
+     * The comparison point for a local draft. `text` is what the panel opened
+     * with; timing follows the selected shot and the staged candidate, if any.
+     */
+    function editBaselineFor({ plan, lineId, shotIndex, text, candidate = null }) {
+      const timing = editTimingFor(plan, lineId, shotIndex, candidate);
+      const baseText = typeof text === 'string'
+        ? text
+        : String((editFindRow(plan, lineId) || {}).raw ?? (editFindRow(plan, lineId) || {}).text ?? '');
+      return { text: baseText, ...timing };
+    }
+
+    /**
+     * Open the panel without writing anything. A stored candidate is shown as
+     * a candidate; otherwise the script's own line becomes a local draft.
+     */
+    function editOpenState(data, plan, target) {
+      const existing = (data && data.candidate) || null;
+      const undo = (data && data.undo) || null;
+      const row = editFindRow(plan, target.lineId);
+      if (!row) {
+        return { mode: 'error', error: '这一句已不在当前稿件，请刷新后再改。', candidate: null, undo, form: null, baseline: null };
+      }
+      if (existing && !editCandidateMatches(existing, target)) {
+        return { mode: 'conflict', candidate: existing, undo, form: null, baseline: null };
+      }
+      if (existing) {
+        // A stored candidate is authoritative: reopening it must not look
+        // dirty just because the creator entered from another shot. A local
+        // draft, by contrast, honours the shot entry below.
+        const shotIndex = existing.shotIndex === null || existing.shotIndex === undefined ? null : existing.shotIndex;
+        const timing = editTimingFor(plan, target.lineId, shotIndex, existing);
+        const form = {
+          ...editFormFromCandidate(existing),
+          shotIndex: timing.shotIndex,
+          off: timing.off,
+          numberDelay: timing.numberDelay,
+          numberEffect: timing.numberEffect,
+        };
+        return {
+          mode: 'ready', candidate: existing, undo, form,
+          baseline: editBaselineFor({ plan, lineId: target.lineId, shotIndex: timing.shotIndex, text: form.text, candidate: existing }),
+        };
+      }
+      const shotIndex = target.shotIndex === null || target.shotIndex === undefined
+        ? (editShotsForLine(plan, target.lineId)[0] || {}).index
+        : target.shotIndex;
+      const timing = editTimingFor(plan, target.lineId, shotIndex, null);
+      const form = {
+        text: String(row.raw ?? row.text ?? ''),
+        shotIndex: timing.shotIndex,
+        off: timing.off,
+        numberDelay: timing.numberDelay,
+        numberEffect: timing.numberEffect,
+        voiceData: '',
+        voiceName: '',
+      };
+      return {
+        mode: 'ready', candidate: null, undo, form,
+        baseline: editBaselineFor({ plan, lineId: target.lineId, shotIndex: timing.shotIndex, text: form.text }),
+      };
+    }
+
+    /** The only gateway read on open; the panel deliberately stages nothing. */
+    async function editLoadOpen(api, episodeId, plan, target) {
+      const data = await api('editState', { id: episodeId });
+      return editOpenState(data, plan, target);
+    }
+
+    /** True when the form differs from the values it was opened or staged with. */
+    function editDraftDirty(form, baseline) {
+      if (!form || !baseline) return false;
+      if (String(form.text ?? '').trim() !== String(baseline.text ?? '').trim()) return true;
+      if (editShotValue(form.shotIndex) === null || editShotValue(baseline.shotIndex) === null) return false;
+      if (editNumber(form.off, 0) !== editNumber(baseline.off, 0)) return true;
+      if (!baseline.hasNumber) return false;
+      return editNumber(form.numberDelay, EDIT_NUMBER_DELAY_DEFAULT) !== editNumber(baseline.numberDelay, EDIT_NUMBER_DELAY_DEFAULT)
+        || (form.numberEffect === 'pop' ? 'pop' : 'roll') !== (baseline.numberEffect === 'pop' ? 'pop' : 'roll');
+    }
+
+    /** A staged candidate is the comparison point while it is still current. */
+    function editDirty(form, candidate) {
+      if (!form || !candidate) return false;
+      const after = candidate.after || {};
+      return String(form.text ?? '').trim() !== String(after.text ?? '').trim()
+        || editShotValue(form.shotIndex) !== editShotValue(candidate.shotIndex)
+        || editNumber(form.off, 0) !== editNumber(after.off, 0)
+        || editNumber(form.numberDelay, EDIT_NUMBER_DELAY_DEFAULT) !== editNumber(after.numberDelay, EDIT_NUMBER_DELAY_DEFAULT)
+        || (form.numberEffect === 'pop' ? 'pop' : 'roll') !== (after.numberEffect === 'pop' ? 'pop' : 'roll');
+    }
+
+    /** Dirty means "not yet staged": compare to the candidate or the draft. */
+    function editFormDirty(form, candidate, baseline) {
+      return candidate ? editDirty(form, candidate) : editDraftDirty(form, baseline);
+    }
+
+    /**
+     * Whether staging would actually change the episode. Picking another shot
+     * without touching its text, in-point, number timing or WAV is only a
+     * selection change; it must not replace the current candidate with a no-op.
+     */
+    function editFormChange(form, candidate, plan, lineId) {
+      if (!form) return false;
+      const row = editFindRow(plan, lineId) || {};
+      if (!candidate) {
+        return editDraftDirty(form, editBaselineFor({
+          plan, lineId, shotIndex: form.shotIndex, text: String(row.raw ?? row.text ?? ''),
+        }));
+      }
+      const sameShot = editShotValue(form.shotIndex) === editShotValue(candidate.shotIndex);
+      return editDraftDirty(form, editBaselineFor({
+        plan,
+        lineId,
+        shotIndex: form.shotIndex,
+        text: String((candidate.after && candidate.after.text) ?? ''),
+        candidate: sameShot ? candidate : null,
+      }));
+    }
+
+    /**
+     * One sentence, one line. Empty or multi-line input is a script change, not
+     * a sentence edit, so it is rejected here instead of being sent silently.
+     */
+    function editValidate(form, { plan, lineId }) {
+      const errors = {};
+      const text = String((form && form.text) ?? '');
+      if (!text.trim()) errors.text = '这一句不能为空；要删整句请回到稿件里调整章节。';
+      else if (/[\r\n]/u.test(text)) errors.text = '一次只改一句：这里不要换行，多句请到稿件编辑里拆。';
+      else if (/^\[[\p{L}\p{N}_-]+\]\s+/u.test(text.trim())) errors.text = '正文不要带 [编号]；稳定 ID 由系统维护。';
+      else if ([...text.trim()].length > EDIT_TEXT_LIMIT) errors.text = `单句超过 ${EDIT_TEXT_LIMIT} 字；请拆成多句后再改。`;
+
+      const shotIndex = editShotValue(form && form.shotIndex);
+      const shot = editShot(plan, shotIndex);
+      if (shotIndex !== null && !shot) {
+        errors.shot = '这个镜头已不在当前分镜里，请刷新后再选。';
+      } else if (shot && shot.line !== lineId) {
+        errors.shot = '只能调整从这一句开始的镜头。';
+      }
+
+      const fixed = editShotFixed(plan, shotIndex);
+      const off = editNumber(form && form.off, 0);
+      if (shotIndex === null && off !== 0) {
+        errors.off = '没有绑定镜头时不能调入点；请先选一个从这句开始的镜头。';
+      } else if (!fixed && (off < -EDIT_OFF_LIMIT || off > EDIT_OFF_LIMIT)) {
+        errors.off = `入点偏移要在 -${EDIT_OFF_LIMIT} 到 ${EDIT_OFF_LIMIT} 秒之间。`;
+      }
+
+      const hasNumber = editShotHasNumber(shot);
+      if (hasNumber) {
+        const delay = editNumber(form && form.numberDelay, EDIT_NUMBER_DELAY_DEFAULT);
+        if (delay < 0 || delay > EDIT_NUMBER_DELAY_MAX) {
+          errors.numberDelay = `数字入场要在 0 到 ${EDIT_NUMBER_DELAY_MAX} 秒之间。`;
+        }
+        const effect = (form && form.numberEffect) === 'pop' ? 'pop' : 'roll';
+        if (!(effect in EDIT_NUMBER_EFFECTS)) errors.numberEffect = '请选择滚动入数或直接弹出。';
+      }
+      return { ok: Object.keys(errors).length === 0, errors, hasNumber, fixed, shot };
+    }
+
+    /** Keep a staged in-point when restaging the same shot, even if untouched. */
+    function editIncludeOff(form, candidate, offTouched) {
+      if (offTouched) return true;
+      if (!candidate) return false;
+      const formShot = editShotValue(form && form.shotIndex);
+      const candidateShot = editShotValue(candidate.shotIndex);
+      return formShot !== null && candidateShot !== null && formShot === candidateShot;
+    }
+
+    /**
+     * The exact `stageEdit` request; optional fields are omitted, never
+     * zero-filled. `previousCandidateId` lets the gateway keep the candidate's
+     * WAV when the text did not change; `reuseVoiceFrom` is only sent for that
+     * safe case.
+     */
+    function editStagePayload({ id, expectedRevision, lineId, form, plan, includeOff = true, previousCandidate = null }) {
+      const text = String((form && form.text) ?? '').trim();
+      const payload = {
+        id,
+        expectedRevision,
+        lineId,
+        text,
+        previousCandidateId: (previousCandidate && previousCandidate.id) || null,
+      };
+      const shotIndex = editShotValue(form && form.shotIndex);
+      const shot = editShot(plan, shotIndex);
+      if (shotIndex !== null) payload.shotIndex = shotIndex;
+      if (includeOff && shot && !editShotFixed(plan, shotIndex)) {
+        payload.off = editNumber(form && form.off, 0);
+      }
+      if (editShotHasNumber(shot)) {
+        payload.numberDelay = editNumber(form && form.numberDelay, EDIT_NUMBER_DELAY_DEFAULT);
+        payload.numberEffect = (form && form.numberEffect) === 'pop' ? 'pop' : 'roll';
+      }
+      if (form && form.voiceData) {
+        payload.voiceData = form.voiceData;
+      } else if (previousCandidate && previousCandidate.impact && previousCandidate.impact.voice === 'replaced'
+        && String(previousCandidate.after && previousCandidate.after.text) === text) {
+        payload.reuseVoiceFrom = previousCandidate.id;
+      }
+      return payload;
+    }
+
+    function editFresh(candidate, revision) {
+      if (!candidate) return false;
+      const base = Number(candidate.baseRevision);
+      const current = Number(revision);
+      return Number.isFinite(base) && Number.isFinite(current) && base === current;
+    }
+
+    /**
+     * A candidate can be committed only when it is current, based on a real
+     * change, previewed and not shadowed by unstaged input. The gateway also
+     * requires a preview, so the button must not promise otherwise.
+     */
+    function editCanApply(candidate, revision, { dirty = false, busy = false, runningPreview = false } = {}) {
+      return editFresh(candidate, revision)
+        && Boolean(candidate.preview)
+        && !editCandidateNoop(candidate)
+        && !dirty
+        && !busy
+        && !runningPreview;
+    }
+
+    /** Preview is available once there is a change or a current candidate. */
+    function editCanPreview(candidate, revision, { dirty = false, busy = false, runningPreview = false, valid = true } = {}) {
+      if (!valid || busy || runningPreview) return false;
+      if (candidate && !editFresh(candidate, revision)) return false;
+      return Boolean(dirty || (candidate && !editCandidateNoop(candidate)));
+    }
+
+    /** Staging is a user action; opening the panel never creates a candidate. */
+    function editCanStage(candidate, revision, { dirty = false, busy = false, runningPreview = false } = {}) {
+      if (!dirty || busy || runningPreview) return false;
+      return !(candidate && !editFresh(candidate, revision));
+    }
+
+    function editUndoAvailable(undo, candidate, revision) {
+      if (!undo || candidate) return false;
+      if (revision === undefined || revision === null) return true;
+      return Number(undo.revision) === Number(revision);
+    }
+
+    /**
+     * The revision this panel can trust. An apply/undo response names the
+     * number the server actually wrote, so it must win while the page's
+     * refreshed detail is still one render behind.
+     */
+    function editLiveRevision(propRevision, confirmedRevision) {
+      const prop = propRevision === null || propRevision === undefined || propRevision === ''
+        ? NaN : Number(propRevision);
+      const confirmed = confirmedRevision === null || confirmedRevision === undefined || confirmedRevision === ''
+        ? NaN : Number(confirmedRevision);
+      if (Number.isFinite(confirmed) && (!Number.isFinite(prop) || confirmed > prop)) return confirmed;
+      return Number.isFinite(prop) ? prop : null;
+    }
+
+    /**
+     * Undo is expired only for a real revision mismatch. While the apply is
+     * still refreshing, say "更新中" rather than publishing a stale undo as
+     * expired; a staged candidate elsewhere also blocks undo explicitly.
+     */
+    function editUndoView({ undo, revision, candidate = null, updating = false }) {
+      const current = editLiveRevision(revision, null);
+      const matches = Boolean(undo) && Number.isFinite(Number(undo.revision))
+        && Number(undo.revision) === current;
+      if (updating) return { fresh: false, disabled: true, label: '更新中…', hint: '' };
+      if (!matches) {
+        return {
+          fresh: false, disabled: true, label: '撤回已失效',
+          hint: `撤回已失效：当前版本 r${current ?? '?'} 已和上一处采纳时不同。`,
+        };
+      }
+      if (candidate) {
+        return {
+          fresh: false, disabled: true, label: '先处理当前候选',
+          hint: '先处理当前候选，再撤回上一处改稿。',
+        };
+      }
+      return { fresh: true, disabled: false, label: '撤回上一处改稿', hint: '' };
+    }
+
+    /** A candidate whose stored after-state equals its before-state adds no value. */
+    function editCandidateNoop(candidate) {
+      if (!candidate) return false;
+      const before = candidate.before || {};
+      const after = candidate.after || {};
+      return String(before.text ?? '') === String(after.text ?? '')
+        && Number(before.off ?? 0) === Number(after.off ?? 0)
+        && Number(before.numberDelay ?? 0.18) === Number(after.numberDelay ?? 0.18)
+        && (before.numberEffect === 'pop' ? 'pop' : 'roll') === (after.numberEffect === 'pop' ? 'pop' : 'roll')
+        && (candidate.impact && candidate.impact.voice) !== 'replaced';
+    }
+
+    /** Character-level prefix/suffix diff, enough for one sentence without noise. */
+    function editTextDiff(before, after) {
+      const left = String(before ?? '');
+      const right = String(after ?? '');
+      if (left === right) return { same: true, prefix: left, removed: '', added: '', suffix: '' };
+      let prefix = 0;
+      while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) prefix += 1;
+      let suffix = 0;
+      while (
+        suffix < left.length - prefix
+        && suffix < right.length - prefix
+        && left[left.length - 1 - suffix] === right[right.length - 1 - suffix]
+      ) suffix += 1;
+      return {
+        same: false,
+        prefix: left.slice(0, prefix),
+        removed: left.slice(prefix, left.length - suffix),
+        added: right.slice(prefix, right.length - suffix),
+        suffix: left.slice(left.length - suffix),
+      };
+    }
+
+    function editSeconds(value) {
+      const number = Number(value ?? 0);
+      return `${number > 0 ? '+' : ''}${number.toFixed(2)} 秒`;
+    }
+
+    function editFieldChanges(candidate, { hasNumber = false } = {}) {
+      if (!candidate) return [];
+      const before = candidate.before || {};
+      const after = candidate.after || {};
+      const rows = [];
+      if (Number(before.off ?? 0) !== Number(after.off ?? 0)) {
+        rows.push({ key: 'off', label: '镜头入点', before: editSeconds(before.off), after: editSeconds(after.off) });
+      }
+      if (hasNumber && Number(before.numberDelay ?? 0.18) !== Number(after.numberDelay ?? 0.18)) {
+        rows.push({
+          key: 'numberDelay',
+          label: '数字入场',
+          before: `${Number(before.numberDelay ?? 0.18).toFixed(2)} 秒`,
+          after: `${Number(after.numberDelay ?? 0.18).toFixed(2)} 秒`,
+        });
+      }
+      if (hasNumber && (before.numberEffect === 'pop' ? 'pop' : 'roll') !== (after.numberEffect === 'pop' ? 'pop' : 'roll')) {
+        rows.push({
+          key: 'numberEffect',
+          label: '数字效果',
+          before: EDIT_NUMBER_EFFECTS[before.numberEffect] || EDIT_NUMBER_EFFECTS.roll,
+          after: EDIT_NUMBER_EFFECTS[after.numberEffect] || EDIT_NUMBER_EFFECTS.roll,
+        });
+      }
+      return rows;
+    }
+
+    /** Impact is shown as facts from the backend; missing estimates stay "未知". */
+    function editImpactRows(impact) {
+      if (!impact) return [];
+      const rows = [];
+      if (impact.voice === 'missing') rows.push({ key: 'voice', label: '声音', value: '缺配音 · 本地预览用静音占位', tone: 'orange' });
+      else if (impact.voice === 'replaced') rows.push({ key: 'voice', label: '声音', value: '已换新 WAV · 采纳后请确认补配', tone: 'orange' });
+      else rows.push({ key: 'voice', label: '声音', value: '沿用现有配音', tone: 'green' });
+
+      rows.push({ key: 'subtitle', label: '字幕', value: impact.subtitle ? '会随新文字更新' : '不变', tone: impact.subtitle ? 'blue' : null });
+      const shots = Array.isArray(impact.shots) ? impact.shots.filter((item) => Number.isFinite(Number(item))) : [];
+      rows.push({
+        key: 'shots',
+        label: '镜头',
+        value: shots.length ? `${shots.length} 镜时间调整（#${shots.map((item) => Number(item)).join('、#')}）` : '时间不变',
+        tone: shots.length ? 'blue' : null,
+      });
+      const reuse = Array.isArray(impact.reuseChapters)
+        ? impact.reuseChapters.map((item) => String(item).trim()).filter(Boolean)
+        : [];
+      const deltaKnown = impact.deltaSec !== null && impact.deltaSec !== undefined;
+      const shifted = !deltaKnown || Number(impact.deltaSec) !== 0;
+      const timing = shifted
+        ? (deltaKnown ? '后续章节时间顺移' : '后续章节时间顺移（缺配音，幅度未知）')
+        : '总时长不变';
+      rows.push({
+        key: 'reuse',
+        label: '未改章节',
+        value: reuse.length
+          ? `预计可复用（${reuse.join('、')}），出片时核对缓存；${timing}`
+          : `没有可复用章节；${timing}`,
+        tone: shifted ? 'orange' : 'green',
+      });
+      if (impact.deltaSec === null || impact.deltaSec === undefined) {
+        rows.push({ key: 'delta', label: '总时长', value: '未知（缺配音时无法估算）', tone: 'orange' });
+      } else {
+        const delta = Number(impact.deltaSec);
+        rows.push({ key: 'delta', label: '总时长', value: editSeconds(delta), tone: delta === 0 ? null : 'blue' });
+      }
+      rows.push({
+        key: 'number',
+        label: '数字',
+        value: impact.numberReview ? '这句涉及数字，请重新核对来源（不要假定数值已改）' : '无变化',
+        tone: impact.numberReview ? 'orange' : null,
+      });
+      return rows;
+    }
+
+    function editPreviewNotice(impact) {
+      if (!impact) return '本地预览只在本机生成，不产生费用。';
+      if (impact.voice === 'missing') {
+        return '这句没有可用新配音：预览会用与原句等长的静音占位并清楚标注，不会用旧配音顶替。'
+          + '本地预览不产生费用；可自行补录，云端配音费用待确认。';
+      }
+      if (impact.voice === 'replaced') {
+        return '预览使用你这次选的新 WAV。本地预览不产生费用；可自行补录或重新生成配音，云端配音费用待确认。';
+      }
+      return '预览沿用现有配音。只在本机生成，不产生费用；如需补录或重配，云端配音费用待确认。';
+    }
+
+    function editApplyNotice(candidate) {
+      const impact = (candidate && candidate.impact) || {};
+      const beforeText = String((candidate && candidate.before && candidate.before.text) ?? '');
+      const afterText = String((candidate && candidate.after && candidate.after.text) ?? '');
+      let message = '改稿已采纳。';
+      if (impact.voice === 'missing') {
+        message += ' 这句还没有新配音，尚未补配；预览里的静音只是占位，旧配音不会顶替新句子。'
+          + '可自行补录，云端配音费用待确认。';
+      } else if (impact.voice === 'replaced') {
+        message += ' 已随候选换上新 WAV；请确认它和新文字匹配，必要时重新生成配音（云端配音费用待确认）。';
+      } else if (beforeText !== afterText) {
+        message += ' 注意：影响里标为沿用现有配音，但文字已经改了；旧声不能代表新句子，可自行补录，云端配音费用待确认。';
+      }
+      if (impact.numberReview) message += ' 这句涉及数字，出片前请重新核对来源，不要假定数值已改。';
+      return message;
+    }
+
+    function editFileError(file) {
+      if (!file) return '没有选择文件。';
+      if (!/\.wav$/iu.test(String(file.name || ''))) return '请选择 .wav 文件；这句只接受 24kHz 单声道 16bit WAV。';
+      const size = Number(file.size);
+      if (!Number.isFinite(size) || size <= 0) return '文件是空的，换一个 WAV。';
+      if (size > 20 * 1024 * 1024) return 'WAV 超过 20 MB，请先压缩到 20 MB 以内。';
+      return '';
+    }
+
+    function editClipUrl(response) {
+      if (!response || typeof response.data !== 'string' || !response.data) return '';
+      const mediaType = typeof response.mediaType === 'string' && response.mediaType ? response.mediaType : 'audio/wav';
+      return `data:${mediaType};base64,${response.data}`;
+    }
+
+    function editRunActive(run) {
+      return Boolean(run) && ['queued', 'running', 'cancelling'].includes(run.status);
+    }
+
+    function editRunLabel(run) {
+      if (!run) return '';
+      if (run.status === 'failed') return '预览失败';
+      if (run.status === 'succeeded') return '预览已生成';
+      if (run.status === 'cancelled') return '预览已取消';
+      return run.phase ? `预览中 · ${run.phase}` : '正在生成预览…';
+    }
+
+    function editCandidateMatches(candidate, target) {
+      return Boolean(candidate && target && candidate.lineId === target.lineId);
+    }
+
+    /**
+     * Reconnect after a host remount: the editor's local run handle is gone,
+     * but the render keeps running in the pack. Choose the current episode's
+     * own active edit-preview, and only when the staged candidate it belongs
+     * to is still the one in editState at the same revision. Never starts one.
+     */
+    function editResumeFor({ runs, state, episodeId, revision }) {
+      const candidate = state && state.candidate;
+      if (!candidate || !candidate.lineId) return null;
+      if (revision !== undefined && revision !== null
+        && Number(candidate.baseRevision) !== Number(revision)) return null;
+      const list = Array.isArray(runs) ? runs : [];
+      const run = list
+        .filter((item) => item && item.kind === 'edit-preview' && editRunActive(item)
+          && (!episodeId || !item.episodeId || item.episodeId === episodeId))
+        .sort((left, right) => String(right.createdAt || '').localeCompare(String(left.createdAt || '')))[0];
+      return run ? { run: { ...run, candidateId: candidate.id }, candidate } : null;
+    }
+
+    function editUndoLabel(plan, undo) {
+      if (!undo) return '';
+      return `撤回上一处改稿（${editLineLabel(plan, undo.lineId)}）`;
+    }
+
+    function EditStateCard({ plan, episode, candidate, undo, busy, onContinue, onDiscard, onUndo }) {
+      const [confirming, setConfirming] = React.useState(false);
+      if (!candidate && !undo) return null;
+      const revision = episode && episode.revision;
+      const stale = candidate ? !editFresh(candidate, revision) : false;
+      const noop = candidate ? editCandidateNoop(candidate) : false;
+      const canUndo = editUndoAvailable(undo, candidate, revision);
+      return h('div', { className: 'rf-card rf-edit-summary', 'data-edit-summary': 'true' },
+        h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+          h('div', null,
+            h('h3', null, candidate
+              ? (noop ? '上次打开过一句改稿，还没有改动' : '本期有一处未采纳的改稿')
+              : '上一处改稿可撤回'),
+            h('p', { className: 'rf-muted' }, `当前稿件版本 r${revision ?? '?'}。`)),
+          candidate
+            ? h(Chip, { tone: stale ? 'red' : noop ? null : 'blue' },
+              stale ? `已过期 · 基于 r${candidate.baseRevision}` : noop ? '未改动' : '已暂存，未采纳')
+            : h(Chip, { tone: 'green' }, '已采纳')),
+        candidate
+          ? h('div', { className: 'rf-edit-block' },
+            h('b', null, editLineLabel(plan, candidate.lineId)),
+            h('p', { className: 'rf-muted' }, editExcerpt(candidate.after && candidate.after.text, 90)),
+            stale
+              ? h('p', { className: 'rf-edit-warn' }, `这处改动基于旧版本 r${candidate.baseRevision}，当前是 r${revision}；不能直接采纳。请打开后刷新本期重新修改。`)
+              : null,
+            h('div', { className: 'rf-actions' },
+              h('button', {
+                className: 'rf-button', type: 'button', 'data-edit-continue': 'true', disabled: busy,
+                onClick: () => onContinue(candidate),
+              }, stale ? '打开并刷新' : '继续改稿'),
+              confirming
+                ? h(React.Fragment, null,
+                  h('button', {
+                    className: 'rf-button', type: 'button', 'data-edit-discard-confirm': 'true', disabled: busy,
+                    onClick: () => { setConfirming(false); onDiscard(candidate); },
+                  }, '确认放弃'),
+                  h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: () => setConfirming(false) }, '保留候选'))
+                : h('button', {
+                  className: 'rf-button', type: 'button', 'data-edit-discard': 'true', disabled: busy,
+                  onClick: () => setConfirming(true),
+                }, '放弃候选')))
+          : null,
+        undo
+          ? h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('p', { className: 'rf-muted' }, `下一步：${canUndo
+              ? editUndoLabel(plan, undo)
+              : candidate ? '先处理上面的未采纳候选，再撤回上一处改稿' : `撤回已失效（当前 r${revision}）`}。`),
+            h('button', {
+              className: 'rf-button', type: 'button', 'data-edit-undo': 'true',
+              disabled: busy || !canUndo, onClick: () => onUndo(undo),
+            }, canUndo ? '撤回上一处改稿' : '先处理当前候选'))
+          : null);
     }
 
     /* multi-evidence helpers: pure, no React or DOM. */
@@ -1399,6 +2115,7 @@ window.__ModuleLoader__.load({
     function StoryboardTab({
       detail, plan, busy, onSave, proposal, suggestion, semanticBusy, semanticMode, semanticError,
       onSuggest, onApplySuggestion, onDiscardSuggestion, onApproveChapter, onApproveAll, onRedraft,
+      onEditLine, editingLineId,
     }) {
       const [showJson, setShowJson] = React.useState(false);
       const [text, setText] = React.useState(detail.storyboard);
@@ -1410,6 +2127,16 @@ window.__ModuleLoader__.load({
       const suggestionStale = Boolean(suggestion && suggestion.status === 'suggested'
         && Number(suggestion.baseRevision) !== Number(detail.episode.revision));
       return h('div', { style: { display: 'grid', gap: 14 } },
+        onEditLine && plan.rows.length
+          ? h('div', { className: 'rf-card', 'data-edit-launcher': 'true' },
+            h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+              h('div', null,
+                h('h3', null, '改稿与节奏'),
+                h('p', { className: 'rf-muted' }, '不用手写 JSON：选一句，改文字、换这句的 WAV、调镜头入点与数字动画，先看前后变化再采纳。')),
+              h(Chip, { tone: 'blue' }, '逐句修改')),
+            h(SentencePicker, { plan, onOpen: (lineId) => onEditLine(lineId, null) }),
+            h('p', { className: 'rf-muted' }, '也可以直接在下方镜头表里点「改稿」，会同时选中这句和那个镜头。'))
+          : null,
         h('div', { className: 'rf-card' },
           h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
             h('div', null,
@@ -1485,15 +2212,24 @@ window.__ModuleLoader__.load({
           h('h3', null, '镜头'),
           plan.shots.length === 0
             ? h('p', { className: 'rf-muted' }, '还没有镜头。生成 AI 建议或草案并采用，或直接编辑 JSON 保存，这里会列出引擎实际会编译的镜头。')
-            : h('table', { className: 'rf-table' },
-              h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, '句'), h('th', null, '版式'), h('th', null, '素材'))),
-              h('tbody', null, plan.shots.map((shot) => h('tr', { key: shot.index },
-                h('td', null, shot.index),
-                h('td', null, h('code', null, shot.line)),
-                h('td', null, shot.layout),
-                h('td', null, Array.isArray(shot.sources)
-                  ? shot.sources.map((source) => (typeof source === 'string' ? source : source?.id)).filter(Boolean).join(' / ')
-                  : '')))))));
+            : h('div', { style: { overflowX: 'auto' } }, h('table', { className: 'rf-table' },
+              h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, '句'), h('th', null, '版式'), h('th', null, '素材'), onEditLine ? h('th', null, '改稿') : null)),
+              h('tbody', null, plan.shots.map((shot) => h('tr', {
+                key: shot.index,
+                'data-editing': editingLineId === shot.line ? 'true' : 'false',
+              },
+              h('td', null, shot.index),
+              h('td', null, h('code', null, shot.line)),
+              h('td', null, shot.layout),
+              h('td', null, Array.isArray(shot.sources)
+                ? shot.sources.map((source) => (typeof source === 'string' ? source : source?.id)).filter(Boolean).join(' / ')
+                : ''),
+              onEditLine
+                ? h('td', null, h('button', {
+                  className: 'rf-button', type: 'button', 'data-edit-shot': shot.index,
+                  onClick: () => onEditLine(shot.line, shot.index),
+                }, '改稿'))
+                : null)))))));
     }
 
 
@@ -1504,6 +2240,1030 @@ window.__ModuleLoader__.load({
         h('ul', { className: 'rf-check-list' }, items.map((item) => h('li', { className: 'rf-check', 'data-status': 'warn', key: item },
           h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
           h('div', null, h('b', null, item), h('span', null, '下一阶段接入'))))));
+    }
+
+    function SentencePicker({ plan, onOpen }) {
+      const rows = editPlanRows(plan);
+      const first = rows[0] || null;
+      const [chapterIndex, setChapterIndex] = React.useState(() => (first && Number.isInteger(first.chapterIndex) ? first.chapterIndex : 0));
+      const [lineId, setLineId] = React.useState(() => (first ? first.stableId : ''));
+      if (!rows.length) return null;
+      const inChapter = rows.filter((row) => row.chapterIndex === chapterIndex);
+      const selected = inChapter.some((row) => row.stableId === lineId)
+        ? lineId
+        : (inChapter[0] ? inChapter[0].stableId : '');
+      const changeChapter = (value) => {
+        const next = Number(value);
+        setChapterIndex(next);
+        const nextFirst = rows.find((row) => row.chapterIndex === next);
+        setLineId(nextFirst ? nextFirst.stableId : '');
+      };
+      return h('div', { className: 'rf-edit-picker' },
+        h('div', { className: 'rf-edit-inline' },
+          h('div', { className: 'rf-field' },
+            h('label', { htmlFor: 'rf-edit-chapter' }, '章节'),
+            h('select', {
+              id: 'rf-edit-chapter', className: 'rf-select', value: chapterIndex,
+              onChange: (event) => changeChapter(event.target.value),
+            }, (plan.chapters || []).map((chapter) => h('option', { key: chapter.index, value: chapter.index },
+              `${String(chapter.index + 1).padStart(2, '0')} ${chapter.name}`)))),
+          h('div', { className: 'rf-field' },
+            h('label', { htmlFor: 'rf-edit-line' }, '句子'),
+            h('select', {
+              id: 'rf-edit-line', className: 'rf-select', value: selected,
+              onChange: (event) => setLineId(event.target.value),
+            }, inChapter.map((row, index) => h('option', { key: row.stableId, value: row.stableId },
+              `第 ${index + 1} 句 · ${editExcerpt(row.sub, 26)}`)))),
+          h('button', {
+            className: 'rf-button', type: 'button', 'data-primary': 'true', 'data-edit-open': 'true',
+            disabled: !selected, onClick: () => onOpen(selected),
+          }, '改稿与节奏')));
+    }
+
+    function SentenceEditPanel({ api, episodeId, detail, plan, target, voice, resumeRun, onClose, onSwitchLine, onChanged, onDirtyChange }) {
+      const revision = detail.episode.revision;
+      const [state, setState] = React.useState({ mode: 'loading', candidate: null, undo: null });
+      const [form, setForm] = React.useState(null);
+      const [baseline, setBaseline] = React.useState(null);
+      const [voiceDraft, setVoiceDraft] = React.useState(null);
+      const [voicePending, setVoicePending] = React.useState(false);
+      // A shot's stored in-point is visible in `plan`; `offTouched` only says
+      // whether the creator explicitly changed the seconds field, so an
+      // untouched field is omitted instead of resetting the shot to zero.
+      const [offTouched, setOffTouched] = React.useState(false);
+      const [busy, setBusy] = React.useState('');
+      // The prop revision comes from the page's last load. An apply/undo
+      // response carries the revision the server really wrote, so keep that
+      // confirmed number and let it lead until the page catches up.
+      const [confirmedRevision, setConfirmedRevision] = React.useState(null);
+      const liveRevision = editLiveRevision(revision, confirmedRevision);
+      const noteRevision = (value) => {
+        const next = Number(value);
+        if (Number.isFinite(next)) {
+          setConfirmedRevision((current) => editLiveRevision(current, next));
+        }
+      };
+      const [error, setError] = React.useState('');
+      const [notice, setNotice] = React.useState('');
+      const [confirm, setConfirm] = React.useState(null);
+      const [editRun, setEditRun] = React.useState(null);
+      const [clips, setClips] = React.useState({ before: '', after: '' });
+      const [applied, setApplied] = React.useState('');
+      const alive = React.useRef(true);
+      const closeRef = React.useRef(() => {});
+      const voiceInput = React.useRef(null);
+      const beforeVideo = React.useRef(null);
+      const afterVideo = React.useRef(null);
+      const sequence = React.useRef(false);
+
+      const handleError = (cause) => {
+        setError(String((cause && cause.message) || cause || '操作失败。'));
+      };
+
+      const initialize = React.useCallback(async () => {
+        setBusy('load');
+        setError('');
+        setNotice('');
+        try {
+          // Opening is read-only: the script's own line and the shot's stored
+          // timing become a local draft. No candidate is staged until the
+          // creator asks to stage or preview.
+          const opened = await editLoadOpen(api, episodeId, plan, target);
+          if (!alive.current) return;
+          if (opened.mode === 'error') {
+            handleError(opened.error);
+            setState({ mode: 'error', candidate: null, undo: opened.undo || null });
+            setForm(null);
+            setBaseline(null);
+            return;
+          }
+          setState({ mode: opened.mode, candidate: opened.candidate, undo: opened.undo });
+          setForm(opened.form);
+          setBaseline(opened.baseline);
+          setVoiceDraft(null);
+          setVoicePending(false);
+          setOffTouched(false);
+          setClips({ before: '', after: '' });
+          setEditRun(null);
+          const restored = opened.candidate;
+          if (restored && restored.preview) {
+            // A finished preview is stored with the candidate: show its clips
+            // instead of asking the creator to render the same thing again.
+            for (const side of ['before', 'after']) {
+              try {
+                const clip = await api('editClip', { id: episodeId, candidateId: restored.id, side });
+                if (!alive.current) return;
+                setClips((current) => ({ ...current, [side]: editClipUrl(clip) }));
+              } catch { /* loading stays explicit if a clip is unreadable */ }
+            }
+          } else if (restored && resumeRun && editRunActive(resumeRun)
+            && editCandidateMatches(restored, target)) {
+            // The host remounted while the pack kept rendering. Reattach the
+            // run handle so the panel polls it; never start another preview.
+            setEditRun({ ...resumeRun, candidateId: restored.id });
+            setNotice('本地预览仍在生成，已接回任务状态；只在本机运行，不产生费用。');
+          } else if (restored && !resumeRun) {
+            // A panel-only remount loses its local run handle before the page
+            // can hand one back. Look this episode up again and reattach the
+            // same candidate's render; this read never starts anything.
+            const runs = await api('listRuns', { id: episodeId }).catch(() => []);
+            const found = alive.current
+              ? editResumeFor({ runs, state: { candidate: restored }, episodeId, revision })
+              : null;
+            if (found && editCandidateMatches(found.candidate, target)) {
+              setEditRun({ ...found.run, candidateId: restored.id });
+              setNotice('本地预览仍在生成，已接回任务状态；只在本机运行，不产生费用。');
+            }
+          }
+        } catch (cause) {
+          if (!alive.current) return;
+          handleError(cause);
+          setState((current) => ({ ...current, mode: 'error' }));
+        } finally {
+          if (alive.current) setBusy('');
+        }
+      }, [api, episodeId, plan, target.lineId, target.shotIndex]);
+
+      React.useEffect(() => {
+        alive.current = true;
+        void initialize();
+        return () => { alive.current = false; };
+      }, []);
+
+      const update = (key, value) => {
+        setError('');
+        setNotice('');
+        setClips({ before: '', after: '' });
+        setEditRun(null);
+        if (key === 'shotIndex') {
+          setOffTouched(false);
+          setForm((current) => current ? editFormForShot({
+            form: current, plan, lineId: target.lineId, shotIndex: value, candidate: state.candidate,
+          }) : current);
+          setBaseline((current) => current
+            ? { ...current, ...editTimingFor(plan, target.lineId, value, state.candidate) }
+            : current);
+          return;
+        }
+        if (key === 'off') setOffTouched(true);
+        setForm((current) => (current ? { ...current, [key]: value } : current));
+      };
+
+      const chooseVoice = async (event) => {
+        const file = event.target.files && event.target.files[0];
+        event.target.value = '';
+        if (!file) return;
+        const problem = editFileError(file);
+        if (problem) { setError(problem); return; }
+        setError('');
+        try {
+          const data = toBase64(await file.arrayBuffer());
+          if (!alive.current) return;
+          setVoiceDraft({ data, name: file.name });
+          setVoicePending(true);
+          setClips({ before: '', after: '' });
+          setEditRun(null);
+          setNotice('新 WAV 已选好；暂存或预览时才会生效。');
+        } catch (cause) {
+          handleError(cause);
+        }
+      };
+
+      const stageNow = async () => {
+        if (!form) return null;
+        const previous = state.candidate;
+        if (previous && !editFresh(previous, revision)) {
+          setError('这处候选已过期，不能继续暂存；请先刷新本期。');
+          return null;
+        }
+        const validation = editValidate(form, { plan, lineId: target.lineId });
+        if (!validation.ok) { setError('先处理标红的问题，再暂存。'); return null; }
+        const textChanged = previous
+          ? String(form.text ?? '').trim() !== String((previous.after && previous.after.text) ?? '').trim()
+          : true;
+        const previousVoice = Boolean(previous && previous.impact && previous.impact.voice === 'replaced');
+        setBusy('stage');
+        setError('');
+        setNotice('');
+        try {
+          const payload = editStagePayload({
+            id: episodeId, expectedRevision: revision, lineId: target.lineId, form, plan,
+            includeOff: editIncludeOff(form, previous, offTouched), previousCandidate: previous,
+          });
+          if (voiceDraft) payload.voiceData = voiceDraft.data;
+          const result = await api('stageEdit', payload);
+          if (!alive.current) return null;
+          const staged = result.candidate;
+          const timing = editTimingFor(plan, target.lineId, staged.shotIndex, staged);
+          setState((current) => ({ mode: 'ready', candidate: staged, undo: result.undo || current.undo }));
+          setForm({ ...editFormFromCandidate(staged), ...timing, voiceData: '', voiceName: '' });
+          setBaseline(editBaselineFor({
+            plan, lineId: target.lineId, shotIndex: staged.shotIndex,
+            text: staged.after && staged.after.text, candidate: staged,
+          }));
+          setVoiceDraft(null);
+          setVoicePending(false);
+          setOffTouched(false);
+          setClips({ before: '', after: '' });
+          setEditRun(null);
+          setApplied('');
+          const droppedVoice = previousVoice && textChanged && !payload.voiceData && !payload.reuseVoiceFrom;
+          setNotice(droppedVoice
+            ? '改动已暂存。文字变了，上一版候选的 WAV 没有沿用到新文字；请重新选 WAV，或采纳后补配。'
+            : '已暂存为候选（未采纳）；可以直接预览，或继续调整。');
+          return staged;
+        } catch (cause) {
+          handleError(cause);
+          return null;
+        } finally {
+          if (alive.current) setBusy('');
+        }
+      };
+
+      const startPreview = async () => {
+        if (busy || editRunActive(editRun)) return;
+        if (shotSelectionOnly) {
+          setError('已切换镜头，但还没改内容；先调整入点或数字，再生成预览。');
+          return;
+        }
+        let current = state.candidate;
+        const change = Boolean(editFormChange(form, current, plan, target.lineId) || voicePending);
+        if (change) {
+          current = await stageNow();
+          if (!current) return;
+        }
+        if (!current) {
+          setError('先改一句文字或镜头，再生成预览。');
+          return;
+        }
+        if (!editFresh(current, revision)) {
+          setError('这处候选已过期，不能预览；请先刷新本期。');
+          return;
+        }
+        if (editCandidateNoop(current)) {
+          setError('这处候选还没有实际变化，不需要预览。');
+          return;
+        }
+        setBusy('preview');
+        setError('');
+        setNotice('');
+        try {
+          const run = await api('previewEdit', { id: episodeId, expectedRevision: revision, candidateId: current.id });
+          if (!alive.current) return;
+          setEditRun({ ...run, candidateId: current.id });
+          setClips({ before: '', after: '' });
+          setNotice('本地预览正在生成；只在本机运行，不产生费用。');
+        } catch (cause) {
+          handleError(cause);
+        } finally {
+          if (alive.current) setBusy('');
+        }
+      };
+
+      React.useEffect(() => {
+        if (!editRun || !editRunActive(editRun)) return undefined;
+        let stopped = false;
+        let inflight = false;
+        const timer = setInterval(async () => {
+          if (inflight) return;
+          inflight = true;
+          try {
+            const next = await api('runStatus', { runId: editRun.id });
+            if (stopped || !alive.current) return;
+            setEditRun((current) => ({ ...(current || {}), ...next, candidateId: (current && current.candidateId) || editRun.candidateId }));
+            if (next.status === 'succeeded') {
+              stopped = true;
+              const data = await api('editState', { id: episodeId });
+              if (!alive.current) return;
+              const nextCandidate = (data && data.candidate) || null;
+              if (!nextCandidate || !nextCandidate.preview || nextCandidate.id !== editRun.candidateId) {
+                setError('预览完成时候选已更新，这份预览不能用于采纳；请重新预览。');
+                return;
+              }
+              const timing = editTimingFor(plan, target.lineId, nextCandidate.shotIndex, nextCandidate);
+              setState((current) => ({ ...current, mode: 'ready', candidate: nextCandidate, undo: (data && data.undo) || current.undo }));
+              setForm({ ...editFormFromCandidate(nextCandidate), ...timing, voiceData: '', voiceName: '' });
+              setBaseline(editBaselineFor({
+                plan, lineId: target.lineId, shotIndex: nextCandidate.shotIndex,
+                text: nextCandidate.after && nextCandidate.after.text, candidate: nextCandidate,
+              }));
+              setOffTouched(false);
+              setVoiceDraft(null);
+              setVoicePending(false);
+              setNotice('本地预览已生成。播放前后视频，确认后再采纳。');
+              for (const side of ['before', 'after']) {
+                try {
+                  const clip = await api('editClip', { id: episodeId, candidateId: editRun.candidateId, side });
+                  if (!alive.current) return;
+                  setClips((current) => ({ ...current, [side]: editClipUrl(clip) }));
+                } catch (cause) {
+                  if (alive.current) setError(`片段载入失败：${cause.message}`);
+                }
+              }
+            } else if (next.status === 'failed') {
+              stopped = true;
+              setError(next.error || '本地预览失败，请查看任务日志。');
+            } else if (next.status === 'cancelled') {
+              stopped = true;
+              setNotice('已取消本地预览。');
+            }
+          } catch (cause) {
+            if (alive.current) setError(cause.message);
+          } finally {
+            inflight = false;
+          }
+        }, 1500);
+        return () => { stopped = true; clearInterval(timer); };
+      }, [editRun, api, episodeId, plan, target.lineId]);
+
+      React.useEffect(() => {
+        const dirty = Boolean((form && editFormDirty(form, state.candidate, baseline)) || voicePending);
+        if (!dirty || typeof window === 'undefined') return undefined;
+        const warn = (event) => { event.preventDefault(); event.returnValue = ''; };
+        window.addEventListener('beforeunload', warn);
+        return () => window.removeEventListener('beforeunload', warn);
+      }, [form, state.candidate, baseline, voicePending]);
+
+      const loadClips = async () => {
+        const candidateId = (editRun && editRun.candidateId) || (state.candidate && state.candidate.id);
+        if (!candidateId) return;
+        setBusy('clips');
+        setError('');
+        try {
+          for (const side of ['before', 'after']) {
+            const clip = await api('editClip', { id: episodeId, candidateId, side });
+            if (!alive.current) return;
+            setClips((current) => ({ ...current, [side]: editClipUrl(clip) }));
+          }
+        } catch (cause) {
+          handleError(cause);
+        } finally {
+          if (alive.current) setBusy('');
+        }
+      };
+
+      const applyNow = async () => {
+        const current = state.candidate;
+        if (!current) return;
+        const dirty = Boolean(editFormDirty(form, current, baseline) || voicePending);
+        if (!editCanApply(current, revision, { dirty, busy: Boolean(busy), runningPreview: editRunActive(editRun) })) return;
+        setBusy('apply');
+        setError('');
+        setNotice('');
+        try {
+          const result = await api('applyEdit', { id: episodeId, expectedRevision: revision, candidateId: current.id });
+          if (!alive.current) return;
+          // The response is the commit receipt. Bind its revision and undo
+          // before asking the page to reload: the old snapshot is not a valid
+          // undo for this apply, and it must not flash as "撤回已失效" while
+          // the refresh is still in flight.
+          const appliedRevision = Number(result && result.episode && result.episode.revision);
+          const appliedUndo = (result && result.undo) || null;
+          if (Number.isFinite(appliedRevision)) noteRevision(appliedRevision);
+          const message = editApplyNotice(current);
+          setApplied(message);
+          setState({ mode: 'applied', candidate: null, undo: appliedUndo });
+          setForm(null);
+          setBaseline(null);
+          setVoiceDraft(null);
+          setVoicePending(false);
+          setOffTouched(false);
+          setClips({ before: '', after: '' });
+          setEditRun(null);
+          let refreshed = null;
+          let refreshError = null;
+          try {
+            refreshed = await onChanged(message);
+          } catch (cause) {
+            refreshError = cause;
+          }
+          if (!alive.current) return;
+          const latestRevision = Number(refreshed && refreshed.episode && refreshed.episode.revision);
+          // Only a refreshed episode above the committed revision proves a
+          // later version landed. Then the one-step undo belongs to that newer
+          // apply, so never offer it as if it reverted this change.
+          const overwritten = Number.isFinite(appliedRevision) && Number.isFinite(latestRevision)
+            && latestRevision > appliedRevision;
+          let latest = null;
+          let readError = null;
+          if (!overwritten) {
+            try {
+              latest = await api('editState', { id: episodeId });
+            } catch (cause) {
+              readError = cause;
+            }
+          }
+          if (!alive.current) return;
+          if (overwritten) {
+            setState({ mode: 'applied', candidate: null, undo: null });
+            setNotice('');
+            setError(`改动已采纳到 r${appliedRevision}，但本期随后又被更新到 r${latestRevision}；这次撤回已被后续版本覆盖。请刷新核对后再改。`);
+            return;
+          }
+          const latestUndo = (latest && latest.undo) || null;
+          const undoIsOurs = !latestUndo || !Number.isFinite(appliedRevision)
+            || Number(latestUndo.revision) === appliedRevision;
+          setState({
+            mode: 'applied',
+            candidate: (latest && latest.candidate) || null,
+            undo: undoIsOurs ? (appliedUndo || latestUndo) : null,
+          });
+          if (refreshError) setError(`改动已采纳，但刷新本期失败：${refreshError.message}；可稍后刷新核对。`);
+          else if (readError) setError(`改动已采纳，但读取最新改稿状态失败：${readError.message}；可刷新本期再继续。`);
+          else if (!undoIsOurs) setError('改动已采纳，但本期的撤回记录已被后续版本替换；为避免撤错，已停用这次撤回。请刷新核对。');
+        } catch (cause) {
+          handleError(cause);
+        } finally {
+          if (alive.current) setBusy('');
+        }
+      };
+
+      const undoNow = async () => {
+        const targetUndo = state.undo;
+        if (!targetUndo || state.candidate) return;
+        if (Number(targetUndo.revision) !== Number(liveRevision)) {
+          setError('撤回已失效：这一期在采纳后又有修改。');
+          return;
+        }
+        setBusy('undo');
+        setError('');
+        try {
+          const result = await api('undoEdit', { id: episodeId, expectedRevision: liveRevision, undoId: targetUndo.id });
+          if (!alive.current) return;
+          const undoneRevision = Number(result && result.episode && result.episode.revision);
+          if (Number.isFinite(undoneRevision)) noteRevision(undoneRevision);
+          // The undo response already names the restored revision; this step's
+          // undo is consumed, and a later one must not be adopted blindly.
+          setState({ mode: 'empty', candidate: null, undo: null });
+          setNotice('已撤回上一处改稿。');
+          setApplied('');
+          try {
+            await onChanged('已撤回上一处改稿。');
+          } catch (cause) {
+            if (alive.current) setError(`已撤回，但刷新本期失败：${cause.message}；可稍后刷新核对。`);
+            return;
+          }
+          let data = null;
+          let readError = null;
+          try {
+            data = await api('editState', { id: episodeId });
+          } catch (cause) {
+            readError = cause;
+          }
+          if (!alive.current) return;
+          if (readError) setError(`已撤回，但读取最新改稿状态失败：${readError.message}；可刷新本期核对。`);
+          const undo = (data && data.undo) || null;
+          const sameRevision = !Number.isFinite(undoneRevision) || !undo
+            || Number(undo.revision) === undoneRevision;
+          setState({ mode: 'empty', candidate: (data && data.candidate) || null, undo: sameRevision ? undo : null });
+        } catch (cause) {
+          handleError(cause);
+        } finally {
+          if (alive.current) setBusy('');
+        }
+      };
+
+      const discardNow = async () => {
+        const current = state.candidate;
+        if (!current) return;
+        setBusy('discard');
+        setConfirm(null);
+        setError('');
+        try {
+          await api('discardEdit', { id: episodeId, expectedRevision: revision, candidateId: current.id });
+          if (!alive.current) return;
+          setState({ mode: 'empty', candidate: null, undo: state.undo });
+          setForm(null);
+          setBaseline(null);
+          setVoiceDraft(null);
+          setVoicePending(false);
+          setOffTouched(false);
+          setClips({ before: '', after: '' });
+          setEditRun(null);
+          setNotice('已放弃这处候选；本期稿件与分镜没有变化。');
+          await onChanged('已放弃这处候选；本期稿件与分镜没有变化。');
+          const data = await api('editState', { id: episodeId });
+          if (alive.current) setState({ mode: 'empty', candidate: (data && data.candidate) || null, undo: (data && data.undo) || null });
+        } catch (cause) {
+          handleError(cause);
+        } finally {
+          if (alive.current) setBusy('');
+        }
+      };
+
+      const discardConflict = async () => {
+        const other = state.candidate;
+        if (!other) return;
+        setBusy('discard');
+        setError('');
+        try {
+          await api('discardEdit', { id: episodeId, expectedRevision: revision, candidateId: other.id });
+          if (!alive.current) return;
+          setState({ mode: 'empty', candidate: null, undo: state.undo });
+          setForm(null);
+          setBaseline(null);
+          await onChanged('已放弃另一句的候选，可以改这一句了。');
+          await initialize();
+        } catch (cause) {
+          handleError(cause);
+        } finally {
+          if (alive.current) setBusy('');
+        }
+      };
+
+      const cancelPreview = async () => {
+        if (!editRun) return;
+        try {
+          const next = await api('cancelRun', { runId: editRun.id });
+          if (alive.current) setEditRun({ ...next, candidateId: editRun.candidateId });
+        } catch (cause) {
+          handleError(cause);
+        }
+      };
+
+      const playClip = (node) => {
+        if (!node) return;
+        try {
+          node.currentTime = 0;
+          const started = node.play();
+          if (started && typeof started.catch === 'function') {
+            started.catch(() => { sequence.current = false; });
+          }
+        } catch { sequence.current = false; }
+      };
+
+      // Playback uses the visible <video> elements; a hidden Audio object would
+      // let a preview "pass" while the creator cannot see the picture.
+      const playSequence = () => {
+        if (!beforeVideo.current || !afterVideo.current) return;
+        sequence.current = true;
+        if (afterVideo.current) {
+          afterVideo.current.pause();
+          afterVideo.current.currentTime = 0;
+        }
+        playClip(beforeVideo.current);
+      };
+
+      const onBeforeEnded = () => {
+        if (!sequence.current) return;
+        sequence.current = false;
+        playClip(afterVideo.current);
+      };
+
+      const dirtyNow = Boolean((form && editFormDirty(form, state.candidate, baseline)) || voicePending);
+      // The page-level selector and the episode return button ask this before
+      // leaving: an unstaged sentence must not disappear on an in-app switch.
+      React.useEffect(() => {
+        if (typeof onDirtyChange === 'function') onDirtyChange(dirtyNow);
+      }, [dirtyNow, onDirtyChange]);
+      const requestClose = () => {
+        if (busy) return;
+        if (dirtyNow) { setConfirm({ kind: 'close' }); return; }
+        closeRef.current = () => {};
+        onClose();
+      };
+      closeRef.current = requestClose;
+
+      React.useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onKey = (event) => {
+          if (event.key === 'Escape' && !busy) { event.preventDefault(); closeRef.current(); }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, [busy]);
+
+      const requestDiscard = () => {
+        if (busy || !state.candidate) return;
+        setConfirm({ kind: 'discard' });
+      };
+
+      const refreshStale = async () => {
+        if (busy) return;
+        setBusy('refresh');
+        setError('');
+        setNotice('');
+        try {
+          const data = await onChanged('');
+          const nextRevision = (data && data.episode && data.episode.revision) ?? revision;
+          const nextPlan = (data && data.plan) || plan;
+          const latest = await api('editState', { id: episodeId });
+          let existing = (latest && latest.candidate) || null;
+          if (existing && editCandidateMatches(existing, target) && !editFresh(existing, nextRevision)) {
+            await api('discardEdit', {
+              id: episodeId, expectedRevision: nextRevision, candidateId: existing.id,
+            });
+            existing = null;
+          }
+          const opened = editOpenState({ candidate: existing, undo: latest && latest.undo }, nextPlan, target);
+          if (!alive.current) return;
+          if (opened.mode === 'error') {
+            handleError(opened.error);
+            setState({ mode: 'error', candidate: null, undo: opened.undo || null });
+            setForm(null);
+            setBaseline(null);
+            return;
+          }
+          setState({ mode: opened.mode, candidate: opened.candidate, undo: opened.undo });
+          setForm(opened.form);
+          setBaseline(opened.baseline);
+          setVoiceDraft(null);
+          setVoicePending(false);
+          setOffTouched(false);
+          setClips({ before: '', after: '' });
+          setEditRun(null);
+          setApplied('');
+          setNotice('已刷新到最新版本；这是本地草稿，还没有暂存。');
+        } catch (cause) {
+          handleError(cause);
+        } finally {
+          if (alive.current) setBusy('');
+        }
+      };
+
+      const requestRestart = () => {
+        if (busy) return;
+        if (dirtyNow) { setConfirm({ kind: 'restart' }); return; }
+        void refreshStale();
+      };
+
+      const candidate = state.candidate;
+      const validation = form
+        ? editValidate(form, { plan, lineId: target.lineId })
+        : { ok: false, errors: {}, hasNumber: false, fixed: false, shot: null };
+      const dirty = dirtyNow;
+      const fresh = editFresh(candidate, revision);
+      const undoView = editUndoView({
+        undo: state.undo, revision: liveRevision, candidate, updating: busy === 'apply',
+      });
+      const runningPreview = editRunActive(editRun);
+      const change = Boolean(editFormChange(form, candidate, plan, target.lineId) || voicePending);
+      const shotSelectionOnly = Boolean(candidate && form && !change
+        && editShotValue(form.shotIndex) !== editShotValue(candidate.shotIndex));
+      const canStage = editCanStage(candidate, revision, { dirty: change, busy: Boolean(busy), runningPreview });
+      const canPreview = !shotSelectionOnly && editCanPreview(candidate, revision, {
+        dirty: change, busy: Boolean(busy), runningPreview, valid: validation.ok,
+      });
+      const canApply = Boolean(editCanApply(candidate, revision, {
+        dirty, busy: Boolean(busy), runningPreview,
+      }) && editFindRow(plan, target.lineId));
+      const stagedVoice = Boolean(candidate && candidate.impact && candidate.impact.voice === 'replaced');
+      const row = editFindRow(plan, target.lineId);
+      const originalText = String((row && (row.raw ?? row.text)) ?? '');
+      const textChanged = Boolean(form && String(form.text ?? '').trim() !== originalText.trim());
+      const textChangedSinceStage = Boolean(candidate && form
+        && String(form.text ?? '').trim() !== String((candidate.after && candidate.after.text) ?? '').trim());
+      const voiceContradiction = Boolean(candidate && candidate.impact && candidate.impact.voice === 'unchanged'
+        && String((candidate.before && candidate.before.text) ?? '') !== String((candidate.after && candidate.after.text) ?? ''));
+      const voiceRow = ((voice && voice.rows) || []).find((rowItem) => rowItem.stableId === target.lineId);
+      const shots = form ? editShotsForLine(plan, target.lineId) : [];
+      const selectedShot = editShot(plan, editShotValue(form && form.shotIndex));
+      const fixed = editShotFixed(plan, editShotValue(form && form.shotIndex));
+      const diff = candidate ? editTextDiff(candidate.before && candidate.before.text, candidate.after && candidate.after.text) : null;
+      const fieldChanges = candidate ? editFieldChanges(candidate, {
+        hasNumber: editShotHasNumber(editShot(plan, candidate.shotIndex)),
+      }) : [];
+      const nextStep = state.mode === 'applied'
+        ? '下一步：如这句缺配音或换了文字，可自行补录，云端配音费用待确认；补录后再出片。'
+        : !candidate
+          ? (dirty
+            ? '下一步：预览会自动暂存；也可以只暂存。'
+            : '下一步：改文字或镜头；预览会自动暂存。')
+          : !fresh
+            ? '下一步：先刷新本期，再重新修改；过期候选不能采纳。'
+            : shotSelectionOnly
+              ? '下一步：已切换镜头；调整入点或数字后再预览。'
+              : dirty
+                ? '下一步：暂存或直接预览，把草稿变成候选。'
+              : runningPreview
+                ? '下一步：等待本地预览完成；只在本机运行，不产生费用。'
+                : candidate.preview
+                  ? '下一步：播放前后视频，确认后采纳；缺配音时采纳后要补配。'
+                  : '下一步：生成预览，确认后才能采纳。';
+
+      const header = h('div', { className: 'rf-edit-head' },
+        h('div', null,
+          h('h3', null, `改稿与节奏 · ${editLineLabel(plan, target.lineId)}`),
+          h('p', { className: 'rf-muted' }, `当前稿件版本 r${liveRevision ?? '?'}。只改这一句和可选的一个镜头，其他章节保持原样。`),
+          h('p', { className: 'rf-muted', 'data-edit-next': 'true' }, nextStep)),
+        h('div', { className: 'rf-actions' },
+          h(Chip, { tone: 'blue' }, `版本 r${liveRevision ?? '?'}`),
+          candidate
+            ? h(Chip, { tone: fresh ? 'blue' : 'red' }, fresh ? '候选已暂存' : '候选已过期')
+            : h(Chip, { tone: dirty ? 'orange' : null, 'data-edit-mode': 'draft' }, dirty ? '本地草稿 · 未暂存' : '本地草稿'),
+          dirty && candidate ? h(Chip, { tone: 'orange' }, '候选后又改了') : null,
+          h('button', { className: 'rf-button', type: 'button', disabled: Boolean(busy), onClick: requestClose }, '关闭')));
+
+      const confirmBar = confirm
+        ? h('div', { className: 'rf-edit-confirm', 'data-edit-confirm': confirm.kind },
+          h('p', null, confirm.kind === 'discard'
+            ? '放弃这处已暂存的候选？本期稿件与分镜不会变，候选会被删除。'
+            : confirm.kind === 'restart'
+              ? '刷新本期会丢掉你还没暂存的输入；已暂存的候选也会按最新版本重新判断。继续刷新？'
+              : '这句还有没暂存的输入。离开会丢掉这些输入；已经暂存的候选和已采纳内容会保留。'),
+          h('div', { className: 'rf-actions' },
+            h('button', { className: 'rf-button', type: 'button', onClick: () => setConfirm(null) }, '继续编辑'),
+            h('button', {
+              className: 'rf-button', type: 'button', 'data-primary': 'true',
+              onClick: () => {
+                const current = confirm;
+                setConfirm(null);
+                if (current.kind === 'discard') void discardNow();
+                else if (current.kind === 'restart') void refreshStale();
+                else if (current.kind === 'switch') onSwitchLine(current.lineId, current.shotIndex);
+                else onClose();
+              },
+            }, confirm.kind === 'discard' ? '确认放弃' : confirm.kind === 'restart' ? '刷新本期' : '放弃未暂存改动并离开')))
+        : null;
+
+      const staleBar = candidate && !fresh
+        ? h('div', { className: 'rf-edit-warn', 'data-edit-stale': 'true' },
+          h('p', { style: { margin: 0 } }, `这处候选基于旧版本 r${candidate.baseRevision}，当前是 r${revision}；不能预览或采纳。`),
+          h('div', { className: 'rf-actions', style: { marginTop: 6 } },
+            h('button', { className: 'rf-button', type: 'button', disabled: Boolean(busy), onClick: requestRestart }, '刷新本期并重新开始')))
+        : null;
+
+      if (state.mode === 'loading') {
+        return h('section', { id: 'rf-sentence-edit', className: 'rf-card rf-edit', 'data-sentence-edit': target.lineId },
+          h('h3', null, '改稿与节奏'),
+          h('p', { className: 'rf-muted' }, '正在读取这一句的改稿状态…'));
+      }
+
+      if (state.mode === 'error') {
+        return h('section', { id: 'rf-sentence-edit', className: 'rf-card rf-edit', 'data-sentence-edit': target.lineId },
+          h('h3', null, `改稿与节奏 · ${editLineLabel(plan, target.lineId)}`),
+          error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
+          h('div', { className: 'rf-actions' },
+            h('button', { className: 'rf-button', type: 'button', onClick: () => void initialize() }, '重试'),
+            h('button', { className: 'rf-button', type: 'button', onClick: onClose }, '关闭')));
+      }
+
+      if (state.mode === 'conflict') {
+        const other = state.candidate;
+        return h('section', { id: 'rf-sentence-edit', className: 'rf-card rf-edit', 'data-sentence-edit': target.lineId },
+          h('h3', null, '本期已有一处未采纳的改稿'),
+          h('p', { className: 'rf-muted' }, `${editLineLabel(plan, other.lineId)}「${editExcerpt(other.after && other.after.text, 60)}」`),
+          h('p', { className: 'rf-muted' }, '每期同时只保留一个候选。先继续处理那一句，或放弃它再改这一句。'),
+          error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
+          h('div', { className: 'rf-actions' },
+            h('button', {
+              className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: Boolean(busy),
+              onClick: () => onSwitchLine(other.lineId, other.shotIndex === undefined ? null : other.shotIndex),
+            }, '继续处理那一句'),
+            h('button', { className: 'rf-button', type: 'button', disabled: Boolean(busy), onClick: () => void discardConflict() }, '放弃那一处，改这一句'),
+            h('button', { className: 'rf-button', type: 'button', onClick: onClose }, '关闭')));
+      }
+
+      const formBlock = form
+        ? h('div', { className: 'rf-edit-col', 'data-edit-form': 'true' },
+          h('div', { className: 'rf-edit-block' },
+            h('b', null, '1 · 改这一句的文字'),
+            h('p', { className: 'rf-muted' }, '只改这一句；不带 [编号]，不换行，其他句子和事实变量保持原样。'),
+            h('textarea', {
+              id: 'rf-edit-text', className: 'rf-textarea', style: { minHeight: 88 }, rows: 3,
+              value: form.text, spellCheck: false, autoFocus: true, disabled: Boolean(busy) || runningPreview,
+              onChange: (event) => update('text', event.target.value),
+            }),
+            validation.errors.text ? h('p', { className: 'rf-error' }, validation.errors.text) : null),
+          h('div', { className: 'rf-edit-block' },
+            h('b', null, '2 · 这句的配音'),
+            h('p', { className: 'rf-muted' }, voiceRow && voiceRow.voice
+              ? `现有配音 ${Number(voiceRow.voice.duration).toFixed(2)} 秒；改了文字后它不再代表新句子。`
+              : '这句现在还没有配音。'),
+            h('p', { className: 'rf-muted' }, '需要自己的录音时再选：24kHz 单声道 16bit WAV，20 MB 以内。'),
+            h('div', { className: 'rf-actions' },
+              h('button', {
+                className: 'rf-button', type: 'button', 'data-edit-voice': 'true',
+                disabled: Boolean(busy) || runningPreview,
+                onClick: () => { if (voiceInput.current) voiceInput.current.click(); },
+              }, voiceDraft ? '更换新 WAV' : '选择新 WAV（可选）'),
+              h('input', {
+                ref: voiceInput,
+                type: 'file', accept: 'audio/wav,audio/x-wav,.wav', style: { display: 'none' },
+                'aria-label': '选择这句的新 WAV',
+                disabled: Boolean(busy) || runningPreview, onChange: (event) => void chooseVoice(event),
+              }),
+              voiceDraft ? h('span', { className: 'rf-chip', 'data-tone': 'blue' }, `待提交：${editExcerpt(voiceDraft.name, 24)}`) : null,
+              stagedVoice ? h('span', { className: 'rf-chip', 'data-tone': 'green' }, '候选已带新 WAV') : null),
+            textChanged && !stagedVoice && !voiceDraft && !voicePending
+              ? h('p', { className: 'rf-edit-warn' }, '这版文字没有新配音。预览用与原句等长的静音占位并标注；可自行补录，云端配音费用待确认，旧配音不会顶替新句子。')
+              : stagedVoice && textChangedSinceStage
+                ? h('p', { className: 'rf-edit-warn' }, '候选里的 WAV 对应上一版文字。请确认它仍匹配，或重新选一个 WAV。')
+                : voiceDraft || voicePending
+                  ? h('p', { className: 'rf-muted' }, '新 WAV 已选好；暂存或预览后生效，请确认它匹配当前文字。')
+                    : null),
+          h('div', { className: 'rf-edit-block' },
+            h('b', null, '3 · 镜头入点'),
+            h('div', { className: 'rf-edit-inline' },
+              h('div', { className: 'rf-field' },
+                h('label', { htmlFor: 'rf-edit-shot' }, '从这句开始的镜头'),
+                h('select', {
+                  id: 'rf-edit-shot', className: 'rf-select', value: form.shotIndex === null || form.shotIndex === undefined ? '' : form.shotIndex,
+                  disabled: Boolean(busy) || runningPreview,
+                  onChange: (event) => update('shotIndex', editShotValue(event.target.value)),
+                },
+                h('option', { value: '' }, '不调镜头（只改文字或配音）'),
+                shots.map((shot) => h('option', { key: shot.index, value: shot.index },
+                  `#${shot.index} · ${shot.layout}${editShotFixed(plan, shot.index) ? '（章首固定）' : ''}`)))),
+              h('div', { className: 'rf-field' },
+                h('label', { htmlFor: 'rf-edit-off' }, '入点偏移（秒）'),
+                h('input', {
+                  id: 'rf-edit-off', className: 'rf-input', type: 'number', step: 0.05, min: -EDIT_OFF_LIMIT, max: EDIT_OFF_LIMIT,
+                  value: form.off, disabled: Boolean(busy) || runningPreview || !selectedShot || fixed,
+                  onChange: (event) => update('off', event.target.value),
+                }))),
+            h('p', { className: 'rf-muted' }, fixed
+              ? '章首镜头入点固定；如需微调，请选择从这句起的后续镜头。'
+              : selectedShot
+                ? (offTouched
+                  ? `入点相对这一句的口播/关键词，范围 ±${EDIT_OFF_LIMIT} 秒；只影响这个镜头和后续时间。`
+                  : '没改数值时沿用这个镜头原来的入点；填入数字才会调整。')
+                : '这一句还没有从它开始的镜头；可以先只改文字或配音。'),
+            shotSelectionOnly
+              ? h('p', { className: 'rf-edit-warn' }, `已切换镜头，但还没改内容；调整入点或数字后才会形成新候选。当前候选仍绑定 #${candidate.shotIndex ?? '无'}。`)
+              : null,
+            validation.errors.shot ? h('p', { className: 'rf-error' }, validation.errors.shot) : null,
+            validation.errors.off ? h('p', { className: 'rf-error' }, validation.errors.off) : null),
+          validation.hasNumber
+            ? h('div', { className: 'rf-edit-block', 'data-edit-numbers': 'true' },
+              h('b', null, '4 · 数字动画'),
+              h('p', { className: 'rf-muted' }, `当前镜头带数字元素。两项只影响 #${selectedShot ? selectedShot.index : '?'} 的数字入场；数字来源仍按本期事实表核对。`),
+              h('div', { className: 'rf-edit-inline' },
+                h('div', { className: 'rf-field' },
+                  h('label', { htmlFor: 'rf-edit-number-delay' }, '数字入场（秒）'),
+                  h('input', {
+                    id: 'rf-edit-number-delay', className: 'rf-input', type: 'number', min: 0, max: 30, step: 0.01,
+                    value: form.numberDelay, disabled: Boolean(busy) || runningPreview,
+                    onChange: (event) => update('numberDelay', event.target.value),
+                  })),
+                h('div', { className: 'rf-field' },
+                  h('label', { htmlFor: 'rf-edit-number-effect' }, '数字效果'),
+                  h('select', {
+                    id: 'rf-edit-number-effect', className: 'rf-select', value: form.numberEffect,
+                    disabled: Boolean(busy) || runningPreview,
+                    onChange: (event) => update('numberEffect', event.target.value),
+                  },
+                  h('option', { value: 'roll' }, '滚动入数'),
+                  h('option', { value: 'pop' }, '直接弹出最终数字')))) ,
+              validation.errors.numberDelay ? h('p', { className: 'rf-error' }, validation.errors.numberDelay) : null)
+            : null,
+          h('div', { className: 'rf-edit-actions' },
+            h('button', {
+              className: 'rf-button', type: 'button', 'data-edit-stage': 'true',
+              disabled: !canStage, onClick: () => void stageNow(),
+            }, busy === 'stage' ? '暂存中…' : '只暂存'),
+            h('button', {
+              className: 'rf-button', type: 'button', 'data-primary': 'true', 'data-edit-preview': 'true',
+              disabled: !canPreview,
+              onClick: () => void startPreview(),
+            }, runningPreview ? editRunLabel(editRun) : '预览（自动暂存）'),
+            h('button', {
+              className: 'rf-button', type: 'button', 'data-edit-apply': 'true',
+              disabled: !canApply || busy === 'apply', onClick: () => void applyNow(),
+            }, busy === 'apply' ? '采纳中…' : '采纳这处改动'),
+            h('button', {
+              className: 'rf-button', type: 'button', 'data-edit-discard': 'true',
+              disabled: Boolean(busy) || !candidate, onClick: requestDiscard,
+            }, '放弃候选')),
+          h('p', { className: 'rf-muted' }, '本地预览只在本机生成，不调用云端模型，不产生费用。如需补录或重配，可自行补录，云端配音费用待确认。'),
+          candidate && !candidate.preview
+            ? h('p', { className: 'rf-edit-warn' }, '采纳前需要先生成并播放本地预览；预览只在本机运行，不产生费用。')
+            : null,
+          candidate && editCandidateNoop(candidate)
+            ? h('p', { className: 'rf-muted' }, '这处候选还没有实际变化，无需采纳；可以放弃候选。')
+            : null)
+        : null;
+
+      const changeBlock = candidate
+        ? h('div', { className: 'rf-edit-col', 'data-edit-change': 'true' },
+          h('div', { className: 'rf-edit-block' },
+            h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+              h('b', null, '前后变化'),
+              h('span', { className: 'rf-muted' }, `r${candidate.baseRevision} → r${revision}`)),
+            dirty ? h('p', { className: 'rf-edit-warn' }, '有未暂存的输入；下面显示的是已暂存版本，点「只暂存」或「预览」后更新。') : null,
+            h('div', { className: 'rf-edit-diff', 'data-edit-diff': 'true' },
+              h('p', null, h('b', null, '改前：'), diff && diff.same
+                ? (candidate.before && candidate.before.text)
+                : [
+                  h('span', { key: 'p' }, diff ? diff.prefix : ''),
+                  diff && diff.removed ? h('del', { key: 'r' }, diff.removed) : null,
+                  diff && diff.added ? h('ins', { key: 'a' }, diff.added) : null,
+                  h('span', { key: 's' }, diff ? diff.suffix : ''),
+                ]),
+              h('p', null, h('b', null, '改后：'), candidate.after && candidate.after.text)),
+            fieldChanges.length
+              ? h('ul', { className: 'rf-edit-list' }, fieldChanges.map((row) => h('li', { key: row.key },
+                h('b', null, row.label), h('span', null, `${row.before} → ${row.after}`))))
+              : h('p', { className: 'rf-muted' }, '文字、镜头入点和数字设置与改前相同。'),
+            h('ul', { className: 'rf-edit-list', 'data-edit-impact': 'true' },
+              editImpactRows(candidate.impact).map((row) => h('li', { key: row.key },
+                h('b', null, row.label),
+                h('span', {
+                  style: {
+                    color: row.tone === 'orange' ? 'var(--lwb-orange)'
+                      : row.tone === 'red' ? 'var(--lwb-red)'
+                        : row.tone === 'green' ? 'var(--lwb-green)' : undefined,
+                  },
+                }, row.value)))),
+            voiceContradiction
+              ? h('p', { className: 'rf-edit-warn', 'data-edit-voice-contradiction': 'true' },
+                '文字已改，但影响里标为沿用现有配音。旧声不能代表新句子；可自行补录（云端配音费用待确认）后再验收和出片，不要直接拿预览里的旧声当新句配音。')
+              : null),
+          h('div', { className: 'rf-edit-block', 'data-edit-preview-box': 'true' },
+            h('b', null, '观看前后片段'),
+            h('p', { className: 'rf-muted' }, candidate.preview
+              ? `改前从 ${Number(candidate.preview.before.start).toFixed(2)} 秒起 ${Number(candidate.preview.before.duration).toFixed(2)} 秒；改后从 ${Number(candidate.preview.after.start).toFixed(2)} 秒起 ${Number(candidate.preview.after.duration).toFixed(2)} 秒。两个片段都含句前后的衔接。`
+              : '生成预览后，这里会显示改前和改后两个视频片段，并标明各自在片中的起点与时长。'),
+            editRun ? h('p', { className: 'rf-muted', 'data-edit-run': editRun.status }, editRunLabel(editRun)) : null,
+            editRun && editRun.error ? h('p', { className: 'rf-error' }, editRun.error) : null,
+            h('p', { className: 'rf-edit-warn' }, voiceContradiction
+              ? '文字已改但影响标记为沿用旧配音：本地预览可能仍是旧声，不能作为验收依据。可自行补录，云端配音费用待确认；预览本身不产生费用。'
+              : editPreviewNotice(candidate.impact)),
+            runningPreview
+              ? h('button', { className: 'rf-button', type: 'button', onClick: () => void cancelPreview() }, '取消预览')
+              : null,
+            clips.before || clips.after
+              ? h('div', { className: 'rf-edit-audio' },
+                clips.before ? h('div', null,
+                  h('p', { className: 'rf-muted' }, '改前（含衔接）'),
+                  h('video', {
+                    ref: beforeVideo, controls: true, playsInline: true, preload: 'metadata',
+                    src: clips.before, 'data-edit-clip': 'before', onEnded: onBeforeEnded,
+                  })) : null,
+                clips.after ? h('div', null,
+                  h('p', { className: 'rf-muted' }, '改后（含衔接）'),
+                  h('video', {
+                    ref: afterVideo, controls: true, playsInline: true, preload: 'metadata',
+                    src: clips.after, 'data-edit-clip': 'after',
+                  })) : null,
+                clips.before && clips.after
+                  ? h('button', { className: 'rf-button', type: 'button', 'data-edit-play': 'true', onClick: playSequence }, '连续播放前后（含衔接）')
+                  : null)
+              : candidate.preview
+                ? h('button', { className: 'rf-button', type: 'button', disabled: Boolean(busy), onClick: () => void loadClips() }, busy === 'clips' ? '载入中…' : '载入前后视频')
+                : null))
+        : null;
+
+      const appliedCard = state.mode === 'applied'
+        ? h('div', { className: 'rf-edit-block', 'data-edit-applied': 'true' },
+          h('b', null, '这处改稿已采纳'),
+          h('p', { className: 'rf-muted' }, applied || editApplyNotice(candidate)),
+          busy === 'apply'
+            ? h('p', { className: 'rf-muted', 'data-edit-updating': 'true' }, `已采纳到 r${liveRevision ?? '?'}，正在刷新本期版本与撤回状态…`)
+            : null,
+          h('div', { className: 'rf-actions' },
+            h('button', {
+              className: 'rf-button', type: 'button', 'data-edit-undo': 'true',
+              disabled: Boolean(busy) || undoView.disabled, onClick: () => void undoNow(),
+            }, undoView.label),
+            h('button', {
+              className: 'rf-button', type: 'button', disabled: Boolean(busy),
+              onClick: () => void initialize(),
+            }, '再改这一句'),
+            h('button', { className: 'rf-button', type: 'button', onClick: onClose }, '关闭')))
+        : null;
+
+      const emptyCard = state.mode === 'empty'
+        ? h('div', { className: 'rf-edit-block', 'data-edit-empty': 'true' },
+          h('b', null, '这处候选已放弃'),
+          h('p', { className: 'rf-muted' }, '本期稿件与分镜没有变化。需要的话可以重新开始；已有配音不会因为放弃候选而改变。'),
+          h('div', { className: 'rf-actions' },
+            h('button', { className: 'rf-button', type: 'button', disabled: Boolean(busy), onClick: () => void initialize() }, '重新开始改这一句'),
+            state.undo
+              ? h('button', {
+                className: 'rf-button', type: 'button', 'data-edit-undo': 'true',
+                disabled: Boolean(busy) || undoView.disabled, onClick: () => void undoNow(),
+              }, undoView.label)
+              : null,
+            h('button', { className: 'rf-button', type: 'button', onClick: onClose }, '关闭')))
+        : null;
+
+      return h('section', {
+        id: 'rf-sentence-edit', className: 'rf-card rf-edit', 'data-sentence-edit': target.lineId,
+        tabIndex: -1,
+      },
+      header,
+      error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
+      notice ? h('p', { className: 'rf-notice' }, notice) : null,
+      staleBar,
+      appliedCard,
+      emptyCard,
+      state.mode === 'ready' && form
+        ? h('div', { className: 'rf-edit-grid' }, formBlock, changeBlock)
+        : null,
+      state.mode === 'ready' && !form && candidate
+        ? h('div', { className: 'rf-edit-block' }, h('p', { className: 'rf-muted' }, '候选已暂存。'), h('div', { className: 'rf-actions' },
+          h('button', { className: 'rf-button', type: 'button', onClick: () => void initialize() }, '继续编辑')))
+        : null,
+      state.mode === 'ready' && state.undo && !candidate
+        ? h('div', { className: 'rf-edit-block' },
+          h('p', { className: 'rf-muted' }, undoView.fresh ? editUndoLabel(plan, state.undo) : undoView.hint),
+          h('button', {
+            className: 'rf-button', type: 'button', disabled: Boolean(busy) || undoView.disabled,
+            onClick: () => void undoNow(),
+          }, undoView.label))
+        : null,
+      confirmBar);
     }
 
     function MetaPanel({ detail, busy, onSave, onClose }) {
@@ -1595,6 +3355,16 @@ window.__ModuleLoader__.load({
       const [voiceAccount, setVoiceAccount] = React.useState(null);
       const [advanced, setAdvanced] = React.useState(false);
       const [recordingEnv, setRecordingEnv] = React.useState(null);
+      // A sentence edit is a page-level focus: it stays visible in simple mode
+      // and follows the episode selected in this page.
+      const [editTarget, setEditTarget] = React.useState(null);
+      const [editSummary, setEditSummary] = React.useState({ candidate: null, undo: null });
+      // A preview can outlive this page: the host may remount the editor while
+      // the pack keeps rendering. This is the reattached handle for that run.
+      const [editResume, setEditResume] = React.useState(null);
+      const resumedRunIds = React.useRef(new Set());
+      const [editDirty, setEditDirty] = React.useState(false);
+      const [editSwitch, setEditSwitch] = React.useState(null);
       // The manual question/model/video picker stays folded until asked for: it
       // must not push the writing editor off the first screen.
       const [footageOpen, setFootageOpen] = React.useState(false);
@@ -1653,12 +3423,45 @@ window.__ModuleLoader__.load({
         setSemanticError('');
         setAdvanced(false);
         setFootageOpen(false);
+        setEditTarget(null);
+        setEditSummary({ candidate: null, undo: null });
+        setEditResume(null);
+        setEditDirty(false);
+        setEditSwitch(null);
         setStage('storyboard');
         load(episodeId)
           .catch((cause) => { if (alive) setError(cause.message); })
           .finally(() => { if (alive) setBusy(false); });
         return () => { alive = false; };
       }, [episodeId, load]);
+
+      // Reopen the sentence editor when this episode still has an active
+      // edit-preview (for example after the host remounted during a long
+      // render). Only the episode's own run and the current candidate at the
+      // current revision qualify; this never starts a preview and never
+      // replaces an editor the creator is already using.
+      React.useEffect(() => {
+        if (!episodeId || !detail || !detail.episode || detail.episode.id !== episodeId) return undefined;
+        if (editTarget) return undefined;
+        let alive = true;
+        Promise.all([
+          api('listRuns', { id: episodeId }).catch(() => []),
+          api('editState', { id: episodeId }).catch(() => null),
+        ]).then(([runs, state]) => {
+          if (!alive) return;
+          const found = editResumeFor({ runs, state, episodeId, revision: detail.episode.revision });
+          const runId = found && found.run && found.run.id;
+          if (!runId) return;
+          // Remember the run even if the creator closed the panel on purpose:
+          // "继续改稿" can then reattach it without reopening unasked.
+          setEditResume({ episodeId, run: found.run });
+          if (resumedRunIds.current.has(runId)) return;
+          resumedRunIds.current.add(runId);
+          setEditTarget({ lineId: found.candidate.lineId, shotIndex: found.candidate.shotIndex ?? null });
+          setNotice('检测到这句的本地预览仍在生成，已回到改稿面板；可以继续等待或取消。');
+        }).catch(() => {});
+        return () => { alive = false; };
+      }, [api, episodeId, detail, editTarget]);
 
       // The assistant follows the episode selected in this page. Switching the
       // dropdown or the studio handoff reports the new episode; only its title
@@ -1705,6 +3508,21 @@ window.__ModuleLoader__.load({
         }
       }, [api, episodeId]);
 
+      // The edit summary makes a staged candidate or a one-step undo visible
+      // even when the sentence editor is closed. It is per episode and is
+      // allowed to be absent when an older gateway has no edit methods yet.
+      const loadEditSummary = React.useCallback(async () => {
+        if (!episodeId) return null;
+        try {
+          const data = await api('editState', { id: episodeId });
+          setEditSummary({ candidate: (data && data.candidate) || null, undo: (data && data.undo) || null });
+          return data;
+        } catch {
+          setEditSummary({ candidate: null, undo: null });
+          return null;
+        }
+      }, [api, episodeId]);
+
       const loadVideo = React.useCallback(async () => {
         if (!episodeId) return;
         try {
@@ -1724,6 +3542,18 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (detail && voice === null) void loadVoice();
       }, [detail, voice, loadVoice]);
+
+      React.useEffect(() => {
+        if (!detail) return undefined;
+        let active = true;
+        api('editState', { id: episodeId })
+          .then((data) => {
+            if (!active) return;
+            setEditSummary({ candidate: (data && data.candidate) || null, undo: (data && data.undo) || null });
+          })
+          .catch(() => { if (active) setEditSummary({ candidate: null, undo: null }); });
+        return () => { active = false; };
+      }, [api, episodeId, detail]);
 
       React.useEffect(() => {
         if (!run || !['queued', 'running', 'cancelling'].includes(run.status)) return undefined;
@@ -2064,6 +3894,124 @@ window.__ModuleLoader__.load({
       // Manual footage links only name existing ids. The gateway re-reads this
       // episode's assets, verifies the file/hash and saves under the same
       // revision guard; a refresh then re-counts pending runs from real data.
+      const focusEditPanel = () => {
+        if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+          window.setTimeout(() => {
+            if (typeof document === 'undefined') return;
+            const node = document.getElementById('rf-sentence-edit');
+            if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          }, 60);
+        }
+      };
+
+      const applyEditTarget = (lineId, shotIndex) => {
+        setEditTarget({ lineId, shotIndex });
+        setEditSwitch(null);
+        setError('');
+        setNotice('');
+        focusEditPanel();
+      };
+
+      // Opening another sentence never writes: an existing candidate stays put and
+      // the panel offers to continue it or discard it explicitly.
+      const openEditLine = (lineId, shotIndex = null) => {
+        if (!lineId) return;
+        const nextShot = shotIndex === null || shotIndex === undefined ? null : Number(shotIndex);
+        if (editTarget && editDirty
+          && (editTarget.lineId !== lineId || editTarget.shotIndex !== nextShot)) {
+          setEditSwitch({ kind: 'line', lineId, shotIndex: nextShot });
+          return;
+        }
+        applyEditTarget(lineId, nextShot);
+      };
+
+      const requestEpisodeChange = (id) => {
+        if (!id || id === episodeId) return;
+        if (editTarget && editDirty) { setEditSwitch({ kind: 'episode', id }); return; }
+        setEditTarget(null);
+        setEditDirty(false);
+        setEpisodeId(id);
+        activeEpisodeId = id;
+      };
+
+      const requestEpisodesPage = () => {
+        if (editTarget && editDirty) { setEditSwitch({ kind: 'page' }); return; }
+        setEditTarget(null);
+        setEditDirty(false);
+        if (props.openPackMenu) props.openPackMenu('episodes');
+      };
+
+      const markEditDirty = React.useCallback((value) => { setEditDirty(Boolean(value)); }, []);
+
+      const confirmEditSwitch = () => {
+        const pending = editSwitch;
+        if (!pending) return;
+        setEditSwitch(null);
+        setEditTarget(null);
+        setEditDirty(false);
+        if (pending.kind === 'episode') {
+          setEpisodeId(pending.id);
+          activeEpisodeId = pending.id;
+        } else if (pending.kind === 'line') {
+          setEditTarget({ lineId: pending.lineId, shotIndex: pending.shotIndex });
+          focusEditPanel();
+        } else if (props.openPackMenu) {
+          props.openPackMenu('episodes');
+        }
+      };
+
+      // Re-read the episode, voice and edit state after an edit mutation. The
+      // returned detail carries the new revision for the next staged change.
+      const refreshAfterEdit = React.useCallback(async (message) => {
+        const data = await load(episodeId);
+        await loadVoice();
+        await loadEditSummary();
+        if (message) setNotice(message);
+        return data;
+      }, [episodeId, load, loadVoice, loadEditSummary]);
+
+      const discardSummaryCandidate = async (candidate) => {
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+          await api('discardEdit', {
+            id: episodeId,
+            expectedRevision: detail.episode.revision,
+            candidateId: candidate.id,
+          });
+          await refreshAfterEdit('已放弃未采纳的候选；本期稿件与分镜没有变化。');
+        } catch (cause) {
+          if (/已在别处修改|过期/u.test(cause.message)) await load(episodeId).catch(() => {});
+          setError(cause.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const undoSummaryEdit = async (undo) => {
+        if (!undo || Number(undo.revision) !== Number(detail.episode.revision)) {
+          setError('撤回已失效：这一期在采纳后又有修改。');
+          return;
+        }
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+          await api('undoEdit', {
+            id: episodeId,
+            expectedRevision: detail.episode.revision,
+            undoId: undo.id,
+          });
+          await refreshAfterEdit('已撤回上一处改稿。');
+        } catch (cause) {
+          if (/已在别处修改|过期/u.test(cause.message)) await load(episodeId).catch(() => {});
+          setError(cause.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
       const linkEpisodeFootage = async (taskId, runId, alias) => {
         setBusy(true);
         setError('');
@@ -2182,7 +4130,15 @@ window.__ModuleLoader__.load({
         : { label: '生成配音并出片', action: continueProduction };
       else if (!(lastProduce && lastProduce.pass) && !(detail.delivery && detail.delivery.pass)) primary = { label: '出片', action: produce };
       const tab = (id) => {
-        if (id === 'script') return h(ScriptTab, { key: `s-${detail.episode.revision}`, detail, plan, busy, onSave: (kind, value) => save(kind, value, 'text') });
+        if (id === 'script') return h(ScriptTab, {
+          key: `s-${detail.episode.revision}`,
+          detail,
+          plan,
+          busy,
+          onSave: (kind, value) => save(kind, value, 'text'),
+          onEditLine: openEditLine,
+          editingLineId: editTarget && editTarget.lineId,
+        });
         if (id === 'evidence') {
           return h(EvidenceTab, {
             key: `e-${detail.episode.revision}`,
@@ -2222,6 +4178,8 @@ window.__ModuleLoader__.load({
             onApproveChapter: approveChapter,
             onApproveAll: approveAll,
             onRedraft: startMaking,
+            onEditLine: openEditLine,
+            editingLineId: editTarget && editTarget.lineId,
           });
         }
         if (id === 'voice') {
@@ -2270,7 +4228,7 @@ window.__ModuleLoader__.load({
         h('header', { className: 'rf-top' },
           h('div', { style: { minWidth: 0 } },
             h('div', { className: 'rf-actions' },
-              h('button', { className: 'rf-button', type: 'button', onClick: () => props.openPackMenu && props.openPackMenu('episodes') }, '← 剧集')),
+              h('button', { className: 'rf-button', type: 'button', onClick: requestEpisodesPage }, '← 剧集')),
             h('h1', { style: { marginTop: 8 } }, `${detail.episode.title}`),
             h('p', null, `${plan.summary.chapters} 章 · ${plan.summary.lines} 句 · ${plan.summary.shots} 镜 · 最近保存 ${ago(detail.episode.updatedAt)}`)),
           h('div', { className: 'rf-actions' },
@@ -2282,7 +4240,7 @@ window.__ModuleLoader__.load({
               className: 'rf-select',
               style: { width: 210 },
               value: episodeId,
-              onChange: (event) => { setEpisodeId(event.target.value); activeEpisodeId = event.target.value; },
+              onChange: (event) => requestEpisodeChange(event.target.value),
             }, (episodes || []).map((episode) => h('option', { key: episode.id, value: episode.id }, `${episode.title}`))),
             h('button', { className: 'rf-button', type: 'button', onClick: () => {
               const next = !advanced;
@@ -2293,6 +4251,38 @@ window.__ModuleLoader__.load({
             h('button', { className: 'rf-button', type: 'button', onClick: () => setShowMeta((value) => !value) }, '设置'))),
         error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
         notice ? h('p', { className: 'rf-notice' }, notice) : null,
+        editSwitch
+          ? h('div', { className: 'rf-card rf-edit-confirm', 'data-edit-switch': editSwitch.kind },
+            h('p', null, '改稿面板里还有没暂存的输入。离开会丢掉这些输入；已经暂存的候选和已采纳内容会保留。'),
+            h('div', { className: 'rf-actions' },
+              h('button', { className: 'rf-button', type: 'button', onClick: () => setEditSwitch(null) }, '继续编辑'),
+              h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', onClick: confirmEditSwitch }, '放弃未暂存改动并离开')))
+          : null,
+        editTarget
+          ? h(SentenceEditPanel, {
+            key: `edit-${episodeId}-${editTarget.lineId}-${editTarget.shotIndex ?? 'none'}`,
+            api,
+            episodeId,
+            detail,
+            plan,
+            target: editTarget,
+            voice,
+            resumeRun: editResume && editResume.episodeId === episodeId ? editResume.run : null,
+            onClose: () => { setEditTarget(null); setEditDirty(false); void loadEditSummary(); },
+            onSwitchLine: (lineId, shotIndex) => openEditLine(lineId, shotIndex),
+            onChanged: refreshAfterEdit,
+            onDirtyChange: markEditDirty,
+          })
+          : h(EditStateCard, {
+            plan,
+            episode: detail.episode,
+            candidate: editSummary.candidate,
+            undo: editSummary.undo,
+            busy,
+            onContinue: (candidate) => openEditLine(candidate.lineId, candidate.shotIndex === undefined ? null : candidate.shotIndex),
+            onDiscard: (candidate) => void discardSummaryCandidate(candidate),
+            onUndo: (undo) => void undoSummaryEdit(undo),
+          }),
         evidenceView ? h(MultiEvidencePanel, {
           view: evidenceView,
           onFillMissing: focusEvidenceMedia,

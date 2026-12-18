@@ -56,12 +56,30 @@ export function parseWav(buffer) {
 /**
  * Build the voice timeline from `<voiceDir>/<stableId>.wav`.
  *
+ * `voiceOverrides` lets an isolated edit preview substitute one sentence's
+ * audio without touching the project: `{ [stableId]: { buffer, words?,
+ * ignoreWords? } }`. A replaced or placeholder voice must never inherit the
+ * previous sentence's word timings, so callers set `ignoreWords: true` and the
+ * words are distributed across the new audio instead.
+ *
+ * `buildDir` and `copyLines` keep preview work inside a temporary directory;
+ * the original `voice/build` is only the default.
+ *
  * @returns `{ total, lines }` where `lines[i]` is
  *   `{ stable_id, start, dur, sub, words: [{t, w}], cues: [], sec, name, file }`
  *   with absolute times in seconds.
  */
-export async function buildVoiceTimeline({ episodeDir, rows, episode, signal }) {
-  const voiceDir = join(episodeDir, 'voice')
+export async function buildVoiceTimeline({
+  episodeDir,
+  rows,
+  episode,
+  signal,
+  voiceDir = join(episodeDir, 'voice'),
+  buildDir = join(voiceDir, 'build'),
+  voiceOverrides = {},
+  copyLines = true,
+  writeFullTrack = true,
+}) {
   const wordsPath = join(voiceDir, 'words.json')
   let wordsMap = {}
   try {
@@ -76,12 +94,17 @@ export async function buildVoiceTimeline({ episodeDir, rows, episode, signal }) 
   const files = []
   for (const row of rows) {
     signal?.throwIfAborted?.()
+    const override = voiceOverrides?.[row.stableId]
     const path = join(voiceDir, `${row.stableId}.wav`)
     let buffer
-    try {
-      buffer = await readFile(path)
-    } catch {
-      throw new VoiceError(`缺少第 ${row.index} 句的配音：voice/${row.stableId}.wav`, 'VOICE_MISSING')
+    if (override?.buffer) {
+      buffer = override.buffer
+    } else {
+      try {
+        buffer = await readFile(path)
+      } catch {
+        throw new VoiceError(`缺少第 ${row.index} 句的配音：voice/${row.stableId}.wav`, 'VOICE_MISSING')
+      }
     }
     const wav = parseWav(buffer)
     if (wav.channels !== 1 || wav.bits !== 16 || wav.code !== 1) {
@@ -91,7 +114,11 @@ export async function buildVoiceTimeline({ episodeDir, rows, episode, signal }) 
       throw new VoiceError(`voice/${row.stableId}.wav 需要 24 kHz，当前 ${wav.rate} Hz。`, 'VOICE_FORMAT')
     }
     const duration = wav.frames / wav.rate
-    const words = normalizeWords(wordsMap[row.stableId], row.text, duration, row.stableId)
+    // A substituted voice (new WAV or a silence placeholder) has no reliable
+    // word table. Reusing the old one would put the old words' timing under
+    // the new sound, so callers ask for an even distribution instead.
+    const sourceWords = override?.ignoreWords ? null : (override?.words ?? wordsMap[row.stableId])
+    const words = normalizeWords(sourceWords, row.text, duration, row.stableId)
     files.push({ row, buffer, wav, duration, words })
   }
 
@@ -123,23 +150,37 @@ export async function buildVoiceTimeline({ episodeDir, rows, episode, signal }) 
   const total = round(position / REQUIRED_RATE, 3)
 
   // One track: each sentence placed at its start; a peak over int16 is a hard error.
-  const samples = new Int16Array(Math.round(total * REQUIRED_RATE))
-  for (let index = 0; index < files.length; index += 1) {
-    const { buffer, wav } = files[index]
-    const start = Math.round(lines[index].start * REQUIRED_RATE)
-    const source = new Int16Array(buffer.buffer, buffer.byteOffset + wav.data.offset, wav.frames)
-    for (let i = 0; i < source.length && start + i < samples.length; i += 1) {
-      const value = samples[start + i] + source[i]
-      if (value > 32767 || value < -32768) throw new VoiceError('整轨削波了', 'VOICE_CLIP')
-      samples[start + i] = value
+  let samples = null
+  if (writeFullTrack) {
+    samples = new Int16Array(Math.round(total * REQUIRED_RATE))
+    for (let index = 0; index < files.length; index += 1) {
+      const { buffer, wav } = files[index]
+      const start = Math.round(lines[index].start * REQUIRED_RATE)
+      const source = new Int16Array(buffer.buffer, buffer.byteOffset + wav.data.offset, wav.frames)
+      for (let i = 0; i < source.length && start + i < samples.length; i += 1) {
+        const value = samples[start + i] + source[i]
+        if (value > 32767 || value < -32768) throw new VoiceError('整轨削波了', 'VOICE_CLIP')
+        samples[start + i] = value
+      }
     }
   }
 
-  const buildDir = join(voiceDir, 'build')
   await mkdir(join(buildDir, 'lines'), { recursive: true, mode: 0o700 })
-  await writeFile(join(buildDir, 'voice_full.wav'), encodeWav(samples, REQUIRED_RATE), { mode: 0o600 })
-  for (let index = 0; index < files.length; index += 1) {
-    await copyFile(join(voiceDir, `${files[index].row.stableId}.wav`), join(buildDir, 'lines', `${files[index].row.stableId}.wav`))
+  if (samples) await writeFile(join(buildDir, 'voice_full.wav'), encodeWav(samples, REQUIRED_RATE), { mode: 0o600 })
+  if (copyLines) {
+    for (let index = 0; index < files.length; index += 1) {
+      const { row, buffer } = files[index]
+      const dest = join(buildDir, 'lines', `${row.stableId}.wav`)
+      const override = voiceOverrides?.[row.stableId]
+      if (override?.buffer) {
+        // The project may still hold the old WAV for this sentence. Copying it
+        // would silently put the previous take back under the new timing, so an
+        // override is always written from the exact buffer that was timed.
+        await writeFile(dest, buffer, { mode: 0o600 })
+      } else {
+        await copyFile(join(voiceDir, `${row.stableId}.wav`), dest)
+      }
+    }
   }
   const timeline = { total, lines }
   await writeFile(join(buildDir, 'timeline.json'), JSON.stringify(timeline, null, 2), { mode: 0o600 })
@@ -176,6 +217,39 @@ function normalizeWords(words, text, duration, stableId) {
   }
   const chars = Array.from(text)
   return chars.map((character, index) => ({ w: character, t: round(index * duration / Math.max(1, chars.length), 4) }))
+}
+
+/**
+ * Chapter spans on the 30 fps grid, exactly as `buildEpisodeScenes` derives
+ * them: the first chapter starts at 0, every later chapter starts at the
+ * rounded first line, and the last one ends at the rounded timeline total.
+ *
+ * Keeping this in one place matters for reuse: a sentence-length change that
+ * is not a whole number of frames may move a later chapter by one frame, but
+ * the chapter's own relative rows stay identical and its master remains valid
+ * apart from a one-frame fit.
+ */
+export function chapterFrameBounds(lines, total, fps = 30) {
+  const chapters = [...new Set(lines.map((line) => line.sec))].sort((left, right) => left - right)
+  return chapters.map((sec, index) => {
+    const chapterLines = lines.filter((line) => line.sec === sec)
+    const next = index + 1 < chapters.length
+      ? lines.find((line) => line.sec === chapters[index + 1])
+      : null
+    const startFrame = index === 0 ? 0 : Math.round(chapterLines[0].start * fps)
+    const endFrame = next ? Math.round(next.start * fps) : Math.round(total * fps)
+    return {
+      sec,
+      name: `h${sec}`,
+      startFrame,
+      endFrame,
+      frames: endFrame - startFrame,
+      start: startFrame / fps,
+      end: endFrame / fps,
+      first: chapterLines[0]?.stable_id ?? null,
+      last: chapterLines[chapterLines.length - 1]?.stable_id ?? null,
+    }
+  })
 }
 
 function chaptersOf(timeline, rows) {

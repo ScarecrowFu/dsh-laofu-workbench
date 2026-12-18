@@ -9,8 +9,8 @@
 
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { runCommand, hyperframes } from './scene-compiler.mjs'
@@ -218,10 +218,207 @@ export async function makeSfx({ work, total, cues, signal }) {
 }
 
 /**
- * Render all scenes, mix the soundtrack and write `out/成片.mp4`.
- * Returns `{scenes, frames, sha256, audio}`.
+ * Find a history folder that already holds exactly these deliverables.
+ *
+ * A failed render leaves `out/` untouched, so the next attempt sees the same
+ * accepted cut. Copying it again would grow `out/历史` with identical versions;
+ * reuse an intact archive instead. A damaged archive is never trusted.
  */
-export async function renderEpisode({ episodeDir, signal, onProgress }) {
+async function findArchivedCopy(historyDir, existing) {
+  const wanted = existing
+    .map((item) => `${item.name}:${item.sha256}`)
+    .sort()
+    .join('\n')
+  let entries
+  try {
+    entries = await readdir(historyDir, { withFileTypes: true })
+  } catch {
+    return null
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const dir = join(historyDir, entry.name)
+    let manifest
+    try {
+      manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+    } catch {
+      continue
+    }
+    if (!Array.isArray(manifest?.files)) continue
+    const saved = manifest.files
+      .filter((item) => item && typeof item.name === 'string' && typeof item.sha256 === 'string')
+      .map((item) => `${item.name}:${item.sha256}`)
+      .sort()
+      .join('\n')
+    if (saved !== wanted) continue
+    let intact = true
+    for (const item of existing) {
+      const path = join(dir, item.name)
+      const info = await stat(path).catch(() => null)
+      if (!info?.isFile() || info.size !== item.bytes || await sha256(path) !== item.sha256) {
+        intact = false
+        break
+      }
+    }
+    if (intact) return dir
+  }
+  return null
+}
+
+/**
+ * Keep the previous deliverable before a re-render replaces it.
+ *
+ * The old film, its acceptance report and the review proxy are copied into
+ * `out/历史/<timestamp>/`. Every source file is hashed before the copy and the
+ * copied bytes are checked against that digest; a size-only check would let a
+ * truncated or swapped film pass. Publishing packages live elsewhere and are
+ * never touched. If the copy fails the render must not start: silently losing
+ * the last accepted cut is worse than a failed run.
+ *
+ * If the exact same deliverables are already archived intact, that folder is
+ * returned without copying them again. Older history folders are never
+ * overwritten or removed.
+ */
+export async function archivePreviousDeliverables({ episodeDir, now = new Date() } = {}) {
+  const outDir = join(episodeDir, 'out')
+  const names = ['成片.mp4', '验收.json', '审片版.mp4', '关键帧.jpg']
+  const existing = []
+  for (const name of names) {
+    const path = join(outDir, name)
+    const info = await stat(path).catch(() => null)
+    if (info?.isFile()) {
+      existing.push({ name, path, bytes: info.size, sha256: await sha256(path) })
+    }
+  }
+  if (existing.length === 0) return null
+  const historyDir = join(outDir, '历史')
+  const archived = await findArchivedCopy(historyDir, existing)
+  if (archived) return archived
+  const stamp = now.toISOString().replace(/[:.]/gu, '-')
+  let archiveDir = join(historyDir, stamp)
+  for (let attempt = 2; await stat(archiveDir).then(() => true, () => false); attempt += 1) {
+    archiveDir = join(historyDir, `${stamp}-${attempt}`)
+  }
+  await mkdir(archiveDir, { recursive: true, mode: 0o700 })
+  const manifest = { archivedAt: now.toISOString(), files: [] }
+  for (const item of existing) {
+    const dest = join(archiveDir, item.name)
+    await copyFile(item.path, dest)
+    const copied = await stat(dest)
+    const copiedSha = await sha256(dest)
+    if (copied.size !== item.bytes || copiedSha !== item.sha256) {
+      throw new RenderError(`保留旧${item.name}失败：副本与原文摘要不一致。`, 'ARCHIVE')
+    }
+    manifest.files.push({ name: item.name, bytes: copied.size, sha256: copiedSha })
+  }
+  await writeFile(join(archiveDir, 'manifest.json'), JSON.stringify(manifest, null, 2))
+  return archiveDir
+}
+
+/** Exact video frame count, used when an old master predates `frames` in master.json. */
+async function probeFrameCount(path, { signal } = {}) {
+  try {
+    const { stdout } = await execFileAsync(ffprobe(), [
+      '-v', 'error', '-select_streams', 'v:0', '-count_frames',
+      '-show_entries', 'stream=nb_read_frames', '-of', 'default=nokey=1:noprint_wrappers=1',
+      path,
+    ], { encoding: 'utf8', signal, windowsHide: true })
+    const frames = Number(String(stdout).trim())
+    if (!Number.isFinite(frames) || frames <= 0) throw new Error('没有读到帧数')
+    return frames
+  } catch (error) {
+    throw new RenderError(`读取 ${basename(path)} 帧数失败：${String(error?.message ?? error).slice(0, 200)}`, 'PROBE')
+  }
+}
+
+/**
+ * Fit a validated chapter master to a new frame count.
+ *
+ * A sentence-length change that is not a whole number of frames can move the
+ * next chapter by one frame. Re-running HyperFrames for that chapter would
+ * throw away a master whose editorial content is identical, so clone the last
+ * frame or trim the tail instead. Only a one-frame difference is a boundary
+ * rounding artefact; anything larger means the master no longer matches the
+ * scene and must be re-rendered rather than padded into sync.
+ *
+ * The fit is cached by source hash + size and never rewrites the original
+ * master. A cached derivative is re-hashed before reuse: a damaged or replaced
+ * file is regenerated instead of feeding a broken clip into the final film.
+ */
+export async function fitMasterFrames({
+  master, work, sourceFrames, targetFrames, sourceSha, signal,
+}) {
+  if (sourceFrames === targetFrames) return { path: master, fitted: false, cached: false }
+  if (Math.abs(targetFrames - sourceFrames) > 1) {
+    throw new RenderError(
+      `补齐 ${basename(master)} 只允许 1 帧偏差，当前 ${sourceFrames} → ${targetFrames} 帧。`,
+      'FIT_RANGE',
+    )
+  }
+  const key = `${targetFrames}f-${String(sourceSha).slice(0, 12)}`
+  const dest = join(work, `master-${key}.mp4`)
+  const metaPath = join(work, `master-${key}.json`)
+  let meta = null
+  try { meta = JSON.parse(await readFile(metaPath, 'utf8')) } catch { /* not fitted yet */ }
+  const present = await stat(dest).then((info) => info.isFile() && info.size > 0, () => false)
+  const cacheHit = present
+    && meta?.sourceSha === sourceSha
+    && meta?.sourceFrames === sourceFrames
+    && meta?.targetFrames === targetFrames
+    && typeof meta?.sha256 === 'string'
+  if (cacheHit && await sha256(dest) === meta.sha256) {
+    return { path: dest, fitted: true, cached: true }
+  }
+  await mkdir(work, { recursive: true })
+  const pad = Math.max(1, (targetFrames - sourceFrames) / 30 + 0.5)
+  await runCommand(ffmpeg(), [
+    '-nostdin', '-v', 'error', '-y', '-i', master, '-an',
+    '-vf', `tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)},trim=end_frame=${targetFrames},setpts=PTS-STARTPTS`,
+    '-frames:v', String(targetFrames), '-r', '30',
+    '-c:v', 'libx264', '-crf', '22', '-pix_fmt', 'yuv420p', '-preset', 'veryfast',
+    dest,
+  ], { signal })
+  const frames = await probeFrameCount(dest, { signal })
+  if (frames !== targetFrames) {
+    await rm(dest, { force: true })
+    throw new RenderError(`补齐 ${basename(master)} 到 ${targetFrames} 帧失败：得到 ${frames} 帧。`, 'FIT')
+  }
+  const digest = await sha256(dest)
+  await writeFile(metaPath, JSON.stringify({ sourceSha, sourceFrames, targetFrames, frames, sha256: digest }, null, 2))
+  return { path: dest, fitted: true, cached: false }
+}
+
+/** Render and normalize one compiled chapter film into `master.mp4`. */
+export async function renderChapterMaster({ work, frames, signal, onProgress }) {
+  const film = join(work, 'film')
+  const raw = join(work, 'raw.mp4')
+  const master = join(work, 'master.mp4')
+  const compiled = await stat(film).catch(() => null)
+  if (!compiled?.isDirectory()) {
+    throw new RenderError(`缺少已编译章节目录：${film}`, 'RENDER_INPUT')
+  }
+  onProgress?.({ phase: 'render', work })
+  await hyperframes(['render', '.', '-o', raw, '-q', 'high', '--fps', '30', '--video-frame-format', 'png'], {
+    cwd: film, signal, timeout: 1_800_000,
+  })
+  await runCommand(ffmpeg(), [
+    '-nostdin', '-v', 'error', '-y', '-i', raw, '-an',
+    '-vf', 'fps=30,tpad=stop_mode=clone:stop_duration=0.15',
+    '-frames:v', String(frames),
+    '-c:v', 'libx264', '-crf', '22', '-pix_fmt', 'yuv420p', '-preset', 'medium',
+    master,
+  ], { signal })
+  await rm(raw, { force: true })
+  return { master, sha256: await sha256(master), frames }
+}
+
+/**
+ * Render all scenes, mix the soundtrack and write `out/成片.mp4`.
+ * Returns `{scenes, frames, sha256, audio, archivedTo}`.
+ */
+export async function renderEpisode({ episodeDir, signal, onProgress, archive = true }) {
+  const archivedTo = archive ? await archivePreviousDeliverables({ episodeDir }) : null
+  if (archivedTo) onProgress?.({ phase: 'archive', path: relative(episodeDir, archivedTo) })
   const buildDir = join(episodeDir, 'build')
   const scenes = JSON.parse(await readFile(join(buildDir, 'scenes.json'), 'utf8'))
   const timeline = JSON.parse(await readFile(join(episodeDir, 'voice', 'build', 'timeline.json'), 'utf8'))
@@ -236,27 +433,39 @@ export async function renderEpisode({ episodeDir, signal, onProgress }) {
     try { state = JSON.parse(await readFile(join(work, 'master.json'), 'utf8')) } catch { /* no state */ }
     let reuse = Boolean(state && state.id === scene.id && await stat(master).then(() => true, () => false))
     if (reuse) reuse = await sha256(master) === state.sha256
+    let usedMaster = master
+    if (reuse) {
+      // A reused master must also have the frame count the new scene needs.
+      // `master.json` written before this check existed may not record it, so
+      // probe once instead of assuming the old count is still right.
+      const recordedFrames = state.frames === undefined || state.frames === null ? NaN : Number(state.frames)
+      const sourceFrames = Number.isFinite(recordedFrames) && recordedFrames > 0
+        ? recordedFrames
+        : await probeFrameCount(master, { signal })
+      if (Math.abs(sourceFrames - scene.frames) > 1) {
+        // The chapter's own content no longer matches the scene at this length.
+        // Padding several frames would put picture and sound out of sync, so
+        // fall through to a fresh render instead of fitting.
+        reuse = false
+      } else if (sourceFrames !== scene.frames) {
+        onProgress?.({ phase: 'fit', chapter: scene.name, from: sourceFrames, to: scene.frames })
+        const fitted = await fitMasterFrames({
+          master, work, sourceFrames, targetFrames: scene.frames, sourceSha: state.sha256, signal,
+        })
+        usedMaster = fitted.path
+      } else {
+        onProgress?.({ phase: 'reuse', chapter: scene.name })
+      }
+    }
     if (!reuse) {
       onProgress?.({ phase: 'render', chapter: scene.name })
       await mkdir(work, { recursive: true })
-      const raw = join(work, 'raw.mp4')
-      await hyperframes(['render', '.', '-o', raw, '-q', 'high', '--fps', '30', '--video-frame-format', 'png'], {
-        cwd: join(work, 'film'), signal, timeout: 1_800_000,
-      })
-      await runCommand(ffmpeg(), [
-        '-nostdin', '-v', 'error', '-y', '-i', raw, '-an',
-        '-vf', 'fps=30,tpad=stop_mode=clone:stop_duration=0.15',
-        '-frames:v', String(scene.frames),
-        '-c:v', 'libx264', '-crf', '22', '-pix_fmt', 'yuv420p', '-preset', 'medium',
-        master,
-      ], { signal })
-      await rm(raw, { force: true })
-      state = { id: scene.id, sha256: await sha256(master) }
+      const rendered = await renderChapterMaster({ work, frames: scene.frames, signal })
+      state = { id: scene.id, sha256: rendered.sha256, frames: scene.frames }
       await writeFile(join(work, 'master.json'), JSON.stringify(state, null, 2))
-    } else {
-      onProgress?.({ phase: 'reuse', chapter: scene.name })
     }
-    listing.push(`file '${scene.name}/master.mp4'`)
+    // ffmpeg's concat demuxer wants forward slashes on every platform.
+    listing.push(`file '${relative(buildDir, usedMaster).split('\\').join('/')}'`)
   }
   await writeFile(join(buildDir, 'concat.txt'), listing.join('\n') + '\n')
 
@@ -289,6 +498,7 @@ export async function renderEpisode({ episodeDir, signal, onProgress }) {
     frames: Math.round(duration * 30),
     sha256: await sha256(join(outDir, '成片.mp4')),
     scenes,
+    archivedTo: archivedTo ? relative(episodeDir, archivedTo) : null,
   }
   await writeFile(join(buildDir, 'render.json'), JSON.stringify(result, null, 2))
   return result
