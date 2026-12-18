@@ -162,6 +162,30 @@ async function mountSidebar(options = {}) {
   const container = window.document.createElement('div')
   window.document.body.append(container)
   const root = createRoot(container)
+  // The narrow drawer is portalled to the body while the desktop column stays
+  // in its seat. The sidebar has to be found where it actually mounts, and the
+  // portal must move the same element rather than render a second copy.
+  const sidebar = () => {
+    const found = [...window.document.querySelectorAll('.lwb-sidebar')]
+    assert.equal(found.length, 1, 'exactly one sidebar is mounted')
+    return found[0]
+  }
+  // The narrow reopen control is the shell overlay's mobile trigger, not part
+  // of the sidebar. Mount the real overlay in its own root so opening and
+  // closing the drawer can be exercised through the control a creator uses.
+  let overlayContainer
+  let overlayRoot
+  const renderOverlay = async () => {
+    overlayContainer ||= window.document.createElement('div')
+    if (!overlayContainer.isConnected) window.document.body.append(overlayContainer)
+    overlayRoot ||= createRoot(overlayContainer)
+    const Overlay = slots.get('shell.overlay')
+    assert.ok(Overlay, 'the workbench overlay registers on apply')
+    await React.act(async () => {
+      overlayRoot.render(React.createElement(Overlay, { renderSlot: () => null }))
+      await flush()
+    })
+  }
   const originals = Object.fromEntries(['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
   Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true })
   const Sidebar = slots.get('sidebar')
@@ -177,7 +201,7 @@ async function mountSidebar(options = {}) {
   }
   const click = async (node) => { await React.act(async () => { node.click(); await flush() }) }
   const dispatch = async (node, event) => { await React.act(async () => { node.dispatchEvent(event); await flush() }) }
-  const groups = () => [...container.querySelectorAll('.lwb-cap-group')].map((section) => {
+  const groups = () => [...sidebar().querySelectorAll('.lwb-cap-group')].map((section) => {
     const toggle = section.querySelector('.lwb-cap-toggle')
     return {
       title: toggle.title,
@@ -195,7 +219,7 @@ async function mountSidebar(options = {}) {
     return raw === null ? null : JSON.parse(raw).page
   }
   const unload = async () => {
-    await React.act(async () => { root.unmount() })
+    await React.act(async () => { overlayRoot?.unmount(); root.unmount() })
     for (const [key, descriptor] of Object.entries(originals)) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor)
       else delete globalThis[key]
@@ -206,9 +230,9 @@ async function mountSidebar(options = {}) {
   }
 
   return {
-    window, container, render, click, dispatch, groups, navRecord, pageRecord, unload,
+    window, container, render, click, dispatch, groups, navRecord, pageRecord, unload, sidebar,
     toggleCalls: () => toggleCalls,
-    renderLeading: async () => { await React.act(async () => { root.render(React.createElement(slots.get('shell.leading'))); await flush() }) },
+    renderOverlay,
     setMobile: async (value) => { await React.act(async () => { mobile = value; for (const fn of mediaListeners) fn(); await flush() }) },
     setPacks: (next) => { packs = next },
     refreshCatalog: async () => { await React.act(async () => { ctx.emit('connection/reset'); await flush() }) },
@@ -419,8 +443,12 @@ test('only one flyout survives and layout, route, catalog changes clean it up', 
     await open()
     await app.setMobile(true)
     assert.equal(doc.querySelector('.lwb-cap-flyout'), null)
-    assert.equal(app.container.querySelector('.lwb-sidebar').dataset.collapsed, 'false')
+    const mobileSidebar = app.sidebar()
+    assert.equal(mobileSidebar.dataset.collapsed, 'false')
+    assert.equal(mobileSidebar.parentElement, doc.body, 'the narrow drawer leaves the inert host column')
+    assert.equal(app.container.contains(mobileSidebar), false, 'the drawer is moved to the body, not copied')
     await app.setMobile(false)
+    assert.equal(app.container.contains(app.sidebar()), true, 'leaving the narrow layout returns the one drawer to its seat')
     await open()
     app.setPacks([PACKS[1]])
     await app.refreshCatalog()
@@ -429,6 +457,7 @@ test('only one flyout survives and layout, route, catalog changes clean it up', 
     await app.unload()
     unloaded = true
     assert.equal(doc.querySelector('.lwb-cap-flyout'), null, 'unmount removes the portal')
+    assert.equal(doc.querySelectorAll('.lwb-sidebar').length, 0, 'unmount removes the portalled drawer too')
   } finally { if (!unloaded) await app.unload() }
 })
 
@@ -437,6 +466,7 @@ test('reopen controls delegate to the native layout and mobile uses full groups'
     const app = await mountSidebar(options)
     try {
       await app.render()
+      assert.equal(app.container.contains(app.sidebar()), true, 'the desktop column stays in its seat')
       const control = app.window.document.querySelector(options.width === 0 ? '.lwb-desktop-expand' : '.lwb-expand')
       assert.equal(control.getAttribute('aria-label'), '展开侧栏')
       assert.equal(control.className, options.width === 0 ? 'lwb-desktop-expand' : 'lwb-expand')
@@ -448,17 +478,38 @@ test('reopen controls delegate to the native layout and mobile uses full groups'
       assert.equal(app.toggleCalls(), 1)
     } finally { await app.unload() }
   }
-  const app = await mountSidebar({ mobile: true, collapsed: true, width: 0 })
+  const app = await mountSidebar({ mobile: true, collapsed: true, width: 0, seed: { [WORKBENCH_KEY]: JSON.stringify({ page: 'conversation' }) } })
   try {
     await app.render()
-    await app.click(app.container.querySelector('.lwb-cap-toggle'))
-    assert.deepEqual(app.groups()[0].menus, ['Alpha Home', 'Alpha Runs'])
-    assert.equal(app.window.document.querySelector('.lwb-cap-flyout'), null)
-    await app.click(app.container.querySelector('.lwb-collapse'))
+    await app.renderOverlay()
+    const doc = app.window.document
+    const trigger = doc.querySelector('.lwb-mobile-nav-trigger')
+    assert.ok(trigger, 'the narrow shell offers a navigation trigger')
+    assert.equal(trigger.getAttribute('aria-label'), '打开导航')
+    assert.equal(app.sidebar().dataset.mobileOpen, 'false', 'the drawer starts closed')
+    assert.equal(app.sidebar().hasAttribute('inert'), true, 'the closed drawer is out of the tab order')
+    // Opening through the real trigger moves focus into the drawer's own close control.
+    trigger.focus()
+    await app.click(trigger)
+    assert.equal(app.sidebar().dataset.mobileOpen, 'true', 'the trigger opens the drawer')
+    assert.equal(app.sidebar().hasAttribute('inert'), false, 'the open drawer is reachable')
+    const close = app.sidebar().querySelector('.lwb-collapse')
+    assert.equal(close.getAttribute('aria-label'), '关闭导航')
+    assert.equal(doc.activeElement, close, 'opening hands focus to the drawer close control')
+    await app.click(close)
+    assert.equal(app.sidebar().dataset.mobileOpen, 'false', 'the close control closes the drawer')
+    assert.equal(app.sidebar().hasAttribute('inert'), true, 'the closed drawer leaves the tab order again')
     assert.equal(app.toggleCalls(), 0, 'closing the drawer does not change native sidebar layout')
-    assert.equal(app.container.querySelector('.lwb-collapse').getAttribute('aria-label'), '关闭导航')
-    await app.click(app.container.querySelectorAll('.lwb-cap-menu button')[1])
-    assert.equal(app.container.querySelector('.lwb-sidebar').dataset.mobileOpen, 'false')
+    assert.equal(doc.activeElement, trigger, 'closing hands focus back to the trigger')
+    // Reopening uses the same single drawer, never a portalled second copy.
+    await app.click(trigger)
+    assert.equal(app.sidebar().dataset.mobileOpen, 'true', 'the drawer reopens')
+    assert.equal(doc.querySelectorAll('.lwb-sidebar').length, 1, 'one drawer, not a duplicate')
+    await app.click(app.sidebar().querySelector('.lwb-cap-toggle'))
+    assert.deepEqual(app.groups()[0].menus, ['Alpha Home', 'Alpha Runs'])
+    assert.equal(doc.querySelector('.lwb-cap-flyout'), null)
+    await app.click(app.sidebar().querySelectorAll('.lwb-cap-menu button')[1])
+    assert.equal(app.sidebar().dataset.mobileOpen, 'false', 'navigating closes the drawer')
     assert.equal(JSON.parse(app.window.localStorage.getItem(WORKBENCH_KEY)).capabilityPage, 'pack-a:runs')
   } finally { await app.unload() }
 })
@@ -474,11 +525,17 @@ test('the sidebar renders its own window chrome row ahead of every control', asy
     const app = await mountSidebar(options)
     try {
       await app.render()
-      const sidebar = app.container.querySelector('.lwb-sidebar')
-      const band = sidebar.querySelector('.lwb-sidebar-chrome')
+      const column = app.sidebar()
+      if (options.mobile) {
+        assert.equal(column.parentElement, app.window.document.body, 'the narrow column is portalled to the body')
+        assert.equal(app.container.contains(column), false, 'the portalled column is not also left in its seat')
+      } else {
+        assert.equal(app.container.contains(column), true, 'the desktop column stays in its seat')
+      }
+      const band = column.querySelector('.lwb-sidebar-chrome')
       assert.ok(band, 'the sidebar marks a window chrome row')
       assert.equal(band.hasAttribute('data-window-drag'), true, 'the row carries the shell mark')
-      assert.equal(sidebar.firstElementChild, band, 'the row leads the column, so controls subtract from it')
+      assert.equal(column.firstElementChild, band, 'the row leads the column, so controls subtract from it')
       assert.equal(band.getAttribute('aria-hidden'), 'true', 'the row is geometry, not content')
       assert.equal(band.textContent, '')
     } finally { await app.unload() }
