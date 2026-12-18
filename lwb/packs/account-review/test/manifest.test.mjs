@@ -31,3 +31,17 @@ test('market features point at menus that exist', () => {
   const ids = new Set(manifest.menus.map((menu) => menu.id))
   for (const feature of manifest.market.features) assert.ok(ids.has(feature.menuId), feature.menuId)
 })
+
+test('the browser bundle consumes facts.receiptFeedback and shows the one-to-many/slice map', () => {
+  assert.match(client, /facts\?\.receiptFeedback/u)
+  assert.match(client, /回执反馈（发布流程证据）/u)
+  assert.match(client, /回执只说明发布流程，不代表播放\/互动\/涨粉/u)
+  assert.match(client, /一对多与切片地图（同一内容的多条关系都列出）/u)
+  assert.match(client, /workId: candidate\?\.workId/u)
+})
+
+test('the settings page surfaces the safe template-upgrade record and conflicts', () => {
+  assert.match(client, /报告模板升级/u)
+  assert.match(client, /status\.templateUpgrade\.conflicts/u)
+  assert.match(client, /已保留原样、未覆盖/u)
+})

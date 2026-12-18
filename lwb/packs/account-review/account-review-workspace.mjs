@@ -12,6 +12,7 @@ import {
   stateRoot,
 } from './account-review-paths.mjs'
 import { listReports } from './account-review-reports.mjs'
+import { upgradeTemplateFiles } from './account-review-template-upgrade.mjs'
 
 const exec = promisify(execFile)
 const TEMPLATE_ROOT = fileURLToPath(new URL('./engine/template/', import.meta.url))
@@ -122,7 +123,31 @@ export class AccountReviewWorkspace {
   async init() {
     await ensureWorkspace(this.workspacePath)
     await this.seedTemplate()
+    await this.ensureTemplateUpgrade()
     return this
+  }
+
+  /**
+   * Upgrade only the six M7 template files when the project holds the old
+   * template / is missing them. User-modified files are preserved as conflicts
+   * and recorded in state/template-upgrade.json. Never fails pack startup.
+   */
+  async ensureTemplateUpgrade() {
+    try {
+      this.templateUpgrade = await upgradeTemplateFiles({
+        projectRoot: this.project, templateRoot: TEMPLATE_ROOT, stateRoot: this.state,
+      })
+    } catch (error) {
+      this.templateUpgrade = {
+        schema: 'lwb.account-review.template-upgrade/1',
+        checkedAt: new Date().toISOString(),
+        counts: null,
+        files: [],
+        conflicts: [],
+        error: String(error?.message || error),
+      }
+    }
+    return this.templateUpgrade
   }
 
   /**
@@ -177,6 +202,7 @@ export class AccountReviewWorkspace {
         contract: null,
         reports,
         dependencies,
+        templateUpgrade: this.templateUpgrade || null,
         updatedAt: null,
       }
     }
@@ -224,6 +250,7 @@ export class AccountReviewWorkspace {
       } : null,
       reports,
       dependencies,
+      templateUpgrade: this.templateUpgrade || null,
       updatedAt: stamps.length ? stamps[stamps.length - 1] : null,
     }
   }
@@ -279,6 +306,7 @@ export class AccountReviewWorkspace {
       }
       await rename(staging, this.project)
       await this.seedTemplate()
+      await this.ensureTemplateUpgrade()
       return await this.status()
     } catch (error) {
       await rm(staging, { recursive: true, force: true }).catch(() => {})

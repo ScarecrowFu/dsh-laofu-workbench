@@ -52,7 +52,9 @@ function runPython(cwd, args, options = {}) {
     }
     const child = spawn(python, args, {
       cwd,
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+      // Keep __pycache__ out of the pack template / copied project: the report
+      // engine is spawned often and the template dir is shipped source, not cache.
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     const append = (chunk) => {

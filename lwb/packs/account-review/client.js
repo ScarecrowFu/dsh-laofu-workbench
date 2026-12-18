@@ -271,7 +271,7 @@ window.__ModuleLoader__.load({
           h('p', { style: { margin: 0 } }, error)) : null);
     }
 
-    function ReceiptCrossCheck({ api }) {
+    function ReceiptCrossCheck({ api, onChanged }) {
       const auto = React.useMemo(() => ui.api('autoPublish', '多平台自动发布尚未加载，无法对账。'), []);
       const [busy, setBusy] = React.useState(false);
       const [result, setResult] = React.useState(null);
@@ -297,9 +297,11 @@ window.__ModuleLoader__.load({
         catch (cause) { setError(cause?.message || '保存人工判断失败。'); }
         setBusy(false);
       };
-      const decide = (row, contentId, clear = false) => act({
-        runId: row.runId, platform: row.platform, contentId,
-        ...(clear ? { clear: true } : {}),
+      // 确认必须带上平台作品ID：同一内容ID 可能对应多条作品/切片，不能只凭
+      // 内容ID 让后端取第一条。撤销/清空仍只需要 runId。
+      const decide = (row, candidate, clear = false) => act({
+        runId: row.runId, platform: row.platform,
+        ...(clear ? { clear: true } : { contentId: candidate?.contentId, workId: candidate?.workId }),
       });
       const rejectCandidate = (row) => act({ runId: row.runId, platform: row.platform, action: 'reject' });
       const clearAll = async () => {
@@ -314,6 +316,7 @@ window.__ModuleLoader__.load({
           const result = await api('clearReceiptLinks');
           setFlash(`已清空人工判断：${result.cleared} 条；已应用的回执补充映射也一并移除。`);
           await refresh();
+          onChanged?.();
         } catch (cause) { setError(cause?.message || '清空人工判断失败。'); }
         setBusy(false);
       };
@@ -322,6 +325,7 @@ window.__ModuleLoader__.load({
         try {
           const applied = await api('applyReceiptLinks', { receipts: receiptsRef.current });
           await refresh();
+          onChanged?.();
           setFlash(`已应用 ${applied.counts?.applied ?? 0} 条已确认回执${applied.counts?.invalid ? `；${applied.counts.invalid} 条确认未通过当前映射校验` : ''}。回执补充映射已更新，内容映射.csv 未改动。`);
         } catch (cause) { setError(cause?.message || '应用已确认回执失败。'); }
         setBusy(false);
@@ -363,8 +367,11 @@ window.__ModuleLoader__.load({
           runId: row.runId, platform: row.platform, title: row.title,
           decision: row.humanConfirmed ? 'confirmed' : 'rejected',
           contentId: row.humanConfirmed ? row.confirmedContentId : null,
+          mappingWorkId: row.humanConfirmed ? (row.confirmedWorkId || (row.status === 'exact' ? row.workId : null)) : null,
+          slice: row.humanConfirmed ? (row.confirmedSlice || row.slice || null) : null,
           candidates: row.status === 'candidate' ? row.candidates.map(candidate => ({
-            contentId: candidate.contentId, workId: candidate.workId, title: candidate.title, similarity: candidate.similarity,
+            contentId: candidate.contentId, workId: candidate.workId, title: candidate.title,
+            similarity: candidate.similarity, slice: candidate.slice || null,
           })) : [],
           decidedAt: row.confirmedAt || null,
         }));
@@ -386,29 +393,49 @@ window.__ModuleLoader__.load({
         const suggestions = feedback?.suggestions || [];
         const rows = result.results.map((row) => {
           const confirmedCandidate = row.humanConfirmed && row.confirmedContentId
-            ? (row.candidates || []).find(candidate => candidate.contentId === row.confirmedContentId) || null
+            ? (row.candidates || []).find(candidate => candidate.contentId === row.confirmedContentId
+              && (!row.confirmedWorkId || candidate.workId === row.confirmedWorkId)) || null
             : null;
+          const rowSlice = row.humanConfirmed ? (row.confirmedSlice || row.slice) : row.slice;
+          const rowRelated = row.relatedWorks || [];
+          const rowSliceCount = rowRelated.filter(work => work.isSlice).length;
           const reviewCell = row.contentId
             ? h('span', null, h('b', null, row.humanConfirmed ? (row.confirmedContentId || row.contentId) : row.contentId),
               h('div', { className: 'ar-muted' }, row.humanConfirmed ? (confirmedCandidate?.title || row.matchedTitle) : row.matchedTitle,
-                row.slice === '是' ? ' · 切片' : ''))
+                rowSlice === '是' ? ' · 切片' : ''),
+              rowRelated.length > 1
+                ? h('div', { className: 'ar-muted' }, `同内容共 ${rowRelated.length} 条平台作品（切片 ${rowSliceCount} 条），不取第一条当唯一`)
+                : null)
             : h('span', { className: 'ar-muted' }, '—');
           let decisionCell = h('span', { className: 'ar-muted' }, '—');
           if (row.humanConfirmed) {
             decisionCell = h('div', null, h('b', null, '人工已确认'),
-              h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void decide(row, row.confirmedContentId || row.contentId, true) }, '撤销确认'));
+              h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void decide(row, null, true) }, '撤销确认'));
           } else if (row.humanRejected) {
             decisionCell = h('div', null, h('b', null, '人工已排除（候选都不对）'),
               h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void decide(row, null, true) }, '撤销排除'));
+          } else if (row.status === 'exact') {
+            // ID 精确匹配只是对账结果，不会自动写入 decisions；必须给一个人工
+            // 确认入口，否则 exact-only 的回执永远无法进入 applyReceiptLinks。
+            const exactWorkId = row.matchedWorkId || row.workId;
+            decisionCell = h('div', null,
+              h('button', {
+                type: 'button', className: 'ar-button primary', disabled: busy,
+                title: `确认 ${row.contentId} ↔ ${exactWorkId}`,
+                onClick: () => void decide(row, { contentId: row.contentId, workId: exactWorkId }),
+              }, '确认这条精确匹配'),
+              h('div', { className: 'ar-muted', style: { marginTop: 4 } }, 'ID 一致也要人工确认后才会进入应用'));
           } else if (row.status === 'candidate') {
             decisionCell = h('div', null, (row.candidates || []).slice(0, 3).map(candidate =>
               h('button', {
-                key: candidate.contentId, type: 'button', className: 'ar-button', disabled: busy,
-                title: candidate.title, onClick: () => void decide(row, candidate.contentId),
-              }, `确认 ${candidate.contentId}${candidate.slice === '是' ? '（切片）' : ''}`)),
+                key: `${candidate.contentId}-${candidate.workId}`, type: 'button', className: 'ar-button', disabled: busy,
+                title: candidate.title, onClick: () => void decide(row, candidate),
+              }, `确认 ${candidate.contentId}${candidate.slice === '是' ? '（切片）' : ''}`
+                + `${(row.candidates || []).filter(item => item.contentId === candidate.contentId).length > 1 ? ` · ${candidate.workId}` : ''}`)),
               h('button', { type: 'button', className: 'ar-button', disabled: busy, onClick: () => void rejectCandidate(row) }, '都不对，排除'));
           }
-          const displayLabel = row.humanConfirmed ? '人工已确认（标题/时间）'
+          const displayLabel = row.humanConfirmed
+            ? (row.status === 'exact' ? '人工已确认（ID 精确匹配）' : '人工已确认（标题/时间）')
             : row.humanRejected ? '人工已排除（候选都不对）'
               : row.candidateAmbiguous ? '多个候选（请人工选择）' : (labels[row.status] || row.status);
           return h('tr', { key: row.runId || `${row.platform}-${row.title}` },
@@ -458,6 +485,32 @@ window.__ModuleLoader__.load({
                     h('li', null, h('b', null, '能证明：'), (item.canProve || []).join(' ')),
                     h('li', null, h('b', null, '不能证明：'), (item.cannotProve || []).join(' ')))))))
             : null,
+          result.relations && result.relations.length
+            ? h('div', { style: { marginTop: 12 } },
+              h('h4', { style: { margin: '0 0 6px' } }, '一对多与切片地图（同一内容的多条关系都列出）'),
+              h('div', { style: { overflowX: 'auto' } },
+                h('table', { className: 'ar-table' },
+                  h('thead', null, h('tr', null, ['内容ID', '关联平台作品（全部列出）', '作品数', '切片数', '已确认回执'].map(name => h('th', { key: name }, name)))),
+                  h('tbody', null, result.relations.map(rel => h('tr', { key: rel.contentId },
+                    h('td', null, h('b', null, rel.contentId)),
+                    h('td', null, (rel.works || []).map(work => h('div', { key: `${work.platform}-${work.workId}` },
+                      `${work.platformName} · ${work.workId} · ${work.title}`,
+                      work.isSlice ? h('b', null, ' · 切片') : null,
+                      (work.runIds || []).length ? h('span', { className: 'ar-muted' }, ` · 回执 ${work.runIds.join('、')} · ${work.receiptStateLabel || '状态未知'}`) : null))),
+                    h('td', null, String(rel.workCount)),
+                    h('td', null, String(rel.sliceCount)),
+                    h('td', null, (rel.receipts || []).length
+                      ? rel.receipts.map(item => h('div', { key: `${item.runId}-${item.workId || 'w'}`, className: 'ar-muted' },
+                        `${item.platformName} · 回执 ${item.runId} · ${item.receiptStateLabel || '状态未知'}`))
+                      : '—'))))),
+              h('p', { className: 'ar-note', style: { marginTop: 8 } },
+                `内容映射 ${result.relationSummary?.mappingRows ?? 0} 行 / ${result.relationSummary?.contentCount ?? 0} 个内容：`
+                + `同一内容多条作品 ${result.relationSummary?.multiWorkContents ?? 0} 个，切片行 ${result.relationSummary?.sliceRows ?? 0} 条。`
+                + (result.relationSummary?.hasSliceColumn === false ? ' 当前内容映射缺少切片列，无法识别切片。' : ''))))
+            : h('p', { className: 'ar-note', style: { marginTop: 10 } },
+              `一对多与切片地图：内容映射 ${result.relationSummary?.mappingRows ?? 0} 行 / ${result.relationSummary?.contentCount ?? 0} 个内容，`
+              + `同一内容多条作品 ${result.relationSummary?.multiWorkContents ?? 0} 个、切片行 ${result.relationSummary?.sliceRows ?? 0} 条。`
+              + (result.relationSummary?.hasSliceColumn === false ? ' 当前内容映射缺少切片列，无法识别切片。' : ' 当前没有可展示的一对多/切片关系，不推断平台上的切片。')),
           h('p', { className: 'ar-note', style: { marginTop: 10 } }, result.note));
       }
       return h('div', { className: 'ar-card' },
@@ -505,6 +558,7 @@ window.__ModuleLoader__.load({
       const warnings = status.chains.flatMap((chain) => (chain.state?.警告 || []).map((text) => ({ chain, text })));
       const facts = factsData.value;
       const dyFacts = facts?.platforms?.douyin || null;
+      const receiptFeedback = facts?.receiptFeedback || null;
 
       return h(Frame, {
         kicker: '账号复盘',
@@ -548,7 +602,40 @@ window.__ModuleLoader__.load({
               warnings.slice(0, 4).map((item, index) => h('li', { key: `${item.chain.id}-${index}` },
                 h('span', null, h('b', null, item.chain.label), h('span', { className: 'ar-muted' }, ` · ${item.text}`))))))
           : null,
-        h(ReceiptCrossCheck, { api }));
+        receiptFeedback
+          ? h('div', { className: 'ar-card' },
+            h('h3', null, '回执反馈（发布流程证据）'),
+            h('p', { className: 'ar-muted' }, receiptFeedback.summary || ''),
+            receiptFeedback.status === 'applied'
+              ? h('p', { className: 'ar-note' },
+                `已应用回执 ${receiptFeedback.appliedCount || 0} 条 · 回执显示已公开 ${receiptFeedback.stateCounts?.published || 0} · `
+                + `未确认已公开 ${Math.max(0, (receiptFeedback.appliedCount || 0) - (receiptFeedback.stateCounts?.published || 0))} · `
+                + `人工确认来源 human-confirmed；一对多内容 ${receiptFeedback.relationSummary?.multiWorkContents || 0} 个、`
+                + `切片映射行 ${receiptFeedback.relationSummary?.sliceRows || 0} 条。`)
+              : null,
+            (receiptFeedback.reasons || []).length
+              ? h('ul', { className: 'ar-list', style: { marginTop: 8 } },
+                receiptFeedback.reasons.slice(0, 6).map((line, index) => h('li', { key: index }, line)))
+              : null,
+            (receiptFeedback.rows || []).filter(row => row.consumed).length
+              ? h('div', { style: { overflowX: 'auto', marginTop: 8 } },
+                h('table', { className: 'ar-table' },
+                  h('thead', null, h('tr', null, ['复盘内容', '平台作品', '回执', '回执状态', '切片', '来源'].map(name => h('th', { key: name }, name)))),
+                  h('tbody', null, receiptFeedback.rows.filter(row => row.consumed).slice(0, 12).map(row => h('tr', { key: `${row.runId}-${row.workId}` },
+                    h('td', null, row.contentId),
+                    h('td', null, `${row.platformName} · ${row.workId} · ${row.title}`),
+                    h('td', null, row.runId),
+                    h('td', null, row.receiptStateLabel || row.receiptState || '未知'),
+                    h('td', null, row.slice === '是' ? '是' : '—'),
+                    h('td', null, row.source === 'human-confirmed' ? '人工确认' : (row.source || '—')),
+                  )))),
+                h('p', { className: 'ar-muted', style: { marginTop: 6 } },
+                  `只展示前 12 条；完整 ${receiptFeedback.appliedCount || 0} 条、每条「能证明 / 不能证明」见 facts.json 的 receiptFeedback.rows。`))
+              : null,
+            h('p', { className: 'ar-note', style: { marginTop: 8 } },
+              '回执只说明发布流程，不代表播放/互动/涨粉；submitted / scheduled 不等于已公开。回执反馈不改写 内容映射.csv，不进入表现统计。'))
+          : null,
+        h(ReceiptCrossCheck, { api, onChanged: () => factsData.reload() }));
     }
 
     function Data({ openPackMenu }) {
@@ -1104,6 +1191,23 @@ window.__ModuleLoader__.load({
           h('p', { className: 'ar-muted' }, status.hasData
             ? `已有账号数据，最近更新 ${stampText(status.updatedAt)}。数据保存在能力包专属工作区，卸载包不会删除。`
             : '还没有账号数据。数据保存在能力包专属工作区，卸载包不会删除。')),
+        status.templateUpgrade
+          ? h('div', { className: 'ar-card' },
+            h('h3', null, '报告模板升级'),
+            h('p', { className: 'ar-muted' },
+              `最近检查 ${stampText(status.templateUpgrade.checkedAt)}：`
+              + `升级 ${status.templateUpgrade.counts?.upgraded ?? 0} · 新增 ${status.templateUpgrade.counts?.added ?? 0}`
+              + ` · 已是当前 ${status.templateUpgrade.counts?.current ?? 0} · 冲突 ${status.templateUpgrade.counts?.conflict ?? 0}。`),
+            (status.templateUpgrade.conflicts || []).length
+              ? h('div', null,
+                h('p', { className: 'ar-note', style: { marginTop: 8 } },
+                  '以下文件可能被改过：已保留原样、未覆盖。想用新报告模板，请手动合并或备份后改名，再重启工作台。'),
+                h('ul', { className: 'ar-list' }, status.templateUpgrade.conflicts.map(item => h('li', { key: item.file }, h('code', null, item.file)))))
+              : null,
+            status.templateUpgrade.error
+              ? h('p', { className: 'ar-error', role: 'alert' }, `模板升级未完成：${status.templateUpgrade.error}`)
+              : null)
+          : null,
         h('p', { className: 'ar-note' }, 'AI 解读会在后续阶段接入；它只读 facts.json，不重算统计。'));
     }
 

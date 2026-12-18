@@ -20,6 +20,17 @@ import sys
 from datetime import date, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# 回执反馈的读取端放在模板契约层，报告与 facts 共用同一份视图与指纹算法。
+_RECEIPT_DIR = os.path.join(HERE, "template", "scripts", "契约")
+if _RECEIPT_DIR not in sys.path:
+    sys.path.insert(0, _RECEIPT_DIR)
+try:
+    import receipt_feedback as RF
+except Exception as _receipt_import_error:  # pragma: no cover - 模板缺失时仍要导出基础 facts
+    RF = None
+    RECEIPT_IMPORT_ERROR = str(_receipt_import_error)
+else:
+    RECEIPT_IMPORT_ERROR = None
 
 
 def read_csv(rel):
@@ -147,6 +158,23 @@ def main():
             snapshots[key + "-peers"] = {"日期": data.get("采集日"), "快照": data.get("快照"), "警告": data.get("警告") or []}
 
     warnings = list(contract_state.get("警告") or [])
+    # ---- 回执反馈（只读派生；不进入 performance stats） ----
+    if RF is not None:
+        receipt_view = RF.load_view(os.getcwd())
+        for entry in RF.facts_entries(receipt_view):
+            add(entry["id"], entry["label"], entry["value"], entry.get("sample"),
+                entry.get("caveats"), entry.get("source"))
+        warnings.extend(receipt_view.get("warnings") or [])
+    else:
+        receipt_view = {
+            "schema": "lwb.receipt-feedback-view/1", "status": "unavailable", "consumed": False,
+            "summary": f"回执反馈读取模块不可用：{RECEIPT_IMPORT_ERROR}",
+            "reasons": [f"回执反馈读取模块不可用：{RECEIPT_IMPORT_ERROR}"],
+            "appliedCount": 0, "storedAppliedCount": 0, "stateCounts": {}, "stateBreakdown": [],
+            "rows": [], "invalidRows": [], "relations": [], "relationSummary": {},
+            "boundaries": [], "warnings": [f"回执反馈读取模块不可用：{RECEIPT_IMPORT_ERROR}"],
+        }
+        warnings.extend(receipt_view["warnings"])
     out = {
         "schema": "lwb.account-review.facts/1",
         "generatedAt": datetime.now().isoformat(timespec="seconds"),
@@ -155,6 +183,7 @@ def main():
         "snapshots": snapshots,
         "platforms": platforms,
         "peers": peers,
+        "receiptFeedback": receipt_view,
         "facts": facts,
         "warnings": warnings,
     }

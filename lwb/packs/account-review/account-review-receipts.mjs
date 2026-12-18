@@ -70,8 +70,19 @@ export function parseMappingCsv(csvText) {
       matchMethod: text(record['匹配方式'], 80),
       similarity: text(record['相似度'], 40),
       slice: text(record['切片'], 20),
+      pairObject: text(record['配对对象'], 300),
     })
   }
+  // Non-enumerable metadata keeps the parsed rows a plain array for callers
+  // while still telling the cross-check whether slice/pair columns exist at all.
+  Object.defineProperty(out, 'meta', {
+    value: {
+      columns: headers,
+      hasSliceColumn: headers.includes('切片'),
+      hasPairColumn: headers.includes('配对对象'),
+    },
+    enumerable: false,
+  })
   return out
 }
 
@@ -158,7 +169,7 @@ function csvCell(value) {
 
 /** Spreadsheet-friendly view of the same read-only results; never a write path. */
 export function receiptEvidenceCsv(result) {
-  const headers = ['回执运行ID', '平台', '回执标题', '回执状态', '作品ID', '对账状态', '复盘内容ID', '复盘标题', '匹配方式', '相似度', '时间差天数', '人工判断', '确认时间']
+  const headers = ['回执运行ID', '平台', '回执标题', '回执状态', '作品ID', '对账状态', '复盘内容ID', '复盘标题', '匹配方式', '相似度', '时间差天数', '人工判断', '确认时间', '切片']
   const rows = (result?.results || []).map(row => [
     row.runId || '', row.platform || '', row.title || '', row.state || '', row.workId || '',
     row.status || '', row.humanConfirmed ? (row.confirmedContentId || row.contentId || '') : (row.contentId || ''),
@@ -166,6 +177,7 @@ export function receiptEvidenceCsv(result) {
     row.matchMethod || '', row.similarity ?? '', row.timeDeltaDays ?? '',
     row.humanConfirmed ? '人工已确认' : row.humanRejected ? '人工已排除' : (row.status === 'candidate' ? '待确认' : ''),
     row.confirmedAt || '',
+    row.humanConfirmed ? (row.confirmedSlice || row.slice || '') : (row.slice || ''),
   ])
   return '\ufeff' + [headers, ...rows].map(cells => cells.map(csvCell).join(',')).join('\n') + '\n'
 }
@@ -214,6 +226,11 @@ function feedbackSuggestion(row) {
     '不能证明播放、点赞、评论、涨粉等表现数据；这里不引用也不推算任何表现数字。',
     '不能证明这是唯一对应或不是切片；对应关系来自人工确认。',
   ]
+  if (row.slice === '是') canProve.push('内容映射.csv 把这条平台作品标为切片（切片=是）。')
+  if ((row.relatedWorks || []).length > 1) {
+    canProve.push(`内容映射.csv 里同一内容ID 还对应 ${row.relatedWorks.length - 1} 条平台作品（一对多）；本条回执只对应其中一条。`)
+    cannotProve.push('不能把这一条当作该内容的唯一平台作品；同一内容还有其它作品/切片，见 relatedWorks。')
+  }
   if (row.receiptState && row.receiptState !== 'published') cannotProve.push(`回执状态 ${row.receiptState} 不等于已公开，不能当作发布成功。`)
   if (!row.receiptState) cannotProve.push('回执状态未知，不能作为发布证据。')
   let suggestion = '这条确认缺少回执状态，暂不作发布证据；请重新对账，补齐回执后再应用。'
@@ -226,7 +243,151 @@ function feedbackSuggestion(row) {
     contentId: row.contentId, platform: row.platform, platformName: row.platformName,
     title: row.title, workId: row.workId, runId: row.runId,
     confirmedAt: row.confirmedAt, receiptState: row.receiptState, receiptStateLabel: state.label,
+    slice: row.slice || null, relatedWorks: row.relatedWorks || [],
     canProve, cannotProve, suggestion,
+  }
+}
+
+/**
+ * Match a human decision to a specific mapping candidate.
+ *
+ * New decisions carry `mappingWorkId`, so two slices sharing one content id
+ * cannot be confused. Older decisions without a work id still match by
+ * content id (the old behaviour), but a work-id mismatch never confirms.
+ */
+function decisionCandidate(decision, platform, candidates) {
+  if (!decision || decision.platform !== platform || decision.decision === 'rejected') return null
+  if (decision.mappingWorkId) {
+    return candidates.find(item => item.workId === decision.mappingWorkId && item.contentId === decision.contentId) || null
+  }
+  return candidates.find(item => item.contentId === decision.contentId) || null
+}
+
+function relatedWorksFor(rows, contentId) {
+  if (!contentId) return []
+  return rows.filter(row => row.contentId === contentId).map(row => ({
+    platform: row.platform,
+    platformName: PLATFORM_NAMES[row.platform] || row.platform,
+    workId: row.workId,
+    title: row.title,
+    publishedAt: row.publishedAt || '',
+    matchMethod: row.matchMethod || null,
+    similarity: row.similarity || '',
+    slice: row.slice || null,
+    isSlice: row.slice === '是',
+    pairObject: row.pairObject || null,
+  }))
+}
+
+/** ContentID → every mapping row / confirmed receipt, so no first row is treated as the only one. */
+function buildRelationIndex(mapping, results) {
+  const byContent = new Map()
+  for (const row of mapping) {
+    if (!row.contentId) continue
+    if (!byContent.has(row.contentId)) byContent.set(row.contentId, [])
+    byContent.get(row.contentId).push(row)
+  }
+  const linked = new Map()
+  const byWork = new Map()
+  for (const result of results) {
+    let contentId = null
+    if (result.status === 'exact') contentId = result.contentId
+    else if (result.status === 'candidate' && result.humanConfirmed) contentId = result.confirmedContentId || result.contentId
+    if (!contentId) continue
+    if (!linked.has(contentId)) linked.set(contentId, [])
+    linked.get(contentId).push(result)
+    const workId = result.status === 'exact' ? result.workId : result.confirmedWorkId
+    if (workId) {
+      const key = `${contentId}|${result.platform}|${workId}`
+      if (!byWork.has(key)) byWork.set(key, [])
+      byWork.get(key).push(result)
+    }
+  }
+  const relations = []
+  for (const [contentId, rows] of byContent) {
+    const works = rows.map(row => {
+      const hits = byWork.get(`${contentId}|${row.platform}|${row.workId}`) || []
+      return {
+        platform: row.platform,
+        platformName: PLATFORM_NAMES[row.platform] || row.platform,
+        workId: row.workId,
+        title: row.title,
+        publishedAt: row.publishedAt || '',
+        matchMethod: row.matchMethod || null,
+        similarity: row.similarity || '',
+        slice: row.slice || '',
+        isSlice: row.slice === '是',
+        pairObject: row.pairObject || null,
+        receiptState: hits[0] ? (hits[0].state || null) : null,
+        receiptStateLabel: hits[0] ? receiptStateView(hits[0].state).label : null,
+        runIds: hits.map(hit => hit.runId),
+      }
+    })
+    const receipts = (linked.get(contentId) || []).map(result => {
+      const state = receiptStateView(result.state)
+      return {
+        runId: result.runId,
+        platform: result.platform,
+        platformName: result.platformName || PLATFORM_NAMES[result.platform] || result.platform,
+        workId: result.status === 'exact' ? result.workId : result.confirmedWorkId,
+        slice: result.status === 'exact' ? (result.slice || '') : (result.confirmedSlice || ''),
+        receiptState: result.state || null,
+        receiptStateLabel: state.label,
+        matchStatus: result.status,
+        humanConfirmed: result.humanConfirmed === true,
+        confirmedAt: result.confirmedAt || null,
+      }
+    })
+    const sliceCount = works.filter(work => work.isSlice).length
+    const oneToMany = works.length > 1
+    if (!oneToMany && !sliceCount && !receipts.length) continue
+    relations.push({
+      contentId,
+      title: works[0]?.title || '',
+      works, workCount: works.length, sliceCount,
+      oneToMany, hasSlice: sliceCount > 0, receipts, receiptCount: receipts.length,
+    })
+  }
+  relations.sort((left, right) => compareText(left.contentId, right.contentId))
+  return relations
+}
+
+function relationSummaryFor(mapping, results, relations, mappingMeta) {
+  const byContent = new Map()
+  let multiWorkContents = 0
+  let sliceRows = 0
+  let sliceContents = 0
+  for (const row of mapping) {
+    if (!row.contentId) continue
+    if (!byContent.has(row.contentId)) byContent.set(row.contentId, [])
+    byContent.get(row.contentId).push(row)
+  }
+  for (const rows of byContent.values()) {
+    if (rows.length > 1) multiWorkContents += 1
+    if (rows.some(row => row.slice === '是')) sliceContents += 1
+    sliceRows += rows.filter(row => row.slice === '是').length
+  }
+  const linked = new Map()
+  for (const result of results) {
+    let contentId = null
+    if (result.status === 'exact') contentId = result.contentId
+    else if (result.status === 'candidate' && result.humanConfirmed) contentId = result.confirmedContentId || result.contentId
+    if (!contentId) continue
+    linked.set(contentId, (linked.get(contentId) || 0) + 1)
+  }
+  let multiReceiptContents = 0
+  for (const count of linked.values()) if (count > 1) multiReceiptContents += 1
+  return {
+    contentCount: byContent.size,
+    mappingRows: mapping.length,
+    multiWorkContents,
+    sliceRows,
+    sliceContents,
+    receiptLinkedContents: linked.size,
+    multiReceiptContents,
+    relationCount: relations.length,
+    hasSliceColumn: mappingMeta ? mappingMeta.hasSliceColumn === true : mapping.some(row => row.slice === '是'),
+    hasPairColumn: mappingMeta ? mappingMeta.hasPairColumn === true : mapping.some(row => Boolean(row.pairObject)),
   }
 }
 
@@ -275,8 +436,8 @@ export function buildReceiptFeedback({ mapping = [], receipts = [], decisions = 
     if (!reviewPlatform) { fail('unsupported-platform', '平台不在账号复盘支持范围内（只支持 B站 与 抖音）。'); continue }
     if (entry.reviewPlatform && entry.reviewPlatform !== reviewPlatform) { fail('platform-mismatch', '确认记录里的平台前后不一致。'); continue }
     if (!contentId) { fail('missing-content-id', '人工确认缺少内容ID。'); continue }
-    const row = rows.find(item => item.contentId === contentId && item.platform === reviewPlatform) || null
-    if (!row) {
+    const candidateRows = rows.filter(item => item.contentId === contentId && item.platform === reviewPlatform)
+    if (!candidateRows.length) {
       const sameContent = rows.some(item => item.contentId === contentId)
       fail(sameContent ? 'platform-mismatch' : 'mapping-missing', sameContent
         ? `内容ID ${contentId} 当前不属于 ${platformName} 的映射。`
@@ -284,8 +445,12 @@ export function buildReceiptFeedback({ mapping = [], receipts = [], decisions = 
       continue
     }
     if (!storedWorkId) { fail('missing-mapping-work-id', '确认记录缺少当时的平台作品ID，无法校验映射是否变化；请重新确认。'); continue }
-    if (storedWorkId !== row.workId) {
-      fail('mapping-changed', `内容映射里 ${contentId} 的平台作品ID已从 ${storedWorkId} 变为 ${row.workId}；请重新对账确认。`)
+    // A content can own several works/slices on one platform. Only the exact
+    // workId the person confirmed is valid; never fall back to the first row.
+    const row = candidateRows.find(item => item.workId === storedWorkId) || null
+    if (!row) {
+      const current = candidateRows.map(item => item.workId).join(' / ')
+      fail('mapping-changed', `内容映射里 ${contentId} 的平台作品ID已从 ${storedWorkId} 变为 ${current}；请重新对账确认。`)
       continue
     }
     const receipt = receiptByRun.get(runId) || null
@@ -298,6 +463,7 @@ export function buildReceiptFeedback({ mapping = [], receipts = [], decisions = 
     }
     const receiptState = receipt ? (text(receipt.state, 30) || null) : null
     const state = receiptStateView(receiptState)
+    const relatedWorks = relatedWorksFor(rows, contentId)
     const row0 = {
       contentId, platform: reviewPlatform, platformName, title: row.title || '',
       workId: row.workId, runId, confirmedAt,
@@ -306,6 +472,11 @@ export function buildReceiptFeedback({ mapping = [], receipts = [], decisions = 
       receiptWorkId: text(receipt?.workId, 200) || null,
       receiptObservedAt: text(receipt?.observedAt, 50) || null,
       source: 'human-confirmed',
+      slice: row.slice || null,
+      pairObject: row.pairObject || null,
+      contentWorkCount: relatedWorks.length,
+      contentSliceCount: relatedWorks.filter(item => item.slice === '是').length,
+      relatedWorks,
     }
     applied.push({ ...row0, appliedAt: previousApplied.get(appliedIdentity(row0))?.appliedAt || new Date(now).toISOString() })
   }
@@ -334,7 +505,12 @@ export function buildReceiptFeedback({ mapping = [], receipts = [], decisions = 
   return doc
 }
 
-const SUPPLEMENT_HEADERS = ['内容ID', '平台', '平台作品ID', '标题', '回执运行ID', '回执状态', '回执状态说明', '确认时间', '应用时间', '回执标题', '回执作品ID', '来源']
+const SUPPLEMENT_HEADERS = ['内容ID', '平台', '平台作品ID', '标题', '回执运行ID', '回执状态', '回执状态说明', '确认时间', '应用时间', '回执标题', '回执作品ID', '来源', '切片', '同内容作品']
+
+/** All works of the same content, so a one-to-many/slice relation is not hidden by the first row. */
+function relatedWorksLabel(row) {
+  return (row?.relatedWorks || []).map(item => `${item.platform}:${item.workId}`).join('; ')
+}
 
 /** Spreadsheet-friendly derived supplement map; never the original 内容映射.csv. */
 export function receiptSupplementCsv(feedback) {
@@ -342,6 +518,7 @@ export function receiptSupplementCsv(feedback) {
     row.contentId || '', row.platform || '', row.workId || '', row.title || '', row.runId || '',
     row.receiptState || '', row.receiptStateLabel || '', row.confirmedAt || '', row.appliedAt || '',
     row.receiptTitle || '', row.receiptWorkId || '', '人工确认',
+    row.slice || '', relatedWorksLabel(row),
   ])
   return '\ufeff' + [SUPPLEMENT_HEADERS, ...rows].map(cells => cells.map(csvCell).join(',')).join('\n') + '\n'
 }
@@ -433,23 +610,38 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions 
       counts.unsupported += 1
       results.push({ ...base, status: 'unsupported', contentId: null, matchedWorkId: null, matchedTitle: null,
         matchMethod: null, similarity: null, timeDeltaDays: null, candidates: [], slice: null, humanConfirmed: false, humanRejected: false, confirmedAt: null,
+        confirmedContentId: null, confirmedWorkId: null, confirmedTitle: null, confirmedSlice: null, relatedWorks: [], relation: null,
         note: '账号复盘目前只有抖音与 B站的映射，这个平台的回执未参与对账。' })
       continue
     }
     const platformRows = rows.filter(row => row.platform === reviewPlatform)
-    const exact = base.workId
-      ? platformRows.find(row => row.workId && row.workId.trim() === base.workId) || null
-      : null
+    const exactRows = base.workId
+      ? platformRows.filter(row => row.workId && row.workId.trim() === base.workId)
+      : []
+    const exact = exactRows[0] || null
     if (exact) {
       counts.exact += 1
       const decision = decisions?.[base.runId]
-      const humanConfirmed = Boolean(decision && decision.platform === platform && decision.contentId === exact.contentId)
+      // Every row of the matched content is kept; never assume the first row is the only relation.
+      const confirmed = decisionCandidate(decision, platform, exactRows)
+      const humanConfirmed = Boolean(confirmed)
       if (humanConfirmed) counts.confirmed += 1
+      const relatedWorks = relatedWorksFor(rows, exact.contentId)
+      const sliceCount = relatedWorks.filter(item => item.slice === '是').length
       results.push({ ...base, status: 'exact', contentId: exact.contentId, matchedWorkId: exact.workId,
         matchedTitle: exact.title, matchMethod: 'workId', similarity: 1, timeDeltaDays: null,
-        candidates: [], slice: exact.slice || null, humanConfirmed, humanRejected: false, confirmedAt: humanConfirmed ? decision.confirmedAt || null : null,
-        confirmedTitle: humanConfirmed ? exact.title : null,
-        note: '平台作品 ID 与复盘映射完全一致；仍只读对照，不改写映射或统计。' + (exact.slice === '是' ? ' 复盘将这条作品标为切片。' : '') })
+        candidates: [], slice: exact.slice || null, humanConfirmed, humanRejected: false,
+        confirmedAt: humanConfirmed ? decision.confirmedAt || null : null,
+        confirmedContentId: humanConfirmed ? confirmed.contentId : null,
+        confirmedWorkId: humanConfirmed ? confirmed.workId : null,
+        confirmedTitle: humanConfirmed ? confirmed.title : null,
+        confirmedSlice: humanConfirmed ? (confirmed.slice || null) : null,
+        relatedWorks, relation: { contentId: exact.contentId, workCount: relatedWorks.length, sliceCount, oneToMany: relatedWorks.length > 1 },
+        note: '平台作品 ID 与复盘映射完全一致；仍只读对照，不改写映射或统计。'
+          + (exact.slice === '是' ? ' 复盘将这条作品标为切片。' : '')
+          + (relatedWorks.length > 1
+            ? ` 该内容ID 在映射里还有 ${relatedWorks.length - 1} 条平台作品（其中切片 ${sliceCount} 条），不是唯一一条；见 relatedWorks。`
+            : '') })
       continue
     }
     const candidates = candidateFor(receipt, platformRows)
@@ -459,31 +651,50 @@ export function buildReceiptCrossCheck({ mapping = [], receipts = [], decisions 
       const strong = top.similarity >= 0.8 && (top.timeDeltaDays === null || top.timeDeltaDays <= 3)
       const decision = decisions?.[base.runId]
       const humanRejected = Boolean(decision && decision.platform === platform && decision.decision === 'rejected')
-      const humanConfirmed = Boolean(decision && decision.platform === platform && decision.decision !== 'rejected' &&
-        candidates.some(item => item.contentId === decision.contentId))
+      // A decision with mappingWorkId only confirms that exact work; two slices
+      // sharing a contentId can now be told apart.
+      const confirmed = decisionCandidate(decision, platform, candidates)
+      const humanConfirmed = Boolean(confirmed)
       if (humanConfirmed) counts.confirmed += 1
       if (humanRejected) counts.rejected += 1
       const candidateAmbiguous = candidates.length > 1 && (candidates[0].similarity - candidates[1].similarity) < 0.05
+      const relatedWorks = relatedWorksFor(rows, confirmed ? confirmed.contentId : top.contentId)
+      const sliceCount = relatedWorks.filter(item => item.slice === '是').length
       results.push({ ...base, status: 'candidate', contentId: top.contentId, matchedWorkId: top.workId,
         matchedTitle: top.title, matchMethod: 'title-time-candidate', similarity: top.similarity,
         timeDeltaDays: top.timeDeltaDays, candidates, slice: top.slice || null,
         candidateAmbiguous, confidence: strong ? 'high' : 'low', humanConfirmed, humanRejected,
         confirmedAt: humanConfirmed ? decision.confirmedAt || null : null,
-        confirmedContentId: humanConfirmed ? decision.contentId : null,
-        confirmedTitle: humanConfirmed ? (candidates.find(item => item.contentId === decision.contentId)?.title || null) : null,
-        note: `${candidateAmbiguous ? '多个候选相似度接近，请人工逐一确认，不要自动采用第一条。' : `${strong ? '较高相似' : '低置信'}候选，必须人工确认。`}${top.slice === '是' ? ' 首个候选在复盘里标为切片。' : ''}${base.workId ? '回执作品 ID 未出现在复盘映射中，可能尚未重新采集。' : '该平台回执没有作品 ID。'}` })
+        confirmedContentId: humanConfirmed ? confirmed.contentId : null,
+        confirmedWorkId: humanConfirmed ? confirmed.workId : null,
+        confirmedTitle: humanConfirmed ? confirmed.title : null,
+        confirmedSlice: humanConfirmed ? (confirmed.slice || null) : null,
+        relatedWorks, relation: { contentId: confirmed ? confirmed.contentId : top.contentId, workCount: relatedWorks.length, sliceCount, oneToMany: relatedWorks.length > 1 },
+        note: `${candidateAmbiguous ? '多个候选相似度接近，请人工逐一确认，不要自动采用第一条。' : `${strong ? '较高相似' : '低置信'}候选，必须人工确认。`}`
+          + `${candidates.filter(item => item.contentId === top.contentId).length > 1 ? ` 同一内容ID 有 ${candidates.filter(item => item.contentId === top.contentId).length} 条候选（含切片），确认时按平台作品ID 区分。` : ''}`
+          + `${top.slice === '是' ? ' 首个候选在复盘里标为切片。' : ''}`
+          + (relatedWorks.length > 1 ? ` 该内容ID 共 ${relatedWorks.length} 条平台作品（切片 ${sliceCount} 条），不是唯一一条。` : '')
+          + `${base.workId ? '回执作品 ID 未出现在复盘映射中，可能尚未重新采集。' : '该平台回执没有作品 ID。'}` })
     } else {
       counts.unmatched += 1
       results.push({ ...base, status: 'unmatched', contentId: null, matchedWorkId: null, matchedTitle: null,
         matchMethod: null, similarity: null, timeDeltaDays: null, candidates: [], slice: null,
         humanConfirmed: false, humanRejected: false, confirmedAt: null,
+        confirmedContentId: null, confirmedWorkId: null, confirmedTitle: null, confirmedSlice: null, relatedWorks: [], relation: null,
         note: base.workId ? '回执作品 ID 不在复盘映射中，也没有可用的标题/时间候选；可能尚未重新采集。' : '没有找到标题/时间候选。' })
     }
   }
+  const mappingMeta = mapping && mapping.meta ? mapping.meta : {
+    hasSliceColumn: rows.some(row => row.slice === '是'),
+    hasPairColumn: rows.some(row => Boolean(row.pairObject)),
+  }
+  const relations = buildRelationIndex(rows, results)
+  const relationSummary = relationSummaryFor(rows, results, relations, mappingMeta)
   const result = {
     schema: CROSSCHECK_SCHEMA, generatedAt: new Date(now).toISOString(), available: true,
     mappingRows: rows.length, receiptLimit: MAX_RECEIPTS, truncated: providedReceipts.length > MAX_RECEIPTS, counts, results,
-    note: 'exact 只在平台作品 ID 一致时成立；candidate 是标题/时间候选项。人工确认记录在账号复盘自己的状态文件里；应用已确认回执只生成 state/receipt-feedback.json 与 数据/契约/回执映射.csv 两份派生结果，仍不改写 内容映射.csv、旧库或报告。',
+    relations, relationSummary, mappingMeta,
+    note: 'exact 只在平台作品 ID 一致时成立；candidate 是标题/时间候选项。同一内容的多条平台作品/切片都保留在 relatedWorks 与 relations 里，不取第一条当唯一。人工确认记录在账号复盘自己的状态文件里（带平台作品ID）；应用已确认回执只生成 state/receipt-feedback.json 与 数据/契约/回执映射.csv 两份派生结果，仍不改写 内容映射.csv、旧库或报告。',
   }
   result.receiptFeedback = receiptFeedbackView({ mapping: rows, receipts: providedReceipts, decisions, feedback, now })
   result.evidenceCsv = receiptEvidenceCsv(result)

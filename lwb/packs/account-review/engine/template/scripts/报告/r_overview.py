@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "契约"))
 import data as D
 import theme as T
 import csvutil as cu
+import r_receipts
 
 DAYS = 90
 
@@ -35,7 +36,74 @@ def fmt(v, nd=0):
 
 
 def pct(a, b):
-    return f"{a / b * 100:.1f}%" if b else "—"
+    return f"{a / b * 100:.1f}%" if (a is not None and b) else "—"
+
+
+def fan_play_ratio(span):
+    plays = span.get("播放合计") or 0
+    fans = span.get("粉丝基数")
+    return f"{plays / fans:.0f}" if fans else "—"
+
+
+def build_single_platform(out_path: str, rows: list[dict], matrix: dict, mapping: list[dict],
+                          status: dict, plat_order: list[str], spans: dict):
+    """只有一个平台快照时的诚实版本：不填 0、不借用历史口径。"""
+    names = {"douyin": "抖音", "bili": "B站"}
+    present = "、".join(names.get(p, p) for p in plat_order) or "无"
+    missing = [names[p] for p in ("douyin", "bili") if p not in plat_order]
+    kpi_items = []
+    for p in plat_order:
+        kpi_items.append((f"{names.get(p, p)} 作品", fmt(spans[p]["条数"]),
+                          f"有播放 {spans[p]['有播放']} 条", "bl"))
+    kpi_items.append(("跨平台同内容倍数", "—", "只有单平台快照，不可计算", "hi"))
+    sec1 = T.kpis(kpi_items)
+    sec1 += T.finding(
+        f"<b>本期只有一个平台的数据（{present}），跨平台总览暂不可得。</b> "
+        "账号总览的核心是「同一条内容在两个平台的播放倍数」，需要两个平台都有快照；"
+        f"缺少：{'、'.join(missing) if missing else '另一个平台'}。"
+        "因此本报告不计算倍数中位、不判断「哪边更值」，也不用 0 或历史数字代替；"
+        "先采集另一个平台的 L0 快照并重建内容映射，再回来生成总览。", "warn")
+    if plat_order:
+        p = plat_order[0]
+        s = spans[p]
+        sec1 += T.table(
+            ["平台", "已发布作品", "有播放", "播放合计", "播放中位", "点赞中位", "粉丝快照"],
+            [[f"<b>{names.get(p, p)}</b>", fmt(s["条数"]), fmt(s["有播放"]), fmt(s["播放合计"]),
+              fmt(s["播放中位"]), fmt(s["点赞中位"]), fmt(s["粉丝基数"])]],
+            numeric={1, 2, 3, 4, 5, 6})
+        sec1 += ('<p class="cap">以上只是单平台实测数字，不是跨平台比较。'
+                 '回执反馈与切片地图见下一节。</p>')
+
+    _receipt_view = r_receipts.load()
+    _receipt_sec = r_receipts.section(_receipt_view)
+    nav = [("s1", "单平台快照"), ("s2", "回执反馈")]
+    gen = status.get("生成时刻", datetime.now().isoformat(timespec="seconds"))
+    footer = f"""<footer>
+<b>报告口径</b><br>
+① 数据来自契约层（<code>数据/契约/</code>），生成时刻 {gen}；本期只有 {present} 的快照。<br>
+② <b>跨平台总览需要两个平台的同内容配对</b>：本期缺少第二个平台，倍数中位、平台分工与跨平台配对结论都不可得，不填 0、不借用历史口径。<br>
+③ 回执反馈是独立派生证据（<code>state/receipt-feedback.json</code> + <code>数据/契约/回执映射.csv</code>）：只说明人工确认的回执关系与发布流程状态，不进入播放/互动/涨粉统计，submitted / scheduled 不当作已公开。<br>
+④ 本报告不含商业化、私域、转化数据。
+</footer>"""
+    sections = (
+        T.section("s1", "01", "单平台快照：跨平台总览暂不可得",
+                  "账号总览的前提是同一批内容在两个平台都有快照。本期只有一个平台的数据，"
+                  "因此不计算跨平台倍数，也不下「哪边更值」的结论。", sec1)
+        + T.section("s2", "02", _receipt_sec["title"], _receipt_sec["lead"], _receipt_sec["body"])
+    )
+    html = T.page(
+        "账号总览：单平台快照，跨平台比较暂不可得",
+        "跨平台运营总览",
+        f"本期只有 <b>{present}</b> 的快照（{len(rows)} 条作品）；"
+        "没有第二平台数据，跨平台倍数与平台分工不可得。",
+        nav, sections, footer, "")
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(html)
+    return out_path, {"单平台": True, "平台": list(plat_order),
+                      "回执反馈状态": _receipt_view.get("status"),
+                      "已消费回执": _receipt_view.get("appliedCount", 0),
+                      "字节": len(html)}
 
 
 def build(out_path: str):
@@ -49,6 +117,8 @@ def build(out_path: str):
     spans = {p: D.platform_span(rows, p) for p in plat_order}
     months = {p: D.monthly(rows, p, 14) for p in plat_order}
     dists = {p: D.play_dist(rows, p) for p in plat_order}
+    if len(plat_order) < 2:
+        return build_single_platform(out_path, rows, matrix, mapping, status, plat_order, spans)
 
     # 窗口锚点取「数据里最新的发布日」，而不是写死某个日期——
     # 写死会在下次采集后变成「最近 90 天」其实停在几周前。
@@ -93,6 +163,13 @@ def build(out_path: str):
     _MULT = _cur_mult if _cur_mult else cp["倍数中位"]
     _MULT_N = _cur_n if _cur_mult else cp["可算倍数"]
     _MULT_HIGH = (cp["抖音更高_当前"] if _cur_mult else cp["抖音更高"])
+    _HAS_MULT = _MULT is not None
+    _MULT_BASIS = "复更后" if _cur_mult is not None else "全量"
+    _MULT_NOTE = (
+        f"复更后 {_MULT_HIGH}/{_MULT_N} 条抖音更高" if _cur_mult is not None
+        else (f"全量 {_MULT_HIGH}/{_MULT_N} 条抖音更高（本期无复更后配对）" if _HAS_MULT
+              else "本期没有可算倍数的跨平台配对")
+    )
 
     # ================= 节 1：两个平台现在长什么样 =================
     kpi_items = []
@@ -102,8 +179,8 @@ def build(out_path: str):
         kpi_items.append((f"{lbl} 作品", fmt(s["条数"]), f"有播放 {s['有播放']} 条",
                           "bl" if p == "douyin" else ""))
     kpi_items.append(("跨平台内容", fmt(cross), f"共 {total_contents} 个内容", "hi"))
-    kpi_items.append(("中位播放倍数", f"{_MULT:.1f}" if _MULT else "—",
-                      f"复更后 {_MULT_HIGH}/{_MULT_N} 条抖音更高", "hi"))
+    kpi_items.append(("中位播放倍数", f"{_MULT:.1f}" if _HAS_MULT else "—",
+                      _MULT_NOTE, "hi"))
     sec1 = T.kpis(kpi_items)
 
     rows_tbl = []
@@ -245,8 +322,9 @@ def build(out_path: str):
         else "仍在下滑，未见回升" if _dy else ""
     )
     _bl_txt = (
-        f"B站峰值在 {_bl['peak_m'][2:]}（{_bl['peak_n']} 条，付费课程分集批量上传），"
-        f"最近一月 {_bl['last_m'][2:]} 是 {_bl['last_n']} 条。"
+        f"B站峰值在 {_bl['peak_m'][2:]}（{_bl['peak_n']} 条"
+        + ("，含付费课程分集批量上传" if bl_paid_n else "")
+        + f"），最近一月 {_bl['last_m'][2:]} 是 {_bl['last_n']} 条。"
     ) if _bl else ""
 
     sec2 += T.finding(
@@ -255,8 +333,9 @@ def build(out_path: str):
         + (f"抖音最近一月{_dy_judge}——但一个月的回升不足以证明产能恢复，"
            "要看能否连续两个月站住。"
            if _dy and _dy["回升"] else "")
-        + "<b>B站的波动比抖音更大</b>，因为它的条数里混着付费课程分集的批量上传，"
-        "不能拿它当日常产能看（详见 B站 报告）。", "warn")
+        + ("<b>B站的波动比抖音更大</b>，因为它的条数里混着付费课程分集的批量上传，"
+           "不能拿它当日常产能看（详见 B站 报告）。" if bl_paid_n else
+           "<b>B站的条数不代表日常产能</b>：它来自作者手工上传，和抖音的发布节奏不是同一件事。"), "warn")
 
     sec2 += T.finding(
         "<b>「产能」这件事要分开看：条数的波动 vs 是否真的在产出。</b>"
@@ -268,27 +347,37 @@ def build(out_path: str):
     # ================= 节 3：跨平台同内容 =================
     sec3 = T.kpis([
         ("跨平台内容", fmt(cross), f"占全部内容 {pct(cross, total_contents)}", "bl"),
-        ("倍数中位", f"{_MULT:.1f}" if _MULT else "—",
-         f"抖音 / B站 播放比（复更后 {_MULT_N} 条）", "hi"),
-        ("抖音更高", f"{_MULT_HIGH}", f"复更后 {_MULT_N} 条中的占比", ""),
-        ("差距 ≥5 倍", fmt(len(big)), "这些是「抖音独吃」的选题", "hi"),
+        ("倍数中位", f"{_MULT:.1f}" if _HAS_MULT else "—",
+         f"抖音 / B站 播放比（{_MULT_BASIS} {_MULT_N} 条）" if _HAS_MULT else "本期没有可算倍数的跨平台配对", "hi"),
+        ("抖音更高", f"{_MULT_HIGH}" if _HAS_MULT else "—",
+         f"{_MULT_BASIS} {_MULT_N} 条中的占比" if _HAS_MULT else "无配对，不排名", ""),
+        ("差距 ≥5 倍", fmt(len(big)) if _HAS_MULT else "—",
+         "这些是「抖音独吃」的选题" if _HAS_MULT else "无配对，不判断", "hi"),
     ])
     # 口径对照：这张表一旦不写清「哪一段」，中位会从 1.41 跳到 18.98。
-    if _his_mult:
+    if _his_mult is not None and _cur_mult is not None:
         sec3 += T.finding(
             f"<b>先说口径。</b>这个账号停更过 266 天，两段运营的跨平台倍数完全不是一回事："
             f"停更前 {_his_n} 条内容，抖音/B站 播放比中位只有 <b>{_his_mult:.2f}×</b>"
             f"（抖音还略输）；复更后 {_MULT_N} 条，中位是 <b>{_cur_mult:.2f}×</b>。"
             f"把两段合起来算是 <b>{cp['倍数中位']:.2f}×</b>——这个数谁都不代表，"
             "所以下面所有倍数只用复更后这一批。", "warn")
+    if not _HAS_MULT:
+        sec3 += T.finding(
+            "<b>本期没有可计算倍数的跨平台同内容配对，因此不计算中位倍数，也不做「哪边更值」的判断。</b>"
+            f"内容映射里 {total_contents} 个内容中，{cross} 个同时在两个平台发布，"
+            f"但两边都有播放、能算倍数的配对是 <b>{cp['可算倍数']}</b> 条。"
+            "这里不填 0、不借用历史口径：先检查两平台的标题/时间配对与内容映射重建，再谈跨平台结论。", "warn")
     sec3 += T.chart(
-        "cCross", "同一条内容在两个平台的播放（取倍数两端各 6 条）",
-        "每条内容一对柱：橙=B站播放，蓝=抖音播放。上面 6 条是抖音碾压的，下面 6 条是抖音反输的。对数横轴",
+        "cCross", "同一条内容在两个平台的播放（取倍数两端各 6 条）" if _HAS_MULT else "同一条内容在两个平台的播放（本期无配对，图表为空）",
+        ("每条内容一对柱：橙=B站播放，蓝=抖音播放。上面 6 条是抖音碾压的，下面 6 条是抖音反输的。对数横轴"
+         if _HAS_MULT else "本期没有可计算倍数的跨平台配对，图中没有数据点；空图不代表倍数为 0。"),
         tall=True)
 
     sec3 += T.chart(
-        "cCrossHist", "倍数分布（对数分箱）",
-        "横轴=抖音/ B站 的播放倍数，纵轴=有多少条内容落在这一档。1 倍是分界线")
+        "cCrossHist", "倍数分布（对数分箱）" if _HAS_MULT else "倍数分布（本期无配对，图表为空）",
+        "横轴=抖音/ B站 的播放倍数，纵轴=有多少条内容落在这一档。1 倍是分界线"
+        if _HAS_MULT else "没有可算倍数的配对，因此不存在倍数分布；空图不代表 0 条。")
 
     # 代表案例表：两端各 6 条，只在复更后这批里取，避免把停更前的 SD 系列混进来
     _sorted_cur = sorted(cur_pairs, key=lambda x: -x["倍数"])
@@ -301,37 +390,39 @@ def build(out_path: str):
             fmt(p["bili播放"]), fmt(p["douyin播放"]),
             f'<span class="{cls}">{p["倍数"]:.2f}×</span>',
         ])
-    sec3 += T.table(["内容（取抖音标题）", "B站播放", "抖音播放", "倍数"], rep_rows,
-                    numeric={1, 2, 3})
-    sec3 += (f'<p class="cap">只在复更后 {len(_sorted_cur)} 条配对里取，上 6 行是倍数最高的，'
-             f'下 6 行是最低的。倍数 = 抖音播放 / B站播放。'
-             + (f'停更前那 {_his_n} 条不参与——那批里最低的倍数只有 '
-                f'{min(p["倍数"] for p in his_pairs):.2f}×，'
-                f'全是 SD / Midjourney 教程，属另一段运营。' if his_pairs else "")
-             + '</p>')
+    if rep_rows:
+        sec3 += T.table(["内容（取抖音标题）", "B站播放", "抖音播放", "倍数"], rep_rows,
+                        numeric={1, 2, 3})
+        sec3 += (f'<p class="cap">只在复更后 {len(_sorted_cur)} 条配对里取，上 6 行是倍数最高的，'
+                 f'下 6 行是最低的。倍数 = 抖音播放 / B站播放。'
+                 + (f'停更前那 {_his_n} 条不参与——那批里最低的倍数只有 '
+                    f'{min(p["倍数"] for p in his_pairs):.2f}×，'
+                    f'全是 SD / Midjourney 教程，属另一段运营。' if his_pairs else "")
+                 + '</p>')
 
-    # 高倍数与低倍数的题材差异
-    hi_titles = [p["标题"] for p in big]
-    lo_titles = [p["标题"] for p in low]
-    sec3 += T.finding(
-        f"<b>同一条内容换个平台差几十倍，题材在里面起了决定作用。</b>"
-        f"复更后抖音高出 5 倍以上的 {len(big)} 条，几乎全是 <b>DeepSeek Harness / Agent / WorkBuddy"
-        f"这类「装完马上能用」的工具向内容</b>；"
-        + (f"而抖音输给 B站的那 {len(low)} 条，几乎全是 <b>Stable Diffusion / Midjourney 系列教程"
-           f"和 AI 视频玩法</b>——但这些<b>全部来自停更前</b>，复更后一条都没有。"
-           if len(low) else
-           "复更后已经没有「抖音输给 B站」的案例——那类内容（SD / MJ 教程）你在复更后就没再做。"))
+    # 高倍数与低倍数的题材差异：没有配对样本时不写任何题材结论。
+    if _sorted_cur:
+        hi_titles = [p["标题"] for p in big]
+        lo_titles = [p["标题"] for p in low]
+        sec3 += T.finding(
+            f"<b>同一条内容换个平台差几十倍，题材在里面起了决定作用。</b>"
+            f"复更后抖音高出 5 倍以上的 {len(big)} 条，几乎全是 <b>DeepSeek Harness / Agent / WorkBuddy"
+            f"这类「装完马上能用」的工具向内容</b>；"
+            + (f"而抖音输给 B站的那 {len(low)} 条，几乎全是 <b>Stable Diffusion / Midjourney 系列教程"
+               f"和 AI 视频玩法</b>——但这些<b>全部来自停更前</b>，复更后一条都没有。"
+               if len(low) else
+               "复更后已经没有「抖音输给 B站」的案例——那类内容（SD / MJ 教程）你在复更后就没再做。"))
 
-    sec3 += T.finding(
-        "这条不是「抖音流量大所以该全投抖音」。"
-        + (f"注意那 {len(low)} 条反向案例——它们<b>全部来自停更前</b>："
-           "<b>SD / Midjourney 系列在 B站能拿到播放，搬到抖音几乎归零</b>。"
-           if len(low) else
-           "另一个方向也值得记住：停更前那批 SD / Midjourney 系列教程"
-           "在 B站能拿到播放，搬到抖音几乎归零（复更后你已经不再做这类内容）。")
-        + "换句话说，<b>「教程」这个词在两个平台指的不是同一批观众</b>——"
-        "B站的教程观众在搜「怎么操作这个软件」，抖音的观众在等「这东西能给我做出什么」。"
-        "把 B站的系列教程原样搬抖音，是这份数据里最明确的亏损项。", "warn")
+        sec3 += T.finding(
+            "这条不是「抖音流量大所以该全投抖音」。"
+            + (f"注意那 {len(low)} 条反向案例——它们<b>全部来自停更前</b>："
+               "<b>SD / Midjourney 系列在 B站能拿到播放，搬到抖音几乎归零</b>。"
+               if len(low) else
+               "另一个方向也值得记住：停更前那批 SD / Midjourney 系列教程"
+               "在 B站能拿到播放，搬到抖音几乎归零（复更后你已经不再做这类内容）。")
+            + "换句话说，<b>「教程」这个词在两个平台指的不是同一批观众</b>——"
+            "B站的教程观众在搜「怎么操作这个软件」，抖音的观众在等「这东西能给我做出什么」。"
+            "把 B站的系列教程原样搬抖音，是这份数据里最明确的亏损项。", "warn")
 
     # 只有单平台的内容
     cid_plats: dict[str, set] = {}
@@ -346,14 +437,33 @@ def build(out_path: str):
     dy_only_med = st.median([r["播放_n"] for r in dy_only]) if dy_only else None
     dy_all_med = spans["douyin"]["播放中位"]
 
+    _only_parts = []
+    if dy_only:
+        _dy_med_txt = f"只发抖音那批（{len(dy_only)} 条）的播放中位是 <b>{fmt(dy_only_med)}</b>"
+        if dy_all_med is not None and dy_only_med is not None:
+            if dy_only_med < dy_all_med:
+                _dy_med_txt += f"，比抖音全部作品的 {fmt(dy_all_med)} <b>还低</b>"
+            elif dy_only_med > dy_all_med:
+                _dy_med_txt += f"，高于抖音全部作品的 {fmt(dy_all_med)}"
+            else:
+                _dy_med_txt += f"，与抖音全部作品（{fmt(dy_all_med)}）相同"
+        _only_parts.append(_dy_med_txt + "。")
+    if bl_only:
+        _bl_only_txt = f"只发 B站的有 {len(bl_only)} 条："
+        if bl_paid:
+            _bl_only_txt += f"其中 {len(bl_paid)} 条播放为 0，全部是付费课程分集（不能按播放低判死，价值不在播放）。"
+        else:
+            _bl_only_txt += "没有播放为 0 的作品。"
+        _only_parts.append(_bl_only_txt)
+    if _sorted_cur:
+        _only_conclusion = ("「只发一边」的判断基于 内容映射.csv 的配对结果；没有配上的内容也可能只是标题/时间没对上，"
+                            "不能只看一边的播放中位就推断平台选择。")
+    else:
+        _only_conclusion = ("本期没有跨平台同内容配对，不能把「只发一边」读成平台选择或表现结论——"
+                            "它可能只是映射还没配出跨平台关系；这里不做「哪边跑出来了」的推断。")
     sec3 += T.finding(
         f"<b>还有 {cp['抖音独有']} 个内容只发了抖音、{cp['B站独有']} 个只发了 B站。</b>"
-        f"只发抖音那批的播放中位是 <b>{fmt(dy_only_med)}</b>，"
-        f"比抖音全部作品的 {fmt(dy_all_med)} <b>还低</b>——说明它们不是「在抖音特别成功所以不需要 B站」，"
-        f"而是「在抖音也没跑出来」。这批值得单独复盘。"
-        f"只发 B站的 {cp['B站独有']} 个里，{len(bl_paid)} 条播放为 0，"
-        f"它们全是付费课程分集（{fmt(len(bl_paid))} 条中位播放 0），靠课程售卖变现，"
-        "不能按「播放低」判死——它们的价值不在播放。", "warn")
+        + "".join(_only_parts) + _only_conclusion, "warn")
 
     # ================= 节 4：平台分工建议 =================
     sec4 = ""
@@ -363,8 +473,8 @@ def build(out_path: str):
     role_rows = [
         ["播放中位", fmt(spans["douyin"]["播放中位"]), fmt(spans["bili"]["播放中位"]), "抖音"],
         ["点赞中位", fmt(spans["douyin"]["点赞中位"]), fmt(spans["bili"]["点赞中位"]), "抖音"],
-        ["粉丝 / 播放", f"1 : {spans['douyin']['播放合计']/spans['douyin']['粉丝基数']:.0f}",
-         f"1 : {spans['bili']['播放合计']/spans['bili']['粉丝基数']:.0f}", "B站"],
+        ["粉丝 / 播放", f"1 : {fan_play_ratio(spans['douyin'])}",
+         f"1 : {fan_play_ratio(spans['bili'])}", "B站"],
         ["内容存量", fmt(spans["douyin"]["条数"]), fmt(spans["bili"]["条数"]), "B站"],
     ]
     sec4 += T.table(["维度", "抖音", "B站", "更强的一边"], role_rows)
@@ -374,7 +484,7 @@ def build(out_path: str):
     sec4 += T.finding(
         "<b>两个平台实际上在做两件不同的事，而现在的排期没有区分它们。</b>"
         "抖音是<b>获客</b>：播放量高、粉丝薄（一个粉丝摊到 "
-        f"{spans['douyin']['播放合计']/spans['douyin']['粉丝基数']:.0f} 次播放）；"
+        f"{fan_play_ratio(spans['douyin'])} 次播放）；"
         "B站是<b>留存</b>：播放量小、但有系列感和付费课程的承载力"
         f"（{spans['bili']['条数']} 条里 {bl_paid_n} 条是付费分集）。"
         "把「同一条内容两边都发」当成默认动作，等于让 B站去承担它最不擅长的获客，"
@@ -411,28 +521,52 @@ def build(out_path: str):
             _peer_n[_p] = None
     _pn = lambda k: (f"{_peer_n[k]} 条" if _peer_n.get(k) else "本期未采到")
 
-    sec5 += T.finding(
-        "<b>一个必须先说清楚的事：三张对标表的口径根本不一样，现在报告里不能混用。</b>"
-        f"抖音对标（{_pn('douyin')}）<b>没有播放量</b>——web 端不公开；"
-        f"B站对标（{_pn('bili')}）有播放、有投币、有穿透倍数；"
-        f"YouTube 对标（{_pn('youtube')}）的「互动量」恒等于点赞。"
-        "所以跨平台排名只能用「平台内排名」分别说，不能用同一个指标把三个平台排成一张榜。", "warn")
+    if all(not _peer_n.get(p) for p in _peer_n):
+        sec5 += T.finding(
+            "<b>本期没有对标数据，因此本报告不包含对标比较。</b> "
+            "抖音 / B站 / YouTube 三张对标表都没有采到（或不是本期快照）；"
+            "不引用任何对标条数，也不做「同行如何」的结论。", "warn")
+    else:
+        sec5 += T.finding(
+            "<b>一个必须先说清楚的事：三张对标表的口径根本不一样，现在报告里不能混用。</b>"
+            f"抖音对标（{_pn('douyin')}）<b>没有播放量</b>——web 端不公开；"
+            f"B站对标（{_pn('bili')}）有播放、有投币、有穿透倍数；"
+            f"YouTube 对标（{_pn('youtube')}）的「互动量」恒等于点赞。"
+            "所以跨平台排名只能用「平台内排名」分别说，不能用同一个指标把三个平台排成一张榜。", "warn")
 
-    sec5 += T.finding(
-        "<b>B站的数据有一个必须单独标记的真相：</b>"
-        f"{spans['bili']['条数']} 条里有 {bl_paid_n} 条是<b>付费 / 充电专属分集</b>，平台只给点赞和评论，"
-        "投币 / 收藏 / 分享 / 弹幕整个字段不存在。"
-        f"另有 {bl_paid_zero_n} 条播放为 <b>0</b>，全部来自 2026-11-22 那次 24 条批量上传（20 条 0 播放 + 4 条个位数）"
-        "和 12-01 的 3 条。这批不是采集错，是真的没人看。"
-        f"把 B站「{spans['bili']['条数']} 条」当分母算平均播放，会被这 {bl_paid_zero_n} 条 0 拉低——它们该单独看。", "warn")
+    if bl_paid_n:
+        sec5 += T.finding(
+            "<b>B站的数据有一个必须单独标记的真相：</b>"
+            f"{spans['bili']['条数']} 条里有 {bl_paid_n} 条是<b>付费 / 充电专属分集</b>，平台只给点赞和评论，"
+            "投币 / 收藏 / 分享 / 弹幕整个字段不存在。"
+            f"另有 {bl_paid_zero_n} 条播放为 <b>0</b>；这批不是采集错，是真的没人看。"
+            f"把 B站「{spans['bili']['条数']} 条」当分母算平均播放，会被这 {bl_paid_zero_n} 条 0 拉低——它们该单独看。", "warn")
+    else:
+        sec5 += T.finding(
+            f"<b>本期 B站 {spans['bili']['条数']} 条里没有标记为付费 / 充电专属分集（缺互动明细）的作品，也没有付费分集 0 播放。</b> "
+            "历史报告里「付费分集拉低平均播放」的结论不套用本期；"
+            f"B站 {spans['bili']['条数']} 条已发布里 {bl_na_n} 条播放不可得，播放中位按可得条数计算。", "")
 
     # ================= 行动清单 =================
+    if _HAS_MULT:
+        _p1 = ("p1", "先给每条内容定「主场」",
+               f"{_MULT_BASIS}的 {_MULT_N} 条配对里，{_MULT_HIGH}/{_MULT_N} 条抖音更高，中位 "
+               f"{_MULT:.1f} 倍。但这是 {_MULT_BASIS}的跨平台结果，不能一概而论——"
+               "发布前先判断这条属于哪类，再决定主投哪边、另一边是同步还是改编。")
+    else:
+        _p1 = ("p1", "先补齐跨平台配对，再谈「主场」",
+               f"本期内容映射里 {total_contents} 个内容中，{cross} 个同时在两个平台发布，"
+               f"但两边都有播放、能算倍数的配对是 0 条。在映射配出跨平台关系之前，不能判断该主投哪边；"
+               "先核对两平台标题/时间匹配并重新生成映射，本期不用 0 或空值下结论。")
+    _p3 = ("p3", "B站的系列教程不要原样搬抖音",
+           (f"{len(low)} 条反向案例全是 SD / Midjourney 系列，最低只有 "
+            f"{min(p['倍数'] for p in low):.2f} 倍。同一个主题，抖音要换成「做出来什么」。"
+            if low else
+            ("停更前那批 SD / Midjourney 系列教程在 B站 有播放、抖音几乎归零。"
+             "同一个主题，抖音要换成「做出来什么」。" if _sorted_cur else
+             "本期没有可算倍数的同内容配对，无法判断哪类题材在哪边更值；不套用历史题材结论。")))
     acts = [
-        ("p1", "先给每条内容定「主场」",
-         f"复更后的 {_MULT_N} 条配对里，{_MULT_HIGH}/{_MULT_N} 条抖音更高，中位 "
-         f"{_MULT:.1f} 倍。但这是复更后工具向内容的成绩——"
-         "停更前那批 SD / MJ 教程反过来是 B站 更高，方向相反。"
-         "发布前先判断这条属于哪类，再决定主投哪边、另一边是同步还是改编。"),
+        _p1,
         ("p2", "把抖音的产能稳在「不靠低谷月」的水平",
          f"近 6 月 {sts['douyin']['序列']}，"
          f"谷底是 {_dy['trough_m'][2:]} 的 {_dy['trough_n']} 条，"
@@ -442,12 +576,7 @@ def build(out_path: str):
             "要看的是能否连续两个月站住，而不是再喊一次「补产能」。"
             if _dy and _dy["回升"] else
             "抖音是获客口，产能掉一半等于获客掉一半，这是当前最大的运营风险。")),
-        ("p3", "B站的系列教程不要原样搬抖音",
-         (f"{len(low)} 条反向案例全是 SD / Midjourney 系列，最低只有 "
-          f"{min(p['倍数'] for p in low):.2f} 倍。同一个主题，抖音要换成「做出来什么」。"
-          if low else
-          "停更前那批 SD / Midjourney 系列教程在 B站 有播放、抖音几乎归零。"
-          "同一个主题，抖音要换成「做出来什么」。")),
+        _p3,
         ("", "单条复盘留在平台报告里",
          "抖音的 90 天单条复盘（播放≠涨粉、44% 门槛、收藏率）在《平台诊断 · 抖音》里，"
          "那套结论依赖抖音独有的 5 秒完播与涨粉数据，不能跨平台套用。"),
@@ -462,7 +591,29 @@ def build(out_path: str):
 
     # ================= 组装 =================
     nav = [("s1", "两平台现状"), ("s2", "发布节奏"), ("s3", "同内容跨平台"),
-           ("s4", "平台分工"), ("s5", "数据健康度"), ("s6", "行动清单")]
+           ("s4", "平台分工"), ("s5", "数据健康度"), ("s6", "行动清单"), ("s7", "回执反馈")]
+
+    _receipt_view = r_receipts.load()
+    _receipt_sec = r_receipts.section(_receipt_view)
+    if _HAS_MULT:
+        _s3_title = f"同内容跨平台：{_MULT_BASIS}中位倍数 {_MULT:.1f} 倍"
+        _s3_lead = (
+            f"两个号里有 <b>{cross} 个内容同时在两个平台发布</b>（共 {total_contents} 个内容，"
+            f"另有 {cp['抖音独有']} 个只发抖音、{cp['B站独有']} 个只发 B站）。"
+            "这是天然的双平台实验：同一个人、同一份内容、两种分发环境。"
+            f"其中 {cp['可算倍数']} 条两边都有播放，可以直接算倍数——"
+            f"但本节只看<b>{_MULT_BASIS}的 {_MULT_N} 条</b>"
+            + (f"，停更前那 {_his_n} 条是另一段运营（倍数是 {_his_mult:.2f}×，见下方口径说明）。"
+               if _his_mult is not None else "。")
+        )
+    else:
+        _s3_title = "同内容跨平台：本期没有可算倍数的配对"
+        _s3_lead = (
+            f"两个号里有 <b>{cross} 个内容同时在两个平台发布</b>（共 {total_contents} 个内容，"
+            f"另有 {cp['抖音独有']} 个只发抖音、{cp['B站独有']} 个只发 B站）。"
+            "但两边都有播放、能计算倍数的配对是 <b>0</b> 条；"
+            "本期不计算跨平台倍数，也不做「哪边更值」的结论，更不用 0 或空值代替。"
+        )
 
     gen = status.get("生成时刻", datetime.now().isoformat(timespec="seconds"))
     sections = (
@@ -474,14 +625,7 @@ def build(out_path: str):
         + T.section("s2", "02", "发布节奏：抖音停了一半，B站在波动",
                     "产能比内容质量更早决定结果。这一节只看条数的时间分布，不看播放。",
                     sec2)
-        + T.section("s3", "03", f"同内容跨平台：复更后中位倍数 {_MULT:.1f} 倍",
-                    f"两个号里有 <b>{cross} 个内容同时在两个平台发布</b>（共 {total_contents} 个内容，"
-                    f"另有 {cp['抖音独有']} 个只发抖音、{cp['B站独有']} 个只发 B站）。"
-                    "这是天然的双平台实验：同一个人、同一份内容、两种分发环境。"
-                    f"其中 {cp['可算倍数']} 条两边都有播放，可以直接算倍数——"
-                    f"但本节只用<b>复更后的 {_MULT_N} 条</b>，"
-                    f"停更前那 {_his_n} 条是另一段运营（倍数是 {_his_mult:.2f}×，见下方口径说明）。",
-                    sec3)
+        + T.section("s3", "03", _s3_title, _s3_lead, sec3)
         + T.section("s4", "04", "平台分工：一个获客，一个留存",
                     "既然倍数差这么大，就不该把两个平台当同一件事。这一节对比它们各自的位置。",
                     sec4)
@@ -494,18 +638,34 @@ def build(out_path: str):
         + T.section("s6", "06", "行动清单：按影响面排序",
                     "五条里前三条是能立刻动的，第 4 条是边界说明、第 5 条是分工提醒。",
                     sec5_act)
+        + T.section("s7", "07", _receipt_sec["title"], _receipt_sec["lead"], _receipt_sec["body"])
     )
 
+    if _HAS_MULT:
+        _foot4 = (f"④ {cross} 个跨平台内容里只有 {cp['可算倍数']} 条两边都有播放（其余一边为 0 或不可得），"
+                  f"倍数只在有播放的这批上算。本文结论只用<b>{_MULT_BASIS} {_MULT_N} 条</b>"
+                  + (f"，停更前 {_his_n} 条（中位 {_his_mult:.2f}×）只作对照。" if _his_mult is not None
+                     else "；停更前没有可算倍数的配对。"))
+    else:
+        _foot4 = (f"④ 跨平台内容 {cross} 个、两边都有播放的可算倍数配对 <b>0</b> 条："
+                  "本期不计算倍数中位，也不下跨平台结论；不填 0、不借用历史口径。")
+    if bl_paid_n:
+        _foot5 = (f"⑤ <b>B站 {spans['bili']['条数']} 条里 {bl_paid_n} 条是付费分集</b>"
+                  f"（无投币/收藏/分享/弹幕），{bl_paid_zero_n} 条播放真实为 0，这批会拉低 B站任何平均值。<br>")
+    else:
+        _foot5 = (f"⑤ 本期 B站 {spans['bili']['条数']} 条里没有标记为付费分集（缺互动明细）的作品，"
+                  "也没有付费分集 0 播放；不套用历史报告的付费分集结论。<br>")
     footer = f"""<footer>
 <b>报告口径</b><br>
 ① 所有数字来自契约层（<code>数据/契约/</code>），由 <code>scripts/契约/build_contract.py</code> 从各平台原生数据生成；生成时刻 {gen}。<br>
 ② <b>跨平台只比「同一条内容的播放倍数」</b>。播放绝对值、互动量、完播率一律不横比——三者的平台口径不同，混比必错。<br>
 ③ 跨平台配对靠标题相似度：高置信 {sum(1 for r in mapping if r['匹配方式']=='标题高置信')} 对、中置信 {sum(1 for r in mapping if '中置信' in r['匹配方式'])} 对。中置信的结论需谨慎，个别可能配错。<br>
-④ {cross} 个跨平台内容里只有 {cp['可算倍数']} 条两边都有播放（其余一边为 0 或不可得），倍数只在有播放的这批上算。本文结论只用<b>复更后 {_MULT_N} 条</b>，停更前 {_his_n} 条（中位 {_his_mult:.2f}×）只作对照。<br>
-⑤ <b>B站 {spans['bili']['条数']} 条里 {bl_paid_n} 条是付费分集</b>（无投币/收藏/分享/弹幕），{bl_paid_zero_n} 条播放真实为 0（11-22 批量上传与 12-01），这批会拉低 B站任何平均值。<br>
+{_foot4}<br>
+{_foot5}
 ⑥ 抖音 {dy_n} 条里 {dy_na_n} 条播放不可得（平台不返回），已完成剔除，分母显示为「有播放」列。<br>
 ⑦ 两个平台的粉丝数都是<b>单点快照</b>（抖音 {fmt(spans['douyin']['粉丝基数'])} / B站 {fmt(spans['bili']['粉丝基数'])}），没有时间序列，所以本报告不回答「粉丝增长是否健康」。<br>
-⑧ 本报告不含商业化、私域、转化数据——这部分目前没有采集。
+⑧ 本报告不含商业化、私域、转化数据——这部分目前没有采集。<br>
+⑨ 回执反馈是独立派生证据（<code>state/receipt-feedback.json</code> + <code>数据/契约/回执映射.csv</code>）：只说明人工确认的回执关系与发布流程状态，不进入播放/互动/涨粉统计，submitted / scheduled 不当作已公开。
 </footer>"""
 
     # ================= JS =================
@@ -635,12 +795,14 @@ new Chart(document.getElementById('cRole'), {{
 }});
 """
 
+    _hero_mult = (f"{_MULT_BASIS}中位倍数 <b>{_MULT:.1f}×</b>" if _HAS_MULT
+                  else "本期没有可算倍数的跨平台配对（不填 0、不下结论）")
     html = T.page(
         "账号总览：两个平台该各干什么",
         "跨平台运营总览",
         f"抖音 <b>{fmt(spans['douyin']['条数'])}</b> 条 · 播放 <b>{fmt(spans['douyin']['播放合计'])}</b>；"
         f"B站 <b>{fmt(spans['bili']['条数'])}</b> 条 · 播放 <b>{fmt(spans['bili']['播放合计'])}</b>。"
-        f"跨平台同内容 <b>{cross}</b> 个，复更后中位倍数 <b>{_MULT:.1f}×</b>。",
+        f"跨平台同内容 <b>{cross}</b> 个，{_hero_mult}。",
         nav, sections, footer, js)
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
@@ -648,6 +810,8 @@ new Chart(document.getElementById('cRole'), {{
         f.write(html)
     return out_path, {"跨平台内容": cross,
                       "倍数中位_当前": _MULT, "倍数中位_历史": _his_mult,
+                      "回执反馈状态": _receipt_view.get("status"),
+                      "已消费回执": _receipt_view.get("appliedCount", 0),
                       "字节": len(html)}
 
 

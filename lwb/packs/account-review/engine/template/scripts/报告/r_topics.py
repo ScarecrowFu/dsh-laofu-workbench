@@ -117,9 +117,68 @@ def load_mine() -> dict:
     return out
 
 
+def build_empty(out_path: str, peers: dict, mine: dict) -> tuple[str, dict]:
+    """三平台对标表都为空时的诚实空态：不编造对标证据，也不输出选题。"""
+    missing = [(label, path) for key, label, path, *_ in PLAT_CFG if not peers.get(key, {}).get("rows")]
+    present = [(label, len(peers[key]["rows"])) for key, label, *_ in PLAT_CFG
+               if peers.get(key, {}).get("rows")]
+    my_total = sum(len(info["rows"]) for info in mine.values())
+    _my_txt = " · ".join(f"{info['label']} {len(info['rows'])} 条" for info in mine.values()) or "无"
+    sec1 = T.kpis([
+        ("对标样本", "0", "三平台对标表均未采集或为空", ""),
+        ("我的已发布作品", str(my_total), _my_txt, "bl"),
+        ("选题证据门槛", "≥3 条 / ≥3 位博主", "没有对标证据就不输出选题", ""),
+    ])
+    sec1 += T.finding(
+        "<b>本期没有对标数据，无法生成有出处的选题。</b> "
+        "选题报告要求每条选题都有 ≥3 条对标作品、≥3 位博主作证据；"
+        "没有对标表就不编造对标占比、分数或证据，也不套用历史报告的「5 个选题」。"
+        "请先到「数据 → 对标采集」补齐三平台对标表，再生成选题报告。", "warn")
+    sec1 += T.table(
+        ["平台", "对标表状态"],
+        [[label, "缺失或为空" if not peers.get(key, {}).get("rows") else f"{len(peers[key]['rows'])} 条"]
+         for key, label, *_ in PLAT_CFG])
+
+    my_rows = []
+    for key, info in mine.items():
+        tbl = TP.topic_table(info["rows"], "播放_n", "标题")
+        for x in tbl:
+            my_rows.append([info["label"], x["题材"], fmt(x["条数"]), pct(x.get("占比%"))])
+    sec2 = ""
+    if my_rows:
+        sec2 += ('<p class="cap">这里只列我自己的已发布题材分布，供补齐对标后对照；'
+                 '没有对标侧数字，不做任何缺口或表现差结论。</p>')
+        sec2 += T.table(["平台", "我的题材", "条数", "占比"], my_rows, numeric={2, 3})
+    else:
+        sec2 += T.finding("<b>我的作品里也没有可用的已发布题材样本。</b> 补齐账号数据后再看。", "warn")
+
+    nav = [("s1", "空态说明"), ("s2", "我的题材")]
+    footer = f"""<footer>
+<b>报告口径</b><br>
+① 本期三平台对标表均为空（缺失：{('、'.join(label for label, _ in missing) or '无')}）。<br>
+② <b>没有对标证据就不输出选题</b>：不填 0、不编造对标占比/分数/证据，也不套用历史报告的 5 个选题。<br>
+③ 候选平台（有数据的）：{('、'.join(f'{label} {n} 条' for label, n in present) or '无')}。补齐三平台对标表后再生成。<br>
+④ 本报告不含商业转化数据。
+</footer>"""
+    html = T.page(
+        "对标选题报告：本期没有对标数据",
+        "三平台对标 · 选题推荐",
+        f"对标 <b>0</b> 条；我的已发布 <b>{my_total}</b> 条。没有对标证据，本期不生成选题。",
+        nav,
+        T.section("s1", "01", "空态说明：没有对标数据，不出选题", "选题必须带证据；没有证据时诚实留空。", sec1)
+        + T.section("s2", "02", "我的题材分布（仅供参考）", "只列本号已发布题材，不做缺口/表现差结论。", sec2),
+        footer, "")
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(html)
+    return out_path, {"选题": 0, "空态": True, "字节": len(html)}
+
+
 def build(out_path: str = "报告/对标选题报告.html") -> tuple[str, dict]:
     peers = load_peers()
     mine = load_mine()
+    if sum(len(info.get("rows") or []) for info in peers.values()) == 0:
+        return build_empty(out_path, peers, mine)
 
     # ---------- 01 三平台在做什么 ----------
     plat_tables = {}

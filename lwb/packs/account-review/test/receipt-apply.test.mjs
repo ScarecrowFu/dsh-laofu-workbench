@@ -110,8 +110,9 @@ test('confirm → apply writes derived feedback, is idempotent and leaves origin
   assert.ok(csvText.startsWith('\ufeff'))
   const csvLines = csvText.replace(/^\ufeff/u, '').trimEnd().split('\n')
   assert.equal(csvLines.length, 2)
-  assert.match(csvLines[0], /^内容ID,平台,平台作品ID,标题,回执运行ID,回执状态,回执状态说明,确认时间,应用时间,回执标题,回执作品ID,来源$/u)
+  assert.match(csvLines[0], /^内容ID,平台,平台作品ID,标题,回执运行ID,回执状态,回执状态说明,确认时间,应用时间,回执标题,回执作品ID,来源,切片,同内容作品$/u)
   assert.match(csvLines[1], /^C2,douyin,dy-2,抖音标题 实测,r-dy,submitted,已提交（待核实）,/u)
+  assert.match(csvLines[1], /,人工确认,,douyin:dy-2$/u, 'the supplement keeps the content work list, not only the first row')
 
   // Original mapping, report and old database are untouched; only the two derived files are new.
   assert.equal(await readFile(mappingFile, 'utf8'), mappingBefore)

@@ -245,8 +245,21 @@ export class AccountReviewGateway extends LwbPackGateway {
           }
           if (entry.decision !== 'confirmed') throw new Error('decision 必须是 confirmed 或 rejected。')
           const contentId = String(entry.contentId || '').trim()
-          const row = mapping.find(item => item.contentId === contentId && item.platform === reviewPlatform)
-          if (!row) throw new Error('确认的内容ID不在当前内容映射里。')
+          const candidateRows = mapping.filter(item => item.contentId === contentId && item.platform === reviewPlatform)
+          if (!candidateRows.length) throw new Error('确认的内容ID不在当前内容映射里。')
+          // One content can own several works (slices). A decision must point at
+          // the exact platform work; if it does not, only a unique mapping row
+          // may be used. Never silently pick the first slice.
+          const requestedWorkId = String(entry.mappingWorkId || entry.workId || '').trim()
+          let row
+          if (requestedWorkId) {
+            row = candidateRows.find(item => item.workId === requestedWorkId)
+            if (!row) throw new Error('确认的平台作品ID不在当前内容映射里。')
+          } else if (candidateRows.length === 1) {
+            row = candidateRows[0]
+          } else {
+            throw new Error('这个内容ID对应多条平台作品，请重新确认并带上平台作品ID。')
+          }
           links[runId] = { runId, platform, reviewPlatform, decision: 'confirmed', contentId, mappingWorkId: row.workId, title: row.title, confirmedAt: cameAt, importedAt: new Date().toISOString() }
           imported += 1
         } catch (error) {
@@ -362,8 +375,18 @@ export class AccountReviewGateway extends LwbPackGateway {
         if (error?.code === 'ENOENT') throw new Error('还没有 内容映射.csv；请先生成一次报告。')
         throw error
       }
-      const row = parseMappingCsv(csv).find(entry => entry.contentId === contentId && entry.platform === reviewPlatform)
-      if (!row) throw new Error('这条内容ID不在当前内容映射里；请重新生成映射后再确认。')
+      const candidateRows = parseMappingCsv(csv).filter(entry => entry.contentId === contentId && entry.platform === reviewPlatform)
+      if (!candidateRows.length) throw new Error('这条内容ID不在当前内容映射里；请重新生成映射后再确认。')
+      const requestedWorkId = String(request?.workId || request?.mappingWorkId || '').trim()
+      let row
+      if (requestedWorkId) {
+        row = candidateRows.find(item => item.workId === requestedWorkId)
+        if (!row) throw new Error('这个平台作品ID不在当前内容映射里；请重新对账后再确认。')
+      } else if (candidateRows.length === 1) {
+        row = candidateRows[0]
+      } else {
+        throw new Error('这个内容ID对应多条平台作品（可能包含切片），请指定要确认的平台作品ID。')
+      }
       links[runId] = {
         runId, platform, reviewPlatform, decision: 'confirmed', contentId,
         mappingWorkId: row.workId, title: row.title, confirmedAt: new Date().toISOString(),

@@ -90,25 +90,28 @@ def build(out_path: str):
     # 节 1：账号体检
     # ============================================================
     gap = D.detect_gaps(rows, PLAT)
+    _has_phase = bool(pcomp["history"]["条数"]) and bool(pcomp["停更天数"])
     sec1 = T.kpis([
         ("作品总数", fmt(span["条数"]),
-         f"复更后 {pcomp['current']['条数']} 条 · 停更前 {pcomp['history']['条数']} 条", "lo"),
+         (f"复更后 {pcomp['current']['条数']} 条 · 停更前 {pcomp['history']['条数']} 条" if _has_phase
+          else f"当前口径 {pcomp['current']['条数']} 条（未配置停更区间）"), "lo"),
         ("播放合计", fmt(span["播放合计"]), f"按有播放的 {span['有播放']} 条计", "bl"),
-        ("播放中位", fmt(cur_span["播放中位"]), "复更后 135 条口径（下同）", "hi"),
-        ("单条最高", fmt(cur_span["播放最高"]), "复更后最高一条", "hi"),
+        ("播放中位", fmt(cur_span["播放中位"]),
+         (f"复更后 {len(cur)} 条口径（下同）" if _has_phase else f"当前口径 {len(cur)} 条（有播放）"), "hi"),
+        ("单条最高", fmt(cur_span["播放最高"]), "复更后最高一条" if _has_phase else "当前口径最高一条", "hi"),
     ])
     sec1 += T.chart("cDist", "播放量分布：极不均",
                     "横轴=播放区间，纵轴=作品条数。1–5 千这一档堆了最多作品")
     sec1 += T.chart("cMonth", "月度发布与播放中位",
                     "柱=条数，折线=当月播放中位（对数轴）。注意中间那段空白不是没数据，是真的没发")
 
-    if gap and gap[0]["月数"] >= 2:
+    if gap and gap[0]["月数"] >= 2 and _has_phase:
         g = gap[0]
         h, c = pcomp["history"], pcomp["current"]
         sec1 += T.finding(
-            f"<b>{g['起']} 到 {g['止']} 之间停了 {g['天数']} 天（连续 {g['月数']} 个整月一条没发，跨 9 个自然月）。</b>"
+            f"<b>{g['起']} 到 {g['止']} 之间停了 {g['天数']} 天（连续 {g['月数']} 个整月一条没发）。</b>"
             "这段空白必须画出来，否则「月度播放中位」会被误读成「一直在掉」——"
-            "实际上中间有两个季度根本没有作品，折线上的跳变是补零造成的。", "warn")
+            "实际上中间有整月没有作品，折线上的跳变是补零造成的。", "warn")
 
         # 停更前后是两段运营，这件事必须放在最前面讲清楚，
         # 因为后面每一个「我的表现」数字都只取复更后。
@@ -130,6 +133,13 @@ def build(out_path: str):
             f"<br>所以本报告从这一节之后，<b>所有「我的表现」类统计（类型中位、相关系数、时长分档、"
             f"分档对比）只取复更后的 {pcomp['current']['有播放']} 条</b>；"
             f"停更前的 {pcomp['history']['有播放']} 条只在「历史对照」处出现，并明确标注。", "bad")
+
+    elif gap and gap[0]["月数"] >= 2:
+        g = gap[0]
+        sec1 += T.finding(
+            f"<b>月度序列里 {g['起']} 到 {g['止']} 之间有连续 {g['月数']} 个整月没有作品（约 {g['天数']} 天）。</b> "
+            "但 <code>配置/运营阶段.json</code> 没有设置停更区间，本期不把作品切成「停更前/复更后」两段；"
+            "下面的「我的表现」按当前口径统计，不套用历史报告的题材/停更结论。", "warn")
 
     # 播放分布不均（复更后口径）
     top10 = sorted(cur, key=lambda r: -r["播放_n"])[:18]
@@ -314,38 +324,54 @@ def build(out_path: str):
     pos = [c for c in cors if c["r"] > 0.05]
     flat = [c for c in cors if abs(c["r"]) <= 0.05]
     s5 = next((c for c in cors if c["指标"] == "5 秒完播率"), None)
-    sec2 += T.finding(
-        f"<b>只有「5 秒完播率」和播放量有实质关系（r = {s5['r']:+.2f}，n={s5['n']}）。</b>"
-        + (f"而{'、'.join(c['指标'] for c in flat)}的 r 都贴在 0 附近——"
-           if flat else "")
-        + "这些基本不影响播放量。"
-        "机制：算法给的是「前几秒有没有留住人」的反馈，留住了才继续推；"
-        "片尾讲得好不好，是在人被推进来之后才发生的事。<br>"
-        "<b>注意这一条只说明「什么决定播放」——若目标是涨粉，结论完全不同（见第 05 节）。</b>")
+    if s5:
+        sec2 += T.finding(
+            f"<b>只有「5 秒完播率」和播放量有实质关系（r = {s5['r']:+.2f}，n={s5['n']}）。</b>"
+            + (f"而{'、'.join(c['指标'] for c in flat)}的 r 都贴在 0 附近——"
+               if flat else "")
+            + "这些基本不影响播放量。"
+            "机制：算法给的是「前几秒有没有留住人」的反馈，留住了才继续推；"
+            "片尾讲得好不好，是在人被推进来之后才发生的事。<br>"
+            "<b>注意这一条只说明「什么决定播放」——若目标是涨粉，结论完全不同（见第 05 节）。</b>")
+    else:
+        sec2 += T.finding(
+            f"<b>样本不足：本期无法计算「5 秒完播率 vs 播放量」的相关系数。</b> "
+            f"可用配对只有 {_corr_n} 条（皮尔逊要求 n≥6，且 5 秒完播率等扩展指标要有值；"
+            "常见原因是抖音只采到 L0 列表、未采 L1 详情或只拿到简版指标）。"
+            "不套用历史报告的「5 秒完播率决定播放」结论，也不用 0 代替。", "warn")
 
-    # 分档：尾部 vs Top（复更后 135 条）
-    srt = sorted(cur, key=lambda r: -r["播放_n"])
-    top20, tail40 = srt[:20], srt[-40:]
-
+    # 分档：尾部 vs Top（只在样本足够时做，否则明确不可得）
     def _m(rs, k):
         v = [r[k] for r in rs if r.get(k) is not None]
         return round(st.median(v), 1) if v else None
 
-    sec2 += T.table(
-        ["分层", "条数", "播放中位", "5 秒完播", "2 秒跳出", "封面点击", "净涨粉"],
-        [["<b>Top 20</b>", "20", fmt(_m(top20, "播放_n")), pct(_m(top20, "x_5秒完播率%_n")),
-          pct(_m(top20, "x_2秒跳出率%_n")), pct(_m(top20, "x_封面点击率%_n")), fmt(_m(top20, "涨粉_n"))],
-         ["尾部 40 条", "40", fmt(_m(tail40, "播放_n")), pct(_m(tail40, "x_5秒完播率%_n")),
-          pct(_m(tail40, "x_2秒跳出率%_n")), pct(_m(tail40, "x_封面点击率%_n")), fmt(_m(tail40, "涨粉_n"))]],
-        numeric={1, 2, 3, 4, 5, 6})
-    sec2 += T.finding(
-        f"<b>尾部 40 条 vs Top 20：播放差 {_m(top20,'播放_n')/_m(tail40,'播放_n'):.0f} 倍，"
-        f"5 秒完播只差 {_m(top20,'x_5秒完播率%_n')/_m(tail40,'x_5秒完播率%_n'):.1f} 倍。</b>"
-        f"换算过来就是——5 秒完播从 {_m(tail40,'x_5秒完播率%_n'):.1f}% 提到 "
-        f"{_m(top20,'x_5秒完播率%_n'):.1f}%，播放中位从 {fmt(_m(tail40,'播放_n'))} 跳到 "
-        f"{fmt(_m(top20,'播放_n'))}。<b>这是一个杠杆极高的单一变量</b>。"
-        f"封面点击率同时从 {_m(tail40,'x_封面点击率%_n'):.1f}% 升到 "
-        f"{_m(top20,'x_封面点击率%_n'):.1f}%，说明尾部作品的封面也没做够。")
+    _top_play = _m(sorted(cur, key=lambda r: -r["播放_n"])[:20], "播放_n")
+    _tail_play = _m(sorted(cur, key=lambda r: -r["播放_n"])[-40:], "播放_n")
+    _t5 = _m(sorted(cur, key=lambda r: -r["播放_n"])[:20], "x_5秒完播率%_n")
+    _b5 = _m(sorted(cur, key=lambda r: -r["播放_n"])[-40:], "x_5秒完播率%_n")
+    if len(cur) >= 60 and _top_play and _tail_play and _t5 is not None and _b5:
+        srt = sorted(cur, key=lambda r: -r["播放_n"])
+        top20, tail40 = srt[:20], srt[-40:]
+        sec2 += T.table(
+            ["分层", "条数", "播放中位", "5 秒完播", "2 秒跳出", "封面点击", "净涨粉"],
+            [["<b>Top 20</b>", "20", fmt(_m(top20, "播放_n")), pct(_m(top20, "x_5秒完播率%_n")),
+              pct(_m(top20, "x_2秒跳出率%_n")), pct(_m(top20, "x_封面点击率%_n")), fmt(_m(top20, "涨粉_n"))],
+             ["尾部 40 条", "40", fmt(_m(tail40, "播放_n")), pct(_m(tail40, "x_5秒完播率%_n")),
+              pct(_m(tail40, "x_2秒跳出率%_n")), pct(_m(tail40, "x_封面点击率%_n")), fmt(_m(tail40, "涨粉_n"))]],
+            numeric={1, 2, 3, 4, 5, 6})
+        sec2 += T.finding(
+            f"<b>尾部 40 条 vs Top 20：播放差 {_m(top20,'播放_n')/_m(tail40,'播放_n'):.0f} 倍，"
+            f"5 秒完播只差 {_m(top20,'x_5秒完播率%_n')/_m(tail40,'x_5秒完播率%_n'):.1f} 倍。</b>"
+            f"换算过来就是——5 秒完播从 {_m(tail40,'x_5秒完播率%_n'):.1f}% 提到 "
+            f"{_m(top20,'x_5秒完播率%_n'):.1f}%，播放中位从 {fmt(_m(tail40,'播放_n'))} 跳到 "
+            f"{fmt(_m(top20,'播放_n'))}。<b>这是一个杠杆极高的单一变量</b>。"
+            f"封面点击率同时从 {_m(tail40,'x_封面点击率%_n'):.1f}% 升到 "
+            f"{_m(top20,'x_封面点击率%_n'):.1f}%，说明尾部作品的封面也没做够。")
+    else:
+        sec2 += T.finding(
+            f"<b>样本不足：本期不做 Top 20 vs 尾部 40 的分层对比。</b> "
+            f"当前口径 {len(cur)} 条；需要 ≥60 条且 5 秒完播等扩展指标有值。"
+            "不填 0、不套用历史报告的「播放差 N 倍 / 5 秒完播只差 N 倍」结论。", "warn")
 
     # 时长分档
     dur = D.bucket(cur, "时长秒",
@@ -394,300 +420,327 @@ def build(out_path: str):
     ranked = sorted([a for a in agg if a["排序值"] is not None], key=lambda x: -x["排序值"])
     rank = sum(1 for a in ranked if (a["互动量中位"] or 0) > (my_inter or 0)) + 1
 
-    sec3 = T.kpis([
-        ("对标博主", fmt(len(agg)), "各取最近 12 条", ""),
-        ("你的位次", f"{rank}", f"共 {len(ranked)} 位可比", "hi"),
-        ("你的互动量中位", fmt(my_inter), "赞+评+享+藏", "lo"),
-        ("对标中位", fmt(st.median([a["互动量中位"] for a in agg if a["互动量中位"]])), "同上口径", ""),
-    ])
-    sec3 += T.chart("cRank", "30 位对标博主的互动量中位",
-                    f"按互动量（赞+评+享+藏）中位排序。{peers['metric_why']}", tall=True)
-    sec3 += T.finding(
-        f"<b>这是本报告唯一一处口径妥协。</b>抖音对标表没有播放量字段，"
-        f"所以排位只能按「互动量中位」算，而你处在第 <b>{rank}</b> 位（共 {len(ranked)} 位）。"
-        "真实的播放排位可能不同——互动量高但播放低的作品（比如教程类）会在这套排名里吃亏。"
-        "要看播放口径的排位，得等抖音开放对标作品的播放数据。", "warn")
-
-    # 分档
-    b_like = D.group_by_row(peers["rows"], "博主")
-    tier_rows = []
-    tiers = [("头部 1–5", 0, 5), ("腰部 6–15", 5, 15), ("尾部 16–30", 15, 30)]
-    for label, lo, hi in tiers:
-        seg = ranked[lo:hi]
-        if not seg:
-            continue
-        vals = [a["排序值"] for a in seg if a["排序值"] is not None]
-        # 用首尾名次的排序值当区间端点会严重失真：排名是连续的，
-        # 但相邻两位之间可能隔一个量级（第 5 名 2.06 万，第 4 名 4.7 万）。
-        # 所以给区间而不是给「最小–最大」，避免读者把区间端点当成分布边界。
-        names = [a["博主"] for a in seg]
-        tier_rows.append([f"<b>{label}</b>",
-                          f"{fmt(vals[-1])}–{fmt(vals[0])}" if vals else "—",
-                          "、".join(names[:4]) + ("…" if len(names) > 4 else "")])
-    tier_rows.append(["<b>你</b>", fmt(my_inter), "长视频工具实测"])
-    sec3 += "<h3>分档看，你的对手不是头部</h3>"
-    sec3 += T.table(["段位", "互动量中位区间", "代表"], tier_rows)
-
-    stale = [a for a in agg if a["最新距今"] is not None and a["最新距今"] > 30]
-    waist = ranked[5:15]
-    # 用腰部 10 位的中位，不用区间下限。
-    # 下限是第 15 名（2,630），拿它当「腰部门槛」会算出「差 21.8 倍」这种
-    # 看起来很绝望的数；中位更能代表「腰部典型水平」，也更好判断要追多少。
-    # 只报中位就不要再并写区间下沿——两个数并排，读者会以为差距要按大的那个算。
-    waist_vals = [a["排序值"] for a in waist if a["排序值"] is not None]
-    waist_med = st.median(waist_vals) if waist_vals else None
-    sec3 += T.finding(
-        f"<b>真正该对标的是第 6–15 位的腰部，不是头部。</b>"
-        + (f"腰部 10 位的互动量中位是 {fmt(waist_med)}，你现在 {fmt(my_inter)}。"
-           f"按中位算要追 {waist_med/max(my_inter,1):.0f} 倍——"
-           "数字不小，但这是「有明确参照物」的距离：他们做的内容形态和你一样，"
-           "差的不是赛道，是执行。"
-           if waist_med and my_inter else "")
-        + f"<br>头部几位（{('、'.join(a['博主'] for a in ranked[:3]))}）是 IP 系列或系统化长教程，"
-        "赛道和你不同，直接对标会失真。"
-        + (f"<br>另外<b>名单里有 {len(stale)} 位超过 30 天没更新</b>——"
-           "对标的意义是「看正在跑的对手」，不是「看历史最好成绩」，"
-           "这批可以换成近期活跃的账号，否则排名会被不再更新的老数据稀释。"
-           if stale else ""))
-
-    # 内容结构：平台 vs 本号
-    peer_dirs = [("抖音", "数据/douyin-对标/视频清单.csv", "抖音昵称"),
-                 ("B站", "数据/bili-对标/视频清单.csv", "博主"),
-                 ("YouTube", "数据/youtube-对标/视频清单.csv", "博主")]
-    land_rows, land_labels, land_series = [], [], []
+    has_peers = bool(ranked)
+    # Peer-derived values used later get explicit defaults; no peers -> unavailable,
+    # never zero-filled and never borrowed from the historical report.
     cat_order = ["AI工具与Agent实操", "大模型实测与横评", "AI编程与开发", "AI影像创作"]
-    for label, path, _ in peer_dirs:
-        rr = cu.read_csv(path)
-        if not rr:
-            continue
-        cc = {}
-        for r in rr:
-            cc[cu.cell(r, "分类")] = cc.get(cu.cell(r, "分类"), 0) + 1
-        land_series.append({"平台": label, "总条数": len(rr),
-                            "占比": [round(cc.get(c, 0) / len(rr) * 100, 1) for c in cat_order]})
-    if land_series:
-        sec3 += "<h3>内容结构：平台重心在实操，你压在科普</h3>"
-        sec3 += T.chart("cLandscape", "对标平台的内容领域分布",
-                        "按采集时的人工打标分类。本号无同口径分类，故不含本号——"
-                        "两个口径不能直接相减，只能看方向", tall=True)
-        d_land = next((x for x in land_series if x["平台"] == "抖音"), None)
-        b_land = next((x for x in land_series if x["平台"] == "B站"), None)
-        if d_land and b_land:
-            i_tool = cat_order.index("AI工具与Agent实操")
-            i_test = cat_order.index("大模型实测与横评")
-            sec3 += T.finding(
-                f"<b>抖音对标里「AI 工具与 Agent 实操」占 {d_land['占比'][i_tool]:.1f}%——"
-                "这是抖音的绝对重心。</b>"
-                f"平台之间的差别在「大模型实测与横评」：抖音只有 {d_land['占比'][i_test]:.1f}%，"
-                f"B站 {b_land['占比'][i_test]:.1f}%。"
-                "也就是说——<b>实测类在 B站 是主流，在抖音是配角；实操类在三个平台都是主角，"
-                "在抖音更是压倒性主导</b>。"
-                "你的实测内容能拿搜索流量（见第 04 节），但要涨粉还得靠实操。<br>"
-                "换成本号口径（按标题形式分四类，复更后 "
-                f"{len(cur)} 条）："
-                + "、".join(f"{t} {len(v)} 条（{len(v)/len(cur)*100:.1f}%）"
-                           for t, v in grp_sorted)
-                + f"——<b>平台最吃实操，而科普占 {next((len(v) for t, v in grp_sorted if t == '概念科普'), 0)/len(cur)*100:.0f}%，"
-                f"偏偏科普是四类里三项全垫底的</b>。")
-
-    # 工具覆盖
-    # 本号分母用复更后（137 条），不用 208——对标侧是「各取最近 12 条」，
-    # 拿全部历史去比近期会系统性放大「我讲得多」的印象。
-    me_hits = XF.tool_hits([r["标题"] for r in cur_pub])
-    peer_hits = {}
-    for label, path, _ in peer_dirs:
-        rr = cu.read_csv(path)
-        if rr:
-            peer_hits[label] = {x["工具"]: x["占比%"] for x in
-                                XF.tool_hits([cu.cell(r, "标题") for r in rr])}
-    if me_hits and peer_hits:
-        sec3 += "<h3>工具覆盖：找出别人都在讲、你没讲的</h3>"
-        tools = [x["工具"] for x in me_hits]
-        # 只展示至少在一个平台占比 >3% 的工具，避免长尾噪音
-        col = ["抖音", "B站", "YouTube"]
-        keep = [t for t in tools
-                if any(peer_hits.get(c, {}).get(t, 0) >= 3.0 for c in col)
-                or next((x["占比%"] for x in me_hits if x["工具"] == t), 0) >= 3.0]
-        tr = []
-        for t in keep:
-            mine = next((x["占比%"] for x in me_hits if x["工具"] == t), 0.0)
-            vals = [peer_hits.get(c, {}).get(t, 0.0) for c in col]
-            judge = ""
-            if mine == 0 and max(vals) >= 3.0:
-                judge = '<span class="pos">空白</span>'
-            elif mine < max(vals) / 2:
-                judge = '<span class="pos2">偏少</span>'
-            elif mine > max(vals) * 1.5:
-                judge = '<span class="neg">优势</span>'
-            tr.append([f"<b>{t}</b>", pct(mine, 1)] + [pct(v, 1) for v in vals] + [judge])
-        sec3 += T.table(["工具", "本号", "抖音对标", "B站对标", "YouTube", "判断"],
-                        tr, numeric={1, 2, 3, 4})
-        sec3 += ('<p class="cap">分母是各平台的标题条数（本号复更后 '
-                 f'{len(cur_pub)} / 抖音对标 353 / B站 342 / YouTube 360）。'
-                 '一个标题命中多个工具就各算一次，所以列相加不等于 100%。</p>')
-        blanks = [t for t in keep
-                  if next((x["占比%"] for x in me_hits if x["工具"] == t), 0) == 0
-                  and max(peer_hits.get(c, {}).get(t, 0) for c in col) >= 3.0]
-        thin = [t for t in keep
-                if 0 < next((x["占比%"] for x in me_hits if x["工具"] == t), 0)
-                < max(peer_hits.get(c, {}).get(t, 0) for c in col) / 2]
-        agent = next((x for x in me_hits if x["工具"] == "Agent"), None)
-        agent_peer = peer_hits.get("抖音", {}).get("Agent", 0)
-        sec3 += T.finding(
-            (f"<b>{'、'.join(blanks)} 是最大的空白：三个平台都在讲，你 0 条。</b>"
-             if blanks else "工具覆盖没有完全空白项。")
-            + (f"另外 {'、'.join(thin)} 明显偏少。" if thin else "")
-            + (f"<br>反过来，Agent 词频你 {agent['占比%']:.1f}%，抖音对标只有 {agent_peer:.1f}%——"
-               "这是优势，但<b>要注意它已经泛化到失去区分度</b>："
-               "观众看到「Agent」不会产生好奇，看到「豆包 Agent 替我打电话」才会。"
-               "同行用的是后者。" if agent and agent_peer else ""))
-
-    # 平台活动
-    act_all = XF.activity_stats(cur)
-    act_win = XF.activity_stats(
-        [r for r in cur if (r["发布时刻"] or "")[:7] >= "2026-06"])
-    if act_win["挂"]["条数"] >= 3:
-        sec3 += "<h3>平台活动是一个被低估的杠杆</h3>"
-        sec3 += T.table(
-            ["（2026-06 之后）", "条数", "播放中位", "点赞中位", "净涨粉中位"],
-            [["<b>挂活动标签</b>", fmt(act_win["挂"]["条数"]), fmt(act_win["挂"]["播放中位"]),
-              fmt(act_win["挂"]["点赞中位"]), fmt(act_win["挂"]["涨粉中位"])],
-             ["未挂活动标签", fmt(act_win["未挂"]["条数"]), fmt(act_win["未挂"]["播放中位"]),
-              fmt(act_win["未挂"]["点赞中位"]), fmt(act_win["未挂"]["涨粉中位"])]],
-            numeric={1, 2, 3, 4})
-        acters = []
-        for a in agg:
-            n = sum(1 for r in a["行"] if XF.is_activity(r.get("标题", "")))
-            if n >= 8:
-                acters.append((a["博主"], n))
-        acters.sort(key=lambda x: -x[1])
-        sec3 += T.finding(
-            f"<b>挂活动标签的作品，播放中位是未挂的 {act_win['倍数']:.1f} 倍。</b>"
-            f"而且你挂得极少——复更后只有 {act_all['挂']['条数']} 条"
-            f"（{act_all['占比%']:.1f}%），同期对标里这一比例要高得多。"
-            f"虽然样本只有 {act_win['挂']['条数']} 条（需谨慎），但方向明确——活动池有额外流量倾斜。"
-            + (f"<br>同行里 "
-               + "、".join(f"{c}（{n} 条）" for c, n in acters[:4])
-               + " 长期挂官方活动话题，这是他们稳定拿基础播放的原因之一。"
-               if acters else ""))
-
-    # 爆款长什么样
+    land_rows, land_labels, land_series = [], [], []
     peer_title = peers["rows"]
-    hot = sorted(peer_title, key=lambda r: -(r.get("点赞") or 0))[:15]
-    if hot:
-        sec3 += "<h3>爆款长什么样</h3>"
-        sec3 += T.table(["点赞", "收藏", "博主", "标题"],
-                        [[fmt(h.get("点赞")), fmt(h.get("收藏")), cu.cell(h, "博主"),
-                          cu.cell(h, "标题")[:40]] for h in hot], numeric={0, 1})
-        hf = [h["收藏"] / h["点赞"] for h in hot
-              if h.get("点赞") and h.get("收藏") is not None]
-        if hf:
-            sec3 += T.finding(
-                f"<b>这 15 条爆款的收藏/点赞中位是 {st.median(hf)*100:.0f}%——"
-                "收藏接近甚至超过点赞，是典型的「存下来慢慢学」型内容。</b>"
-                "其中多条是「系统化全攻略」「零基础终极教程」这种<b>把承诺写进标题</b>的做法。"
-                "你正擅长这个（你的收藏/点赞比见第 04 节，比同行更高），"
-                "但没把「全攻略」这个承诺放进标题和开头。")
-
-    # 标题长度
-    # 两个口径必须说明，否则这张表会被读错：
-    # ① 抖音那列含「#话题」后缀，抖音对标全样本都挂话题（200 字上限就是这么撑满的）；
-    # ② YouTube 那列是**字符数**（英文字母），不是汉字「字」——54 字符的英文标题
-    #    换成中文大约 27 字，比 B站 的 34 字还短。并排摆放时若不注明，
-    #    会被读成「YouTube 标题比 B站 长 60%」。
     my_len = XF.title_len([r["标题"] for r in cur_pub])
-    len_rows = [["标题长度中位（字）", fmt(my_len["中位"])]
-                + [fmt(XF.title_len([cu.cell(r, "标题") for r in cu.read_csv(p)])["中位"])
-                   for _, p, _ in peer_dirs]]
-    sec3 += "<h3>标题写法也需要调整</h3>"
-    sec3 += T.table(["本号", "抖音对标", "B站对标", "YouTube"], len_rows,
-                    numeric={0, 1, 2, 3})
-    sec3 += ('<p class="cap">抖音列含「#话题」后缀（对标全样本都挂话题）；'
-             'YouTube 列是<b>英文字符数</b>，不是汉字字数——54 字符的英文标题'
-             '约合 27 字，实际比 B站 还短。四个数只在中文三列之间可比。</p>')
-    dy_len = XF.title_len([cu.cell(r, "标题") for r in cu.read_csv("数据/douyin-对标/视频清单.csv")])["中位"]
-    sec3 += T.finding(
-        f"<b>你的标题中位 {fmt(my_len['中位'])} 字，抖音对标 {fmt(dy_len)} 字——接近两倍。</b>"
-        "抖音标题在信息流里只显示前 20–30 字，后面的内容用户看不到；"
-        "但完整标题会进入搜索索引——这是搜索流量的来源。"
-        "<b>建议：前 25 字把钩子和关键词说完，后面再补搜索词。</b>"
-        "现在的写法是「整段描述堆在开头」，钩子被埋掉了。")
+    dy_len = None
+    act_all = XF.activity_stats(cur)
+    act_win = XF.activity_stats([r for r in cur if (r["发布时刻"] or "")[:7] >= "2026-06"])
 
-    # 跨平台博主对照
-    # 两个坑必须避开：
-    # ① peers["by_author"] 的「排序值」是**该平台的排序口径**——B站 是穿透倍数（播放/粉丝），
-    #    不是播放量。直接当播放量显示会得到 3.58、1.46 这种数。
-    # ② 原报告这张表的位次是按「播放中位」排的，不是按穿透倍数。
-    #    两套口径给出的位次不同（黑鹤001 按穿透倍数排第 4，按播放中位排第 12），
-    #    混用会让「B站第 12 → 抖音第 30」这种结论变成错的。
-    # 所以这里**自己重算一份按播放中位排的 B站位次**，不复用 by_author 的位次。
-    bili_peers = D.load_peers("bili", dict(
-        cu.read_json("配置/契约字段.json")["platforms"]["bili"]["peers"],
-        dir="数据/bili-对标", file="视频清单.csv"))
-    _bplay = {}
-    for a in bili_peers["by_author"]:
-        v = [r["播放"] for r in a["行"] if r.get("播放") is not None]
-        _bplay[a["博主"]] = {"播放中位": st.median(v) if v else None,
-                            "粉丝": next((r.get("粉丝基数") for r in a["行"]
-                                        if r.get("粉丝基数")), None)}
-    _order = sorted([k for k, v in _bplay.items() if v["播放中位"] is not None],
-                    key=lambda k: -_bplay[k]["播放中位"])
-    bili_rank_by_play = {k: i for i, k in enumerate(_order, 1)}
-
-    # 第三个坑：两表昵称会不一致。同一个博主在 B站 叫「Foyege弗曳哥」「Xuan_酱」
-    # 「歸藏的AI工具箱」，在抖音叫「foyege」「Xuan酱」「歸藏」——3/19 位对不上。
-    # 所以必须走 douyin-对标 表里的「B站名称 → 抖音昵称」映射做桥，
-    # 而且位次查询要用 **B站名** 去查（bili_rank_by_play 的键是 B站名），
-    # 用抖音名去查会让这 3 位静默消失（表里 19 位只剩 16 位）。
-    dy_map = {a["博主"]: a for a in ranked}
-    bili_name = {}
-    for r in cu.read_csv("数据/douyin-对标/视频清单.csv"):
-        b = cu.cell(r, "B站名称")
-        if b:
-            bili_name[b] = cu.cell(r, "抖音昵称") or b
-    cross_rows = []
-    for name_b, info in _bplay.items():
-        if name_b not in bili_name or info["播放中位"] is None:
-            continue
-        name_d = bili_name[name_b]
-        if name_d not in dy_map or name_b not in bili_rank_by_play:
-            continue
-        d = dy_map[name_d]
-        cross_rows.append({
-            "博主": name_d, "bili_rank": bili_rank_by_play[name_b], "dy_rank": d["位次"],
-            "delta": bili_rank_by_play[name_b] - d["位次"],
-            "bili_play": info["播放中位"], "bili_fan": info["粉丝"],
-        })
-    cross_rows.sort(key=lambda x: -x["delta"])
-    if cross_rows:
-        sec3 += "<h3>你独有的优势：跨平台博主的位次对照</h3>"
-        sec3 += ('<p class="cap">两边的位次都按<b>播放中位</b>排。'
-                 '没有用 B站 的对标排序口径（穿透倍数）——那是另一个问题，'
-                 '用它会得出不同的位次（同一人按穿透倍数与按播放中位能差 8 名）。</p>')
-        sec3 += T.table(
-            ["博主", "B站播放中位", "B站粉丝", "排名：B站 → 抖音", "判断"],
-            [[f"<b>{c['博主']}</b>", fmt(c["bili_play"]), fmt(c["bili_fan"]),
-              f"第 {c['bili_rank']} → 第 {c['dy_rank']}",
-              (f'<span class="neg">↑{c["delta"]}</span>' if c["delta"] > 0
-               else (f'<span class="pos">↓{-c["delta"]}</span>' if c["delta"] < 0 else "持平"))]
-             for c in cross_rows], numeric={1, 2})
-        up = cross_rows[:2]
-        down = [c for c in cross_rows if c["delta"] < 0][-2:]
+    if not has_peers:
+        sec3 = T.kpis([
+            ("对标博主", "0", "本期没有抖音对标数据", ""),
+            ("你的位次", "—", "无对标样本，不排名", "hi"),
+            ("你的互动量中位", fmt(my_inter), "赞+评+享+藏（本号复更后）", "lo"),
+            ("对标中位", "—", "无对标样本，不可得", ""),
+        ])
         sec3 += T.finding(
-            f"<b>{len(cross_rows)} 位博主两个平台都在对标名单里。把相对位次放在一起看，"
-            "差异就出来了。</b>"
-            + ("<br>" + "；".join(
-                f"「{c['博主']}」B站第 {c['bili_rank']} → 抖音第 {c['dy_rank']}"
-                f"（↑{c['delta']}）" for c in up)
-               + "——这类在 B站 是腰尾部，到抖音直接进第一梯队。"
-               "看内容就明白：短平快的实操、面向「不写代码也能做」的人，"
-               "<b>这类内容在抖音的人群基数远大于 B站</b>。" if up else "")
-            + ("<br>反过来：" + "；".join(
-                f"「{c['博主']}」B站第 {c['bili_rank']} → 抖音第 {c['dy_rank']}"
-                f"（↓{-c['delta']}）" for c in down)
-               + "——深度技术向，B站吃这套，抖音不吃。" if down else "")
-            + "<br><b>你目前的处境更接近后者</b>：长视频、技术密度高、标题信息量大。"
-            "不是要变成前一种，而是要在开头几秒把技术内容<b>翻译</b>成抖音观众能立刻理解的价值。")
+            "<b>本期没有抖音对标数据，无法计算位次与差距。</b> "
+            "数据/douyin-对标/视频清单.csv 未采集或为空；不填 0、不排名，"
+            "也不套用历史报告的「对标 30 位 / 互动量排位」结论。"
+            + (f" 你自己的互动量中位仍可算出：{fmt(my_inter)}。" if my_inter is not None else ""),
+            "warn")
+        sec3 += T.chart("cRank", "对标博主互动量中位（本期无对标数据）",
+                        "没有对标样本，不绘制排名；空图不代表 0。", tall=True)
+    else:
+        sec3 = T.kpis([
+            ("对标博主", fmt(len(agg)), "各取最近 12 条", ""),
+            ("你的位次", f"{rank}", f"共 {len(ranked)} 位可比", "hi"),
+            ("你的互动量中位", fmt(my_inter), "赞+评+享+藏", "lo"),
+            ("对标中位", fmt(st.median([a["互动量中位"] for a in agg if a["互动量中位"]])), "同上口径", ""),
+        ])
+        sec3 += T.chart("cRank", "30 位对标博主的互动量中位",
+                        f"按互动量（赞+评+享+藏）中位排序。{peers['metric_why']}", tall=True)
+        sec3 += T.finding(
+            f"<b>这是本报告唯一一处口径妥协。</b>抖音对标表没有播放量字段，"
+            f"所以排位只能按「互动量中位」算，而你处在第 <b>{rank}</b> 位（共 {len(ranked)} 位）。"
+            "真实的播放排位可能不同——互动量高但播放低的作品（比如教程类）会在这套排名里吃亏。"
+            "要看播放口径的排位，得等抖音开放对标作品的播放数据。", "warn")
+
+        # 分档
+        b_like = D.group_by_row(peers["rows"], "博主")
+        tier_rows = []
+        tiers = [("头部 1–5", 0, 5), ("腰部 6–15", 5, 15), ("尾部 16–30", 15, 30)]
+        for label, lo, hi in tiers:
+            seg = ranked[lo:hi]
+            if not seg:
+                continue
+            vals = [a["排序值"] for a in seg if a["排序值"] is not None]
+            # 用首尾名次的排序值当区间端点会严重失真：排名是连续的，
+            # 但相邻两位之间可能隔一个量级（第 5 名 2.06 万，第 4 名 4.7 万）。
+            # 所以给区间而不是给「最小–最大」，避免读者把区间端点当成分布边界。
+            names = [a["博主"] for a in seg]
+            tier_rows.append([f"<b>{label}</b>",
+                              f"{fmt(vals[-1])}–{fmt(vals[0])}" if vals else "—",
+                              "、".join(names[:4]) + ("…" if len(names) > 4 else "")])
+        tier_rows.append(["<b>你</b>", fmt(my_inter), "长视频工具实测"])
+        sec3 += "<h3>分档看，你的对手不是头部</h3>"
+        sec3 += T.table(["段位", "互动量中位区间", "代表"], tier_rows)
+
+        stale = [a for a in agg if a["最新距今"] is not None and a["最新距今"] > 30]
+        waist = ranked[5:15]
+        # 用腰部 10 位的中位，不用区间下限。
+        # 下限是第 15 名（2,630），拿它当「腰部门槛」会算出「差 21.8 倍」这种
+        # 看起来很绝望的数；中位更能代表「腰部典型水平」，也更好判断要追多少。
+        # 只报中位就不要再并写区间下沿——两个数并排，读者会以为差距要按大的那个算。
+        waist_vals = [a["排序值"] for a in waist if a["排序值"] is not None]
+        waist_med = st.median(waist_vals) if waist_vals else None
+        sec3 += T.finding(
+            f"<b>真正该对标的是第 6–15 位的腰部，不是头部。</b>"
+            + (f"腰部 10 位的互动量中位是 {fmt(waist_med)}，你现在 {fmt(my_inter)}。"
+               f"按中位算要追 {waist_med/max(my_inter,1):.0f} 倍——"
+               "数字不小，但这是「有明确参照物」的距离：他们做的内容形态和你一样，"
+               "差的不是赛道，是执行。"
+               if waist_med and my_inter else "")
+            + f"<br>头部几位（{('、'.join(a['博主'] for a in ranked[:3]))}）是 IP 系列或系统化长教程，"
+            "赛道和你不同，直接对标会失真。"
+            + (f"<br>另外<b>名单里有 {len(stale)} 位超过 30 天没更新</b>——"
+               "对标的意义是「看正在跑的对手」，不是「看历史最好成绩」，"
+               "这批可以换成近期活跃的账号，否则排名会被不再更新的老数据稀释。"
+               if stale else ""))
+
+        # 内容结构：平台 vs 本号
+        peer_dirs = [("抖音", "数据/douyin-对标/视频清单.csv", "抖音昵称"),
+                     ("B站", "数据/bili-对标/视频清单.csv", "博主"),
+                     ("YouTube", "数据/youtube-对标/视频清单.csv", "博主")]
+        land_rows, land_labels, land_series = [], [], []
+        cat_order = ["AI工具与Agent实操", "大模型实测与横评", "AI编程与开发", "AI影像创作"]
+        for label, path, _ in peer_dirs:
+            rr = cu.read_csv(path)
+            if not rr:
+                continue
+            cc = {}
+            for r in rr:
+                cc[cu.cell(r, "分类")] = cc.get(cu.cell(r, "分类"), 0) + 1
+            land_series.append({"平台": label, "总条数": len(rr),
+                                "占比": [round(cc.get(c, 0) / len(rr) * 100, 1) for c in cat_order]})
+        if land_series:
+            sec3 += "<h3>内容结构：平台重心在实操，你压在科普</h3>"
+            sec3 += T.chart("cLandscape", "对标平台的内容领域分布",
+                            "按采集时的人工打标分类。本号无同口径分类，故不含本号——"
+                            "两个口径不能直接相减，只能看方向", tall=True)
+            d_land = next((x for x in land_series if x["平台"] == "抖音"), None)
+            b_land = next((x for x in land_series if x["平台"] == "B站"), None)
+            if d_land and b_land:
+                i_tool = cat_order.index("AI工具与Agent实操")
+                i_test = cat_order.index("大模型实测与横评")
+                sec3 += T.finding(
+                    f"<b>抖音对标里「AI 工具与 Agent 实操」占 {d_land['占比'][i_tool]:.1f}%——"
+                    "这是抖音的绝对重心。</b>"
+                    f"平台之间的差别在「大模型实测与横评」：抖音只有 {d_land['占比'][i_test]:.1f}%，"
+                    f"B站 {b_land['占比'][i_test]:.1f}%。"
+                    "也就是说——<b>实测类在 B站 是主流，在抖音是配角；实操类在三个平台都是主角，"
+                    "在抖音更是压倒性主导</b>。"
+                    "你的实测内容能拿搜索流量（见第 04 节），但要涨粉还得靠实操。<br>"
+                    "换成本号口径（按标题形式分四类，复更后 "
+                    f"{len(cur)} 条）："
+                    + "、".join(f"{t} {len(v)} 条（{len(v)/len(cur)*100:.1f}%）"
+                               for t, v in grp_sorted)
+                    + f"——<b>平台最吃实操，而科普占 {next((len(v) for t, v in grp_sorted if t == '概念科普'), 0)/len(cur)*100:.0f}%，"
+                    f"偏偏科普是四类里三项全垫底的</b>。")
+
+        # 工具覆盖
+        # 本号分母用复更后（137 条），不用 208——对标侧是「各取最近 12 条」，
+        # 拿全部历史去比近期会系统性放大「我讲得多」的印象。
+        me_hits = XF.tool_hits([r["标题"] for r in cur_pub])
+        peer_hits = {}
+        for label, path, _ in peer_dirs:
+            rr = cu.read_csv(path)
+            if rr:
+                peer_hits[label] = {x["工具"]: x["占比%"] for x in
+                                    XF.tool_hits([cu.cell(r, "标题") for r in rr])}
+        if me_hits and peer_hits:
+            sec3 += "<h3>工具覆盖：找出别人都在讲、你没讲的</h3>"
+            tools = [x["工具"] for x in me_hits]
+            # 只展示至少在一个平台占比 >3% 的工具，避免长尾噪音
+            col = ["抖音", "B站", "YouTube"]
+            keep = [t for t in tools
+                    if any(peer_hits.get(c, {}).get(t, 0) >= 3.0 for c in col)
+                    or next((x["占比%"] for x in me_hits if x["工具"] == t), 0) >= 3.0]
+            tr = []
+            for t in keep:
+                mine = next((x["占比%"] for x in me_hits if x["工具"] == t), 0.0)
+                vals = [peer_hits.get(c, {}).get(t, 0.0) for c in col]
+                judge = ""
+                if mine == 0 and max(vals) >= 3.0:
+                    judge = '<span class="pos">空白</span>'
+                elif mine < max(vals) / 2:
+                    judge = '<span class="pos2">偏少</span>'
+                elif mine > max(vals) * 1.5:
+                    judge = '<span class="neg">优势</span>'
+                tr.append([f"<b>{t}</b>", pct(mine, 1)] + [pct(v, 1) for v in vals] + [judge])
+            sec3 += T.table(["工具", "本号", "抖音对标", "B站对标", "YouTube", "判断"],
+                            tr, numeric={1, 2, 3, 4})
+            sec3 += ('<p class="cap">分母是各平台的标题条数（本号复更后 '
+                     f'{len(cur_pub)} / 抖音对标 353 / B站 342 / YouTube 360）。'
+                     '一个标题命中多个工具就各算一次，所以列相加不等于 100%。</p>')
+            blanks = [t for t in keep
+                      if next((x["占比%"] for x in me_hits if x["工具"] == t), 0) == 0
+                      and max(peer_hits.get(c, {}).get(t, 0) for c in col) >= 3.0]
+            thin = [t for t in keep
+                    if 0 < next((x["占比%"] for x in me_hits if x["工具"] == t), 0)
+                    < max(peer_hits.get(c, {}).get(t, 0) for c in col) / 2]
+            agent = next((x for x in me_hits if x["工具"] == "Agent"), None)
+            agent_peer = peer_hits.get("抖音", {}).get("Agent", 0)
+            sec3 += T.finding(
+                (f"<b>{'、'.join(blanks)} 是最大的空白：三个平台都在讲，你 0 条。</b>"
+                 if blanks else "工具覆盖没有完全空白项。")
+                + (f"另外 {'、'.join(thin)} 明显偏少。" if thin else "")
+                + (f"<br>反过来，Agent 词频你 {agent['占比%']:.1f}%，抖音对标只有 {agent_peer:.1f}%——"
+                   "这是优势，但<b>要注意它已经泛化到失去区分度</b>："
+                   "观众看到「Agent」不会产生好奇，看到「豆包 Agent 替我打电话」才会。"
+                   "同行用的是后者。" if agent and agent_peer else ""))
+
+        # 平台活动
+        act_all = XF.activity_stats(cur)
+        act_win = XF.activity_stats(
+            [r for r in cur if (r["发布时刻"] or "")[:7] >= "2026-06"])
+        if act_win["挂"]["条数"] >= 3:
+            sec3 += "<h3>平台活动是一个被低估的杠杆</h3>"
+            sec3 += T.table(
+                ["（2026-06 之后）", "条数", "播放中位", "点赞中位", "净涨粉中位"],
+                [["<b>挂活动标签</b>", fmt(act_win["挂"]["条数"]), fmt(act_win["挂"]["播放中位"]),
+                  fmt(act_win["挂"]["点赞中位"]), fmt(act_win["挂"]["涨粉中位"])],
+                 ["未挂活动标签", fmt(act_win["未挂"]["条数"]), fmt(act_win["未挂"]["播放中位"]),
+                  fmt(act_win["未挂"]["点赞中位"]), fmt(act_win["未挂"]["涨粉中位"])]],
+                numeric={1, 2, 3, 4})
+            acters = []
+            for a in agg:
+                n = sum(1 for r in a["行"] if XF.is_activity(r.get("标题", "")))
+                if n >= 8:
+                    acters.append((a["博主"], n))
+            acters.sort(key=lambda x: -x[1])
+            sec3 += T.finding(
+                f"<b>挂活动标签的作品，播放中位是未挂的 {act_win['倍数']:.1f} 倍。</b>"
+                f"而且你挂得极少——复更后只有 {act_all['挂']['条数']} 条"
+                f"（{act_all['占比%']:.1f}%），同期对标里这一比例要高得多。"
+                f"虽然样本只有 {act_win['挂']['条数']} 条（需谨慎），但方向明确——活动池有额外流量倾斜。"
+                + (f"<br>同行里 "
+                   + "、".join(f"{c}（{n} 条）" for c, n in acters[:4])
+                   + " 长期挂官方活动话题，这是他们稳定拿基础播放的原因之一。"
+                   if acters else ""))
+
+        # 爆款长什么样
+        peer_title = peers["rows"]
+        hot = sorted(peer_title, key=lambda r: -(r.get("点赞") or 0))[:15]
+        if hot:
+            sec3 += "<h3>爆款长什么样</h3>"
+            sec3 += T.table(["点赞", "收藏", "博主", "标题"],
+                            [[fmt(h.get("点赞")), fmt(h.get("收藏")), cu.cell(h, "博主"),
+                              cu.cell(h, "标题")[:40]] for h in hot], numeric={0, 1})
+            hf = [h["收藏"] / h["点赞"] for h in hot
+                  if h.get("点赞") and h.get("收藏") is not None]
+            if hf:
+                sec3 += T.finding(
+                    f"<b>这 15 条爆款的收藏/点赞中位是 {st.median(hf)*100:.0f}%——"
+                    "收藏接近甚至超过点赞，是典型的「存下来慢慢学」型内容。</b>"
+                    "其中多条是「系统化全攻略」「零基础终极教程」这种<b>把承诺写进标题</b>的做法。"
+                    "你正擅长这个（你的收藏/点赞比见第 04 节，比同行更高），"
+                    "但没把「全攻略」这个承诺放进标题和开头。")
+
+        # 标题长度
+        # 两个口径必须说明，否则这张表会被读错：
+        # ① 抖音那列含「#话题」后缀，抖音对标全样本都挂话题（200 字上限就是这么撑满的）；
+        # ② YouTube 那列是**字符数**（英文字母），不是汉字「字」——54 字符的英文标题
+        #    换成中文大约 27 字，比 B站 的 34 字还短。并排摆放时若不注明，
+        #    会被读成「YouTube 标题比 B站 长 60%」。
+        my_len = XF.title_len([r["标题"] for r in cur_pub])
+        len_rows = [["标题长度中位（字）", fmt(my_len["中位"])]
+                    + [fmt(XF.title_len([cu.cell(r, "标题") for r in cu.read_csv(p)])["中位"])
+                       for _, p, _ in peer_dirs]]
+        sec3 += "<h3>标题写法也需要调整</h3>"
+        sec3 += T.table(["本号", "抖音对标", "B站对标", "YouTube"], len_rows,
+                        numeric={0, 1, 2, 3})
+        sec3 += ('<p class="cap">抖音列含「#话题」后缀（对标全样本都挂话题）；'
+                 'YouTube 列是<b>英文字符数</b>，不是汉字字数——54 字符的英文标题'
+                 '约合 27 字，实际比 B站 还短。四个数只在中文三列之间可比。</p>')
+        dy_len = XF.title_len([cu.cell(r, "标题") for r in cu.read_csv("数据/douyin-对标/视频清单.csv")])["中位"]
+        sec3 += T.finding(
+            f"<b>你的标题中位 {fmt(my_len['中位'])} 字，抖音对标 {fmt(dy_len)} 字——接近两倍。</b>"
+            "抖音标题在信息流里只显示前 20–30 字，后面的内容用户看不到；"
+            "但完整标题会进入搜索索引——这是搜索流量的来源。"
+            "<b>建议：前 25 字把钩子和关键词说完，后面再补搜索词。</b>"
+            "现在的写法是「整段描述堆在开头」，钩子被埋掉了。")
+
+        # 跨平台博主对照
+        # 两个坑必须避开：
+        # ① peers["by_author"] 的「排序值」是**该平台的排序口径**——B站 是穿透倍数（播放/粉丝），
+        #    不是播放量。直接当播放量显示会得到 3.58、1.46 这种数。
+        # ② 原报告这张表的位次是按「播放中位」排的，不是按穿透倍数。
+        #    两套口径给出的位次不同（黑鹤001 按穿透倍数排第 4，按播放中位排第 12），
+        #    混用会让「B站第 12 → 抖音第 30」这种结论变成错的。
+        # 所以这里**自己重算一份按播放中位排的 B站位次**，不复用 by_author 的位次。
+        bili_peers = D.load_peers("bili", dict(
+            cu.read_json("配置/契约字段.json")["platforms"]["bili"]["peers"],
+            dir="数据/bili-对标", file="视频清单.csv"))
+        _bplay = {}
+        for a in bili_peers["by_author"]:
+            v = [r["播放"] for r in a["行"] if r.get("播放") is not None]
+            _bplay[a["博主"]] = {"播放中位": st.median(v) if v else None,
+                                "粉丝": next((r.get("粉丝基数") for r in a["行"]
+                                            if r.get("粉丝基数")), None)}
+        _order = sorted([k for k, v in _bplay.items() if v["播放中位"] is not None],
+                        key=lambda k: -_bplay[k]["播放中位"])
+        bili_rank_by_play = {k: i for i, k in enumerate(_order, 1)}
+
+        # 第三个坑：两表昵称会不一致。同一个博主在 B站 叫「Foyege弗曳哥」「Xuan_酱」
+        # 「歸藏的AI工具箱」，在抖音叫「foyege」「Xuan酱」「歸藏」——3/19 位对不上。
+        # 所以必须走 douyin-对标 表里的「B站名称 → 抖音昵称」映射做桥，
+        # 而且位次查询要用 **B站名** 去查（bili_rank_by_play 的键是 B站名），
+        # 用抖音名去查会让这 3 位静默消失（表里 19 位只剩 16 位）。
+        dy_map = {a["博主"]: a for a in ranked}
+        bili_name = {}
+        for r in cu.read_csv("数据/douyin-对标/视频清单.csv"):
+            b = cu.cell(r, "B站名称")
+            if b:
+                bili_name[b] = cu.cell(r, "抖音昵称") or b
+        cross_rows = []
+        for name_b, info in _bplay.items():
+            if name_b not in bili_name or info["播放中位"] is None:
+                continue
+            name_d = bili_name[name_b]
+            if name_d not in dy_map or name_b not in bili_rank_by_play:
+                continue
+            d = dy_map[name_d]
+            cross_rows.append({
+                "博主": name_d, "bili_rank": bili_rank_by_play[name_b], "dy_rank": d["位次"],
+                "delta": bili_rank_by_play[name_b] - d["位次"],
+                "bili_play": info["播放中位"], "bili_fan": info["粉丝"],
+            })
+        cross_rows.sort(key=lambda x: -x["delta"])
+        if cross_rows:
+            sec3 += "<h3>你独有的优势：跨平台博主的位次对照</h3>"
+            sec3 += ('<p class="cap">两边的位次都按<b>播放中位</b>排。'
+                     '没有用 B站 的对标排序口径（穿透倍数）——那是另一个问题，'
+                     '用它会得出不同的位次（同一人按穿透倍数与按播放中位能差 8 名）。</p>')
+            sec3 += T.table(
+                ["博主", "B站播放中位", "B站粉丝", "排名：B站 → 抖音", "判断"],
+                [[f"<b>{c['博主']}</b>", fmt(c["bili_play"]), fmt(c["bili_fan"]),
+                  f"第 {c['bili_rank']} → 第 {c['dy_rank']}",
+                  (f'<span class="neg">↑{c["delta"]}</span>' if c["delta"] > 0
+                   else (f'<span class="pos">↓{-c["delta"]}</span>' if c["delta"] < 0 else "持平"))]
+                 for c in cross_rows], numeric={1, 2})
+            up = cross_rows[:2]
+            down = [c for c in cross_rows if c["delta"] < 0][-2:]
+            sec3 += T.finding(
+                f"<b>{len(cross_rows)} 位博主两个平台都在对标名单里。把相对位次放在一起看，"
+                "差异就出来了。</b>"
+                + ("<br>" + "；".join(
+                    f"「{c['博主']}」B站第 {c['bili_rank']} → 抖音第 {c['dy_rank']}"
+                    f"（↑{c['delta']}）" for c in up)
+                   + "——这类在 B站 是腰尾部，到抖音直接进第一梯队。"
+                   "看内容就明白：短平快的实操、面向「不写代码也能做」的人，"
+                   "<b>这类内容在抖音的人群基数远大于 B站</b>。" if up else "")
+                + ("<br>反过来：" + "；".join(
+                    f"「{c['博主']}」B站第 {c['bili_rank']} → 抖音第 {c['dy_rank']}"
+                    f"（↓{-c['delta']}）" for c in down)
+                   + "——深度技术向，B站吃这套，抖音不吃。" if down else "")
+                + "<br><b>你目前的处境更接近后者</b>：长视频、技术密度高、标题信息量大。"
+                "不是要变成前一种，而是要在开头几秒把技术内容<b>翻译</b>成抖音观众能立刻理解的价值。")
 
     # ============================================================
     # 节 4：流量与受众（L1，28 条）
@@ -762,6 +815,11 @@ def build(out_path: str):
                 "搜索型反而是唯一给出了稳定高基线的路。"
                 "所以现在的重点不是「转去做推荐向内容」，"
                 "而是<b>把搜索型已经验证过的题材，用推荐流能接受的开头重做一遍</b>。")
+    else:
+        sec4 += T.finding(
+            f"<b>本期没有抖音 L1 流量来源 / 受众画像数据（详情 0 条）。</b> "
+            "流量来源（推荐/搜索）、观众画像、5 秒完播门槛等结论都不可得；"
+            "不套用历史报告「28 条 L1」的结论，也不用 0 或空值代替。", "warn")
 
     # 受众画像
     prof = []
@@ -783,19 +841,30 @@ def build(out_path: str):
                    if r["点赞_n"] and r["收藏_n"] is not None]
         peer_favr = [r["收藏"] / r["点赞"] for r in peer_title
                      if r.get("点赞") and r.get("收藏") is not None]
+        _my_fav = pct(st.median(my_favr) * 100) if my_favr else "—"
+        if peer_favr:
+            _peer_fav = pct(st.median(peer_favr) * 100)
+            _fav_note = f"同行 {_peer_fav}"
+            _fav_finding = (
+                f"<b>收藏/点赞比 {_my_fav}，同行只有 {_peer_fav}——接近两倍。</b>"
+                "说明你的内容是「值得存下来照着做」的类型，工具属性强、实用价值高。"
+                "这是一个很硬的优势，但<b>抖音的推荐不完全按收藏走</b>，所以它没变成播放量。")
+        else:
+            _fav_note = "无对标样本，未计算同行对照"
+            _fav_finding = (
+                f"<b>收藏/点赞比 {_my_fav}（本号复更后）。</b>"
+                "本期没有抖音对标数据，无法判断是否「高于同行」，"
+                "只描述本号数值，不做同行比较。")
         sec4 += "<h3>受众高度集中——这是资产也是天花板</h3>"
         sec4 += T.kpis([
             ("男性占比中位", f"{st.median(male):.1f}", f"{len(male)}/{len(l1)} 条详情有值", "hi"),
             ("主要年龄段", max(age, key=age.get), f"{age[max(age,key=age.get)]}/{len(l1)} 条以此为主", ""),
             ("主要省份", max(prov, key=prov.get), f"{prov[max(prov,key=prov.get)]}/{len(l1)} 条占首位", ""),
-            ("收藏/点赞比", pct(st.median(my_favr) * 100),
-             f"同行 {pct(st.median(peer_favr)*100)}", "hi"),
+            ("收藏/点赞比", _my_fav, _fav_note, "hi"),
         ])
         sec4 += T.finding(
-            f"<b>收藏/点赞比 {pct(st.median(my_favr)*100)}，同行只有 "
-            f"{pct(st.median(peer_favr)*100)}——接近两倍。</b>"
-            "说明你的内容是「值得存下来照着做」的类型，工具属性强、实用价值高。"
-            "这是一个很硬的优势，但<b>抖音的推荐不完全按收藏走</b>，所以它没变成播放量。"
+            _fav_finding
+            +
             f"<br>受众高度集中（男性 {st.median(male):.0f}%、"
             f"{max(age, key=age.get)} 岁、{max(prov, key=prov.get)}）是<b>双刃</b>："
             "短期是最精准的人群，长期是天花板——同一个题材做到头就是这批人。"
@@ -810,19 +879,38 @@ def build(out_path: str):
     th = w.get("5秒门槛", {})
     scan = th.get("扫描", [])
 
+    _has_review = bool(w)
+    _review_n = w.get("数据", {}).get("窗口内条数")
+    _corr_txt = f"{pv['秩相关']:.2f}" if pv.get("秩相关") is not None else "—"
     sec5 = T.kpis([
-        ("复盘样本", fmt(w.get("数据", {}).get("窗口内条数")),
-         f"{wwin.get('起点','')} → {wwin.get('终点','')}", "bl"),
-        ("播放 vs 涨粉 秩相关", f"{pv.get('秩相关', 0):.2f}", "≈ 两条独立的路径", ""),
-        ("5 秒完播门槛", f"{th.get('建议阈值','—')}", "过线就换一个量级", "hi"),
-        ("最会涨粉的信号", "收藏率", "完播率反而是负相关", "hi"),
+        ("复盘样本", fmt(_review_n),
+         (f"{wwin.get('起点','')} → {wwin.get('终点','')}" if _has_review else "本期没有 90 天复盘数据"), "bl"),
+        ("播放 vs 涨粉 秩相关", _corr_txt if _has_review else "—",
+         "≈ 两条独立的路径" if _has_review else "无复盘数据，不可得", ""),
+        ("5 秒完播门槛", f"{th.get('建议阈值','—')}" if _has_review else "—",
+         "过线就换一个量级" if _has_review else "无复盘数据，不可得", "hi"),
+        ("最会涨粉的信号", "收藏率" if _has_review else "—",
+         "完播率反而是负相关" if _has_review else "无复盘数据，不可得", "hi"),
     ])
-    sec5 += T.chart("cScatter5", "90 天内 28 条：播放 vs 涨粉率",
-                    "每个点是一条作品。若两者相关，点应沿斜线排布——实际是散开的", tall=True)
-    sec5 += T.chart("cThresh5", "5 秒完播门槛扫描",
-                    "横轴=门槛值，纵轴=过线作品的播放中位 ÷ 未过线的")
-    sec5 += T.chart("cFav5", "收藏率 vs 涨粉率",
-                    "每个点一条作品。这是 28 条里相关性最强的一对")
+    if _has_review:
+        sec5 += T.chart("cScatter5", f"90 天内 {_review_n or 0} 条：播放 vs 涨粉率",
+                        "每个点是一条作品。若两者相关，点应沿斜线排布——实际是散开的", tall=True)
+        sec5 += T.chart("cThresh5", "5 秒完播门槛扫描",
+                        "横轴=门槛值，纵轴=过线作品的播放中位 ÷ 未过线的")
+        sec5 += T.chart("cFav5", "收藏率 vs 涨粉率",
+                        "每个点一条作品。这是 90 天里相关性最强的一对")
+    else:
+        sec5 += T.finding(
+            "<b>本期没有 90 天单条复盘数据（数据/douyin/复盘/同类对比.json 缺失或为空）。</b> "
+            "「播放 vs 涨粉」「5 秒完播门槛」「涨粉效率」等结论都不可得；"
+            "不套用历史报告「28 条」的结论，也不用 0 或空值代替。"
+            "下方类型组内表只用 L0 的复更后口径，不与 90 天详情混读。", "warn")
+        sec5 += T.chart("cScatter5", "90 天单条复盘：播放 vs 涨粉率（本期无数据）",
+                        "没有复盘样本，空图不代表 0。", tall=True)
+        sec5 += T.chart("cThresh5", "5 秒完播门槛扫描（本期无数据）",
+                        "没有复盘样本，空图不代表 0。")
+        sec5 += T.chart("cFav5", "收藏率 vs 涨粉率（本期无数据）",
+                        "没有复盘样本，空图不代表 0。")
 
     topP = pv.get("播放Top", [])[:5]
     topF = pv.get("涨粉率Top", [])[:5]
@@ -860,13 +948,14 @@ def build(out_path: str):
     eff = w.get("涨粉效率", [])
     fav_r = next((x for x in eff if x["指标"] == "收藏率"), None)
     comp_r = next((x for x in eff if x["指标"] == "完播率"), None)
-    sec5 += T.finding(
-        "<b>发现三：真正和涨粉绑在一起的是收藏率，不是完播率。</b>"
-        + (f"收藏率与涨粉率 r={fav_r['r']:+.2f}。" if fav_r else "")
-        + "而且<b>在每个类型内部都成立</b>（实测 / 教程 / 去掉教程三种切法都是正的）。"
-        + (f"完播率对涨粉是 <b>负相关（{comp_r['r']:+.2f}）</b>。" if comp_r else "")
-        + "解释：完播率衡量「看完了」，收藏率衡量「以后还要用」；"
-        "关注本质是赌「他以后还会给我这种东西」，收藏是这个赌注的预付动作。")
+    if eff and fav_r:
+        sec5 += T.finding(
+            "<b>发现三：真正和涨粉绑在一起的是收藏率，不是完播率。</b>"
+            + f"收藏率与涨粉率 r={fav_r['r']:+.2f}。"
+            + "而且<b>在每个类型内部都成立</b>（实测 / 教程 / 去掉教程三种切法都是正的）。"
+            + (f"完播率对涨粉是 <b>负相关（{comp_r['r']:+.2f}）</b>。" if comp_r else "")
+            + "解释：完播率衡量「看完了」，收藏率衡量「以后还要用」；"
+            "关注本质是赌「他以后还会给我这种东西」，收藏是这个赌注的预付动作。")
 
     # 类型组内对比
     grow = []
@@ -879,24 +968,29 @@ def build(out_path: str):
     sec5 += T.table(["类型", "条数", "播放中位", "净涨粉中位", "涨粉率中位%",
                      "5 秒完播中位%", "收藏率中位%", "做组内对比"], grow,
                     numeric={1, 2, 3, 4, 5, 6})
-    sec5 += ('<p class="cap">组内对比要求每组 ≥6 条，否则取 1/3 只有 1 条，中位数就是它自己，是噪音。'
-             f'上表的条数是<b>复更后 {len(cur)} 条</b>口径；第 05 节其余指标是 90 天 '
-             f'{w.get("数据", {}).get("窗口内条数", len(l1))} 条口径，两者不可混读。</p>')
+    if _has_review:
+        sec5 += ('<p class="cap">组内对比要求每组 ≥6 条，否则取 1/3 只有 1 条，中位数就是它自己，是噪音。'
+                 f'上表的条数是<b>复更后 {len(cur)} 条</b>口径；第 05 节其余指标是 90 天 '
+                 f'{_review_n} 条口径，两者不可混读。</p>')
+    else:
+        sec5 += (f'<p class="cap">组内对比要求每组 ≥6 条。上表只按当前口径 {len(cur)} 条；'
+                 '本期没有 90 天复盘数据，不对「90 天单条」下任何结论。</p>')
 
     caveat = w.get("口径提醒", {}).get("时长vs涨粉率", {})
     # 全样本那一路在窗口内算不出来（build 只拿到 90 天的 rows），由这里补算。
     # 两个数必须都出现：只给 0.76 会让人以为「做长就能涨粉」。
     # 这里用复更后 135 条，不用 185——停更前的时长结构与现在不同，混算会污染这个系数。
     r_all = D.pearson(cur, "时长秒", "涨粉率")
-    sec5 += T.finding(
-        "<b>反直觉的四点，都是从这 28 条里算出来的：</b><br>"
-        + (f"① 时长 vs 涨粉率在 90 天内 r={caveat.get('窗口内'):+.2f}，很唬人，但"
-           f"<b>去掉教程只剩 {caveat.get('去掉教程'):+.2f}</b>"
-           + (f"（复更后 {len(cur)} 条只有 {r_all[0]:+.2f}）" if r_all[0] is not None else "")
-           + "——「长」本身没用，是「值得长」有用。<br>" if caveat.get("窗口内") is not None else "")
-        + "② 完播率对涨粉是负的，不是正的。<br>"
-        f"③ 播放和涨粉几乎不相关（{pv.get('秩相关', 0):.2f}），大爆款不一定是涨粉款。<br>"
-        "④ 5 秒完播过线的那几条，绝大多数就是播放 Top——门槛效应，不是渐变。")
+    if _has_review:
+        sec5 += T.finding(
+            f"<b>反直觉的四点，都是从这 {_review_n or 0} 条里算出来的：</b><br>"
+            + (f"① 时长 vs 涨粉率在 90 天内 r={caveat.get('窗口内'):+.2f}，很唬人，但"
+               f"<b>去掉教程只剩 {caveat.get('去掉教程'):+.2f}</b>"
+               + (f"（复更后 {len(cur)} 条只有 {r_all[0]:+.2f}）" if r_all[0] is not None else "")
+               + "——「长」本身没用，是「值得长」有用。<br>" if caveat.get("窗口内") is not None else "")
+            + (f"② 完播率对涨粉是 {comp_r['r']:+.2f}（负相关），不是正的。<br>" if comp_r else "")
+            + f"③ 播放和涨粉几乎不相关（{pv.get('秩相关', 0):.2f}），大爆款不一定是涨粉款。<br>"
+            + "④ 5 秒完播过线的那几条，绝大多数就是播放 Top——门槛效应，不是渐变。")
 
     # ============================================================
     # 节 6：行动清单
@@ -941,8 +1035,10 @@ def build(out_path: str):
          "收藏率与涨粉率强相关，且在每个类型内都成立。"
          "可操作的形式：清单、命令、参数表、可复制的模板。"),
         ("p3", "标题改成「前 25 字说完钩子 + 关键词」，后面补搜索词",
-         f"现在中位 {fmt(my_len['中位'])} 字，抖音对标 {fmt(dy_len)} 字。"
-         "前面的钩子被埋在描述里；而搜索流量靠的是「型号写在前」。"),
+         (f"现在中位 {fmt(my_len['中位'])} 字，抖音对标 {fmt(dy_len)} 字。"
+          "前面的钩子被埋在描述里；而搜索流量靠的是「型号写在前」。" if dy_len is not None else
+          f"现在中位 {fmt(my_len['中位'])} 字。本期没有抖音对标标题样本，不能判断是否要缩短；"
+          "先记录本号口径，不套用历史「接近两倍」的结论。")),
         ("", "把官方活动标签挂上（#ai新星计划 / #抖音前沿科技首发计划 / #vibe知识大赏）",
          f"你只挂 {act_all['挂']['条数']} 条（{act_all['占比%']:.1f}%）。"
          + (f"挂了的活动作品播放中位是未挂的 {act_win['倍数']:.1f} 倍"
@@ -965,47 +1061,96 @@ def build(out_path: str):
     nav = [("s1", "账号体检"), ("s2", "类型诊断"), ("s3", "位置与差距"),
            ("s4", "流量与受众"), ("s5", "单条复盘"), ("s6", "行动清单")]
     gen = datetime.now().isoformat(timespec="seconds")
+    if ranked:
+        _s3_title = f"位置与差距：{len(ranked)} 位里排第 {rank}"
+        _s3_lead = (f"{len(ranked)} 位同行，每位取近 12 条（共 {len(peers['rows'])} 条）。"
+                    f"你的互动量中位取复更后 {len(cur_pub)} 条，与「近 12 条」同期可比。"
+                    "注意这是残缺口径，抖音对标表没有播放量。")
+    else:
+        _s3_title = "位置与差距：本期没有抖音对标数据"
+        _s3_lead = ("数据/douyin-对标/视频清单.csv 未采集或为空：本期不给位次、不比差距，"
+                    "也不套用历史报告的「30 位对标 / 互动量排位」结论。"
+                    f"本号复更后 {len(cur_pub)} 条的互动量中位仍可算出。")
+    if l1_rows:
+        _s4_title = "流量与受众：两条路，和一群很像的人"
+        _s4_lead = (f"这一节只用最近 90 天的 {len(l1)} 条——再往前的作品，"
+                    "抖音不再返回流量来源和观众画像。拿有数据的和有缺失的比会得出假结论。")
+    else:
+        _s4_title = "流量与受众：本期没有 L1 详情"
+        _s4_lead = (f"数据/douyin/详情/详情.csv 本期只有 {len(l1)} 条可用详情："
+                    "流量来源、观众画像、5 秒完播等结论都不可得，不套用历史 28 条 L1 的结论。")
+    if w:
+        _s5_title = "单条复盘(90天)：播放和涨粉是两条路"
+        _s5_lead = "28 条样本里有三个发现，推翻了「把它们当一件事」的直觉。"
+    else:
+        _s5_title = "单条复盘(90天)：本期没有复盘数据"
+        _s5_lead = ("数据/douyin/复盘/同类对比.json 缺失或为空：5 秒门槛扫描、播放 vs 涨粉等结论不可得；"
+                    "下方类型组内表只用复更后 L0 数据，不套用历史 28 条结论。")
+
+    if _has_phase:
+        _s1_title = "账号体检：两段运营、一次停更"
+        _s1_lead = (f"{span['条数']} 条作品分属两段运营（停更前 {pcomp['history']['条数']} 条 · "
+                    f"复更后 {pcomp['current']['条数']} 条），中间空了 {pcomp['停更天数']} 天。"
+                    "这一节先把这个结构说清楚，后面的「我的表现」只算复更后。")
+        _s2_lead = (f"把复更后 {len(cur)} 条有播放的作品按标题拆成四类（判据见脚注），"
+                    f"停更前的 {len(hist)} 条只作历史对照。"
+                    "这一节回答「掉的量掉在哪」，以及「哪个过程指标真的决定播放」。")
+    else:
+        _s1_title = "账号体检：当前口径下的账号数据"
+        _s1_lead = (f"{span['条数']} 条作品按 <code>配置/运营阶段.json</code> 的当前口径统计"
+                    "（未设置停更区间，不做停更前/后切分）；"
+                    "配置缺停更区间时，不套用历史报告的停更/两周运营结论。")
+        _s2_lead = (f"把当前口径 {len(cur)} 条有播放的作品按标题拆成四类（判据见脚注）；"
+                    "配置未设置停更区间，历史阶段为空，不做停更前对照。")
 
     sections = (
-        T.section("s1", "01", "账号体检：两段运营、一次停更",
-                  f"{span['条数']} 条作品分属两段运营（停更前 {pcomp['history']['条数']} 条 · "
-                  f"复更后 {pcomp['current']['条数']} 条），中间空了 {pcomp['停更天数']} 天。"
-                  "这一节先把这个结构说清楚，后面的「我的表现」只算复更后。", sec1)
-        + T.section("s2", "02", f"类型诊断：{worst[0]}是复更后垫底的一类",
-                    f"把复更后 {len(cur)} 条有播放的作品按标题拆成四类（判据见脚注），"
-                    f"停更前的 {len(hist)} 条只作历史对照。"
-                    "这一节回答「掉的量掉在哪」，以及「哪个过程指标真的决定播放」。", sec2)
-        + T.section("s3", "03", f"位置与差距：{len(ranked)} 位里排第 {rank}",
-                    f"{len(ranked)} 位同行，每位取近 12 条（共 {len(peers['rows'])} 条）。"
-                    f"你的互动量中位取复更后 {len(cur_pub)} 条，与「近 12 条」同期可比。"
-                    "注意这是残缺口径，抖音对标表没有播放量。", sec3)
-        + T.section("s4", "04", "流量与受众：两条路，和一群很像的人",
-                    f"这一节只用最近 90 天的 {len(l1)} 条——再往前的作品，"
-                    "抖音不再返回流量来源和观众画像。拿有数据的和有缺失的比会得出假结论。", sec4)
-        + T.section("s5", "05", "单条复盘(90天)：播放和涨粉是两条路",
-                    "28 条样本里有三个发现，推翻了「把它们当一件事」的直觉。", sec5)
+        T.section("s1", "01", _s1_title, _s1_lead, sec1)
+        + T.section("s2", "02", f"类型诊断：{worst[0]}是当前口径垫底的一类", _s2_lead, sec2)
+        + T.section("s3", "03", _s3_title, _s3_lead, sec3)
+        + T.section("s4", "04", _s4_title, _s4_lead, sec4)
+        + T.section("s5", "05", _s5_title, _s5_lead, sec5)
         + T.section("s6", "06", "行动清单",
                     "按「影响面 × 确定性」排序，从上往下做。", sec6 + act_html)
     )
 
+    if _has_phase:
+        _foot2 = (f"② <b>这个账号有两段运营，本报告的「我的表现」只算复更后。</b>\n"
+                  f"停更前 {pcomp['history']['条数']} 条（{pcomp['history']['起']} ~ {pcomp['history']['止']}，播放中位 {fmt(pcomp['history']['播放中位'])}）\n"
+                  f"与复更后 {pcomp['current']['条数']} 条（{pcomp['current']['起']} ~ {pcomp['current']['止']}，播放中位 {fmt(pcomp['current']['播放中位'])}）\n"
+                  f"是两段不同的运营，中间停更 {pcomp['停更天数']} 天。\n"
+                  "停更前是 SD / Midjourney 教程连载与 AI 视频赛道玩法，复更后是 Agent / Harness / 编程——\n"
+                  "混算会把「早就不做的内容」当成「现在做得不好」。口径定义见 <code>配置/运营阶段.json</code>。<br>")
+    else:
+        _foot2 = ("② <code>配置/运营阶段.json</code> 未设置停更区间：本期全部作品按当前口径统计，"
+                  "不做停更前/后切分；不套用历史报告的「两段运营」结论。<br>")
+    if _has_phase:
+        _foot5 = (f"⑤ 对标排名用「互动量中位」而非播放——抖音 web 端不公开对标作品的播放量，这是残缺口径，"
+                  "不可与 B站 / YouTube 的播放口径横比。"
+                  f"你的互动量中位取复更后 {len(cur_pub)} 条已发布作品（不剔播放不可得，因为该指标不需要播放做分母）。<br>")
+    else:
+        _foot5 = (f"⑤ 本期没有抖音对标数据：不给位次、不做同行比较；你自己的互动量中位按当前口径 {len(cur_pub)} 条已发布作品计算。"
+                  "抖音 web 端不公开对标作品播放量，即使有对标也不与 B站 / YouTube 的播放口径横比。<br>")
+    if _has_review:
+        _foot7 = (f"⑦ 5 秒完播的 {th.get('建议阈值', '—')}% 门槛是这 {_review_n or 0} 条的分位点，不是平台阈值，样本翻倍后需重算。<br>")
+        _foot8 = ("⑧ 收藏率与涨粉率的相关是相关关系，不能直接推断「让人想收藏」就能涨粉，仍需下一期用新作品验证。<br>" if fav_r
+                  else "⑧ 本期没有足够的 90 天复盘样本，不做收藏率-涨粉相关结论。<br>")
+        _foot6 = ("⑥ 单条复盘的组内对比要求每组 ≥6 条。<b>复更后教程、科普均低于门槛时不做组内 Top/Bottom 切分，只列整体。</b><br>")
+    else:
+        _foot7 = "⑦ 本期没有 90 天单条复盘数据：不引用 5 秒完播门槛扫描等历史 28 条结论。<br>"
+        _foot8 = "⑧ 本期没有 90 天单条复盘数据：不做收藏率-涨粉相关结论。<br>"
+        _foot6 = "⑥ 类型组内对比要求每组 ≥6 条；本期没有 90 天复盘数据，不列 90 天单条结论。<br>"
     footer = f"""<footer>
 <b>报告口径</b><br>
 ① 数据来自契约层（<code>数据/契约/统一作品表.csv</code>），生成时刻 {gen}。<br>
-② <b>这个账号有两段运营，本报告的「我的表现」只算复更后。</b>
-停更前 {pcomp['history']['条数']} 条（{pcomp['history']['起']} ~ {pcomp['history']['止']}，播放中位 {fmt(pcomp['history']['播放中位'])}）
-与复更后 {pcomp['current']['条数']} 条（{pcomp['current']['起']} ~ {pcomp['current']['止']}，播放中位 {fmt(pcomp['current']['播放中位'])}）
-是两段不同的运营，中间停更 {pcomp['停更天数']} 天。
-停更前是 SD / Midjourney 教程连载与 AI 视频赛道玩法，复更后是 Agent / Harness / 编程——
-混算会把「早就不做的内容」当成「现在做得不好」。口径定义见 <code>配置/运营阶段.json</code>。<br>
+{_foot2}
 ③ <b>L0 与 L1 是两层数据，不能混用分母</b>：L0 全量 {span['条数']} 条（有播放 {span['有播放']} 条）；
-「我的表现」层是复更后 {len(cur)} 条（有播放）；L1 详情只有最近 90 天的 {len(l1)} 条（平台硬限制，更早的作品不返回流量来源与观众画像）。<br>
+「我的表现」层是当前口径 {len(cur)} 条（有播放）；L1 详情只有最近 90 天的 {len(l1)} 条（平台硬限制，更早的作品不返回流量来源与观众画像）。<br>
 ④ 类型判定是启发式规则（<code>scripts/契约/taxonomy.py</code>），
-判据顺序为「具体动作 &gt; 抽象概念」，未逐条人工核验。分类分母为复更后 {len(cur)} 条。<br>
-⑤ 对标排名用「互动量中位」而非播放——抖音 web 端不公开对标作品的播放量，这是残缺口径，
-不可与 B站 / YouTube 的播放口径横比。你的互动量中位取复更后 {len(cur_pub)} 条已发布作品（不剔播放不可得，因为该指标不需要播放做分母）。<br>
-⑥ 单条复盘的组内对比要求每组 ≥6 条。<b>复更后教程、科普均低于门槛时不做组内 Top/Bottom 切分，只列整体。</b><br>
-⑦ 5 秒完播的 44% 门槛是这 28 条的分位点，不是平台阈值，样本翻倍后需重算。<br>
-⑧ 收藏率与涨粉率的强相关是相关关系，不能直接推断「让人想收藏」就能涨粉，仍需下一期用新作品验证。<br>
+判据顺序为「具体动作 &gt; 抽象概念」，未逐条人工核验。分类分母为当前口径 {len(cur)} 条。<br>
+{_foot5}
+{_foot6}
+{_foot7}
+{_foot8}
 ⑨ 工具覆盖与平台活动标签的判据在 <code>配置/文本特征.json</code>，只看标题文本，与平台无关；改那里等于改全平台结论。<br>
 ⑩ 相关系数在不同位置分别用皮尔逊与斯皮尔曼，<b>因为问的问题不同</b>：过程指标 vs 播放用皮尔逊（连续量），播放 vs 涨粉用斯皮尔曼（两条不同量纲的路，需抗异常值）。混用会得出方向相反的系数。<br>
 ⑪ 本报告不含商业化、私域、转化数据。
