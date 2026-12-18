@@ -143,6 +143,9 @@ window.__ModuleLoader__.load({
       .rf-edit-confirm { display:grid; gap:8px; padding:10px 12px; border:1px solid var(--lwb-line-strong); border-radius:8px; background:var(--lwb-orange-soft, var(--lwb-page)); }
       .rf-edit-confirm p { margin:0; color:var(--lwb-ink); font-size:var(--lwb-text-sm,13px); line-height:1.55; }
       .rf-edit-summary { border-color:var(--lwb-blue); }
+      .rf-edit-suggestion { border-color:var(--lwb-blue); background:var(--lwb-blue-soft); }
+      .rf-edit-suggestion p { overflow-wrap:anywhere; }
+      .rf-edit-suggestion-source { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); }
       .rf-row[data-editing="true"] { background:var(--lwb-blue-soft); }
       .rf-button:focus-visible, .rf-input:focus-visible, .rf-textarea:focus-visible, .rf-select:focus-visible { outline:2px solid var(--lwb-blue); outline-offset:1px; }
       @media (max-width:1100px) { .rf-layout, .rf-split, .rf-edit-grid { grid-template-columns:1fr; } }
@@ -691,13 +694,20 @@ window.__ModuleLoader__.load({
      * One sentence, one line. Empty or multi-line input is a script change, not
      * a sentence edit, so it is rejected here instead of being sent silently.
      */
+    function editTextError(text) {
+      const value = String(text ?? '');
+      if (!value.trim()) return '这一句不能为空；要删整句请回到稿件里调整章节。';
+      if (/[\r\n]/u.test(value)) return '一次只改一句：这里不要换行，多句请到稿件编辑里拆。';
+      if (/^\[[\p{L}\p{N}_-]+\]\s+/u.test(value.trim())) return '正文不要带 [编号]；稳定 ID 由系统维护。';
+      if ([...value.trim()].length > EDIT_TEXT_LIMIT) return `单句超过 ${EDIT_TEXT_LIMIT} 字；请拆成多句后再改。`;
+      return '';
+    }
+
     function editValidate(form, { plan, lineId }) {
       const errors = {};
       const text = String((form && form.text) ?? '');
-      if (!text.trim()) errors.text = '这一句不能为空；要删整句请回到稿件里调整章节。';
-      else if (/[\r\n]/u.test(text)) errors.text = '一次只改一句：这里不要换行，多句请到稿件编辑里拆。';
-      else if (/^\[[\p{L}\p{N}_-]+\]\s+/u.test(text.trim())) errors.text = '正文不要带 [编号]；稳定 ID 由系统维护。';
-      else if ([...text.trim()].length > EDIT_TEXT_LIMIT) errors.text = `单句超过 ${EDIT_TEXT_LIMIT} 字；请拆成多句后再改。`;
+      const textError = editTextError(text);
+      if (textError) errors.text = textError;
 
       const shotIndex = editShotValue(form && form.shotIndex);
       const shot = editShot(plan, shotIndex);
@@ -861,11 +871,30 @@ window.__ModuleLoader__.load({
         && (candidate.impact && candidate.impact.voice) !== 'replaced';
     }
 
+    /**
+     * Split text on user-perceived characters. Diffing UTF-16 code units would
+     * cut surrogate pairs and report broken emoji; Intl.Segmenter also keeps
+     * joined emoji and combining marks whole.
+     */
+    function editTextUnits(text) {
+      const value = String(text ?? '');
+      if (!value) return [];
+      if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+        const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+        return Array.from(segmenter.segment(value), (part) => part.segment);
+      }
+      return Array.from(value);
+    }
+
     /** Character-level prefix/suffix diff, enough for one sentence without noise. */
     function editTextDiff(before, after) {
-      const left = String(before ?? '');
-      const right = String(after ?? '');
-      if (left === right) return { same: true, prefix: left, removed: '', added: '', suffix: '' };
+      const leftText = String(before ?? '');
+      const rightText = String(after ?? '');
+      if (leftText === rightText) {
+        return { same: true, prefix: leftText, removed: '', added: '', suffix: '' };
+      }
+      const left = editTextUnits(leftText);
+      const right = editTextUnits(rightText);
       let prefix = 0;
       while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) prefix += 1;
       let suffix = 0;
@@ -876,11 +905,85 @@ window.__ModuleLoader__.load({
       ) suffix += 1;
       return {
         same: false,
-        prefix: left.slice(0, prefix),
-        removed: left.slice(prefix, left.length - suffix),
-        added: right.slice(prefix, right.length - suffix),
-        suffix: left.slice(left.length - suffix),
+        prefix: left.slice(0, prefix).join(''),
+        removed: left.slice(prefix, left.length - suffix).join(''),
+        added: right.slice(prefix, right.length - suffix).join(''),
+        suffix: left.slice(left.length - suffix).join(''),
       };
+    }
+
+    /**
+     * Rendering segments for each side. The before side can only mark removed
+     * text and the after side can only mark added text, so either line always
+     * reassembles to its own stored sentence exactly.
+     */
+    function editDiffSides(before, after) {
+      const beforeText = String(before ?? '');
+      const afterText = String(after ?? '');
+      const diff = editTextDiff(beforeText, afterText);
+      if (diff.same) {
+        return {
+          diff,
+          before: beforeText ? [{ text: beforeText, changed: false }] : [],
+          after: afterText ? [{ text: afterText, changed: false }] : [],
+        };
+      }
+      const keep = (text, changed) => (text ? [{ text, changed }] : []);
+      return {
+        diff,
+        before: [
+          ...keep(diff.prefix, false),
+          ...keep(diff.removed, true),
+          ...keep(diff.suffix, false),
+        ],
+        after: [
+          ...keep(diff.prefix, false),
+          ...keep(diff.added, true),
+          ...keep(diff.suffix, false),
+        ],
+      };
+    }
+
+    /**
+     * Creator-facing summary of what actually changed. An empty field list only
+     * means timing fields did not change; it must never claim the text is the
+     * same when the sentence was edited.
+     */
+    function editChangeSummary(candidate, diff, fieldChanges = []) {
+      if (!candidate) return '';
+      const textChanged = Boolean(diff && !diff.same);
+      const fieldsChanged = Array.isArray(fieldChanges) && fieldChanges.length > 0;
+      const voiceReplaced = Boolean(candidate.impact && candidate.impact.voice === 'replaced');
+      let summary;
+      if (!textChanged && !fieldsChanged) {
+        summary = voiceReplaced
+          ? '文字、镜头入点和数字设置未变；只换了配音 WAV。'
+          : '文字、镜头入点和数字设置与改前相同。';
+        return summary;
+      }
+      if (textChanged) summary = '文字已改；';
+      else summary = '文字未变；';
+      summary += fieldsChanged ? '镜头或数字设置见下。' : '镜头入点和数字设置不变。';
+      if (voiceReplaced) summary += '配音会换新 WAV。';
+      return summary;
+    }
+
+    /**
+     * A candidate's base revision is its label, not an adoption record. When
+     * base and current match there was no version bump, so never render the
+     * misleading "r5 → r5".
+     */
+    function editRevisionStatus(candidate, revision) {
+      if (!candidate) return { key: 'none', label: '' };
+      const base = Number(candidate.baseRevision);
+      const baseLabel = Number.isFinite(base) ? `r${base}` : '未知版本';
+      const current = revision === null || revision === undefined || revision === ''
+        ? NaN : Number(revision);
+      if (!Number.isFinite(current) || !Number.isFinite(base)) {
+        return { key: 'unknown', label: `基于 ${baseLabel} · 待采纳` };
+      }
+      if (base === current) return { key: 'pending', label: `基于 r${base} · 待采纳` };
+      return { key: 'stale', label: `基于 r${base} · 当前 r${current} · 已过期` };
     }
 
     function editSeconds(value) {
@@ -1044,6 +1147,407 @@ window.__ModuleLoader__.load({
     function editUndoLabel(plan, undo) {
       if (!undo) return '';
       return `撤回上一处改稿（${editLineLabel(plan, undo.lineId)}）`;
+    }
+
+    /* short-lived reconnect intent for a preview the creator explicitly started */
+
+    const EDIT_PREVIEW_REATTACH_KEY = 'lwb.review-film.edit-preview-reattach.v1';
+    const EDIT_PREVIEW_REATTACH_TTL_MS = 30 * 60 * 1000;
+    const EDIT_PREVIEW_REATTACH_ACK_MS = 3000;
+    const EDIT_PREVIEW_REATTACH_ID_LIMIT = 160;
+
+    /** The tab store, or null where a page has none (tests included). */
+    function editPreviewReattachStorage() {
+      try {
+        return typeof globalThis === 'undefined' ? null : globalThis.sessionStorage;
+      } catch {
+        return null;
+      }
+    }
+
+    function editPreviewReattachId(value) {
+      const id = typeof value === 'string' ? value.trim() : '';
+      return id && id.length <= EDIT_PREVIEW_REATTACH_ID_LIMIT && id !== '__proto__' ? id : '';
+    }
+
+    function editPreviewReattachShot(value) {
+      if (value === null || value === undefined || value === '') return null;
+      const shot = Number(value);
+      return Number.isInteger(shot) && shot >= 0 ? shot : null;
+    }
+
+    /**
+     * The only fields a remount needs to find the same preview again. The
+     * sentence, draft, WAV and any file path stay out of browser storage; the
+     * candidate id is enough to re-read them from the pack.
+     */
+    function editPreviewReattachRecord({ episodeId, revision, candidate, runId, at }) {
+      const episode = editPreviewReattachId(episodeId);
+      const candidateId = editPreviewReattachId(candidate && candidate.id);
+      const lineId = editPreviewReattachId(candidate && candidate.lineId);
+      const baseRevision = Number(revision);
+      const run = editPreviewReattachId(runId);
+      const started = Number(at);
+      if (!episode || !candidateId || !lineId) return null;
+      if (!Number.isInteger(baseRevision) || baseRevision < 0) return null;
+      return {
+        v: 1,
+        episodeId: episode,
+        candidateId,
+        lineId,
+        shotIndex: editPreviewReattachShot(candidate.shotIndex),
+        baseRevision,
+        runId: run || null,
+        at: Number.isFinite(started) && started > 0 ? started : Date.now(),
+      };
+    }
+
+    function editPreviewReattachWrite(storage, record) {
+      if (!storage || typeof storage.setItem !== 'function' || !record) return false;
+      try {
+        storage.setItem(EDIT_PREVIEW_REATTACH_KEY, JSON.stringify(record));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function editPreviewReattachRead(storage, now = Date.now()) {
+      try {
+        const raw = storage?.getItem?.(EDIT_PREVIEW_REATTACH_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        const episodeId = editPreviewReattachId(parsed && parsed.episodeId);
+        const candidateId = editPreviewReattachId(parsed && parsed.candidateId);
+        const lineId = editPreviewReattachId(parsed && parsed.lineId);
+        const baseRevision = Number(parsed && parsed.baseRevision);
+        const shotIndex = editPreviewReattachShot(parsed && parsed.shotIndex);
+        const runId = editPreviewReattachId(parsed && parsed.runId);
+        const at = Number(parsed && parsed.at);
+        const valid = Boolean(parsed && parsed.v === 1 && episodeId && candidateId && lineId
+          && Number.isInteger(baseRevision) && baseRevision >= 0
+          && Number.isFinite(at) && at > 0 && at <= now + 5 * 60 * 1000
+          && now - at <= EDIT_PREVIEW_REATTACH_TTL_MS);
+        if (!valid) {
+          if (typeof storage?.removeItem === 'function') storage.removeItem(EDIT_PREVIEW_REATTACH_KEY);
+          return null;
+        }
+        return { v: 1, episodeId, candidateId, lineId, shotIndex, baseRevision, runId: runId || null, at };
+      } catch {
+        return null;
+      }
+    }
+
+    function editPreviewReattachClear(storage) {
+      if (!storage || typeof storage.removeItem !== 'function') return false;
+      try {
+        storage.removeItem(EDIT_PREVIEW_REATTACH_KEY);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    /**
+     * A remount may land after the run has already succeeded. The marker is
+     * written only by an explicit preview click, so an ordinary staged edit or
+     * an old candidate in history never auto-expands here. The candidate and
+     * revision must still be the current ones; an expired candidate is dropped.
+     */
+    function editPreviewReattachFor({ record, found, state, runs, episodeId, revision }) {
+      if (!record || !episodeId) return null;
+      if (record.episodeId !== episodeId) return null;
+      const candidate = state && state.candidate;
+      if (!candidate || candidate.id !== record.candidateId) return null;
+      if (candidate.lineId !== record.lineId) return null;
+      const current = Number(revision);
+      if (!Number.isInteger(current) || current < 0) return null;
+      if (Number(candidate.baseRevision) !== current || record.baseRevision !== current) return null;
+      const list = Array.isArray(runs) ? runs : [];
+      const recorded = record.runId
+        ? list.find((item) => item && item.id === record.runId) || null
+        : null;
+      if (recorded && ['failed', 'cancelled'].includes(recorded.status)) return null;
+      const run = recorded && editRunActive(recorded)
+        ? recorded
+        : found && found.run && (!record.runId || found.run.id === record.runId) ? found.run : null;
+      if (candidate.preview) {
+        return {
+          candidate,
+          run: null,
+          lineId: candidate.lineId,
+          shotIndex: editPreviewReattachShot(candidate.shotIndex),
+        };
+      }
+      if (run) {
+        return {
+          candidate,
+          run: { ...run, candidateId: candidate.id },
+          lineId: candidate.lineId,
+          shotIndex: editPreviewReattachShot(candidate.shotIndex),
+        };
+      }
+      return null;
+    }
+
+    /* reviewable assistant suggestions and last-position memory: pure rules. */
+
+    const EDIT_POSITION_STORAGE_KEY = 'lwb.review-film.edit-position.v1';
+    const EDIT_POSITION_LIMIT = 64;
+
+    /** The browser store, or null where a page has none (tests included). */
+    function editPositionStorage() {
+      try {
+        return typeof globalThis === 'undefined' ? null : globalThis.localStorage;
+      } catch {
+        return null;
+      }
+    }
+
+    /**
+     * Only the episode, the revision it was saved at and the sentence/shot
+     * position are kept. Draft text, WAVs, account ids and paths never are.
+     */
+    function editPositionRead(storage) {
+      try {
+        const raw = storage?.getItem?.(EDIT_POSITION_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        const source = parsed && parsed.v === 1 && parsed.byEpisode
+          && typeof parsed.byEpisode === 'object' && !Array.isArray(parsed.byEpisode)
+          ? parsed.byEpisode : {};
+        const byEpisode = Object.create(null);
+        for (const [episodeId, row] of Object.entries(source)) {
+          if (typeof episodeId !== 'string' || !episodeId || episodeId.length > 160 || episodeId === '__proto__') continue;
+          if (!row || typeof row !== 'object') continue;
+          const revision = Number(row.revision);
+          const lineId = typeof row.lineId === 'string' ? row.lineId.trim() : '';
+          const rawShot = row.shotIndex;
+          const shotIndex = rawShot === null || rawShot === undefined || rawShot === ''
+            ? null : Number(rawShot);
+          if (!Number.isInteger(revision) || revision < 0) continue;
+          if (!lineId || lineId.length > 160) continue;
+          if (shotIndex !== null && (!Number.isInteger(shotIndex) || shotIndex < 0)) continue;
+          byEpisode[episodeId] = { revision, lineId, shotIndex };
+        }
+        return { v: 1, byEpisode };
+      } catch {
+        return { v: 1, byEpisode: Object.create(null) };
+      }
+    }
+
+    function editPositionFor(storage, episodeId) {
+      if (typeof episodeId !== 'string' || !episodeId) return null;
+      const row = editPositionRead(storage).byEpisode[episodeId];
+      return row ? { episodeId, ...row } : null;
+    }
+
+    function editPositionRemember(storage, episodeId, position) {
+      if (!storage || typeof storage.setItem !== 'function') return false;
+      if (typeof episodeId !== 'string' || !episodeId || episodeId.length > 160 || episodeId === '__proto__') return false;
+      const revision = Number(position && position.revision);
+      const lineId = typeof position?.lineId === 'string' ? position.lineId.trim() : '';
+      const rawShot = position?.shotIndex;
+      const shotIndex = rawShot === null || rawShot === undefined || rawShot === ''
+        ? null : Number(rawShot);
+      if (!Number.isInteger(revision) || revision < 0) return false;
+      if (!lineId || lineId.length > 160) return false;
+      if (shotIndex !== null && (!Number.isInteger(shotIndex) || shotIndex < 0)) return false;
+      const registry = editPositionRead(storage);
+      const keys = Object.keys(registry.byEpisode);
+      if (!Object.prototype.hasOwnProperty.call(registry.byEpisode, episodeId) && keys.length >= EDIT_POSITION_LIMIT) {
+        delete registry.byEpisode[keys[0]];
+      }
+      registry.byEpisode[episodeId] = { revision, lineId, shotIndex };
+      try {
+        storage.setItem(EDIT_POSITION_STORAGE_KEY, JSON.stringify(registry));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function editPositionForget(storage, episodeId) {
+      if (!storage || typeof storage.setItem !== 'function' || typeof episodeId !== 'string') return false;
+      const registry = editPositionRead(storage);
+      if (!Object.prototype.hasOwnProperty.call(registry.byEpisode, episodeId)) return false;
+      delete registry.byEpisode[episodeId];
+      try {
+        storage.setItem(EDIT_POSITION_STORAGE_KEY, JSON.stringify(registry));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function editPositionLabel(plan, position) {
+      if (!position || !editFindRow(plan, position.lineId)) return '';
+      const line = editLineLabel(plan, position.lineId);
+      if (position.shotIndex === null || position.shotIndex === undefined) return line;
+      const shot = editShot(plan, position.shotIndex);
+      return shot && shot.line === position.lineId ? `${line} · 镜头 #${shot.index}` : line;
+    }
+
+    /** Resume only the same episode at the same revision and a still-existing line/shot. */
+    function editPositionCanResume(position, { episodeId, revision, plan }) {
+      if (!position || position.episodeId !== episodeId) return false;
+      if (!Number.isFinite(Number(revision)) || Number(position.revision) !== Number(revision)) return false;
+      if (!editFindRow(plan, position.lineId)) return false;
+      if (position.shotIndex === null || position.shotIndex === undefined) return true;
+      const shot = editShot(plan, position.shotIndex);
+      return Boolean(shot) && shot.line === position.lineId;
+    }
+
+    function editPositionView(position, context) {
+      if (!position || !context || position.episodeId !== context.episodeId) return null;
+      const lineId = position.lineId;
+      const shotIndex = position.shotIndex === null || position.shotIndex === undefined ? null : position.shotIndex;
+      const label = editPositionLabel(context.plan, position);
+      if (!label) {
+        return {
+          canResume: false, label: '', lineId, shotIndex, stale: true,
+          hint: '上次编辑的句子已不在当前稿件；不会自动跳转。',
+        };
+      }
+      const currentRevision = Number(context.revision);
+      if (!Number.isFinite(currentRevision) || Number(position.revision) !== currentRevision) {
+        return {
+          canResume: false, label, lineId, shotIndex, stale: true,
+          hint: `上次停在 ${label}（r${position.revision}），当前是 r${Number.isFinite(currentRevision) ? currentRevision : '?'}；版本已变化，不自动跳转。`,
+        };
+      }
+      if (!editPositionCanResume(position, context)) {
+        return {
+          canResume: false, label, lineId, shotIndex, stale: true,
+          hint: `上次停在 ${label}，但镜头已不在当前分镜；不自动跳转。`,
+        };
+      }
+      return { canResume: true, label, lineId, shotIndex, stale: false, hint: '' };
+    }
+
+    /**
+     * One assistant answer is bound to the episode, revision, sentence, shot
+     * and local form change it was selected for. Any later edit to those makes
+     * the suggestion stale instead of letting it overwrite newer input.
+     */
+    function editSuggestionBinding({ episodeId, revision, lineId, shotIndex, localSeq }) {
+      return {
+        episodeId: String(episodeId ?? ''),
+        revision: Number(revision),
+        lineId: String(lineId ?? ''),
+        shotIndex: editShotValue(shotIndex),
+        localSeq: Math.max(0, Math.trunc(Number(localSeq) || 0)),
+      };
+    }
+
+    function editSuggestionProblem(binding, current) {
+      if (!binding || !current) return '这条建议没有可核对的版本信息；请重新从侧栏选取。';
+      if (binding.episodeId !== current.episodeId) return '作品或剧集已切换，这条建议不能再用。';
+      if (!Number.isFinite(binding.revision) || !Number.isFinite(current.revision)
+        || binding.revision !== current.revision) {
+        return `稿件已从 r${Number.isFinite(binding.revision) ? binding.revision : '?'} 更新到 r${Number.isFinite(current.revision) ? current.revision : '?'}；旧建议不能填入。`;
+      }
+      if (binding.lineId !== current.lineId) return '当前改稿面板已换了句子，这条建议不能再用。';
+      if (editShotValue(binding.shotIndex) !== editShotValue(current.shotIndex)) return '镜头选择已变化，这条建议不能再用。';
+      if (binding.localSeq !== current.localSeq) return '你在收到建议后又改过这句；旧建议已失效。';
+      return '';
+    }
+
+    const EDIT_FACT_VARIABLE = /\{\{\s*([\p{L}\p{N}_.-]+)\s*\}\}/gu;
+
+    /** Fact-variable names in one sentence, without evaluating any value. */
+    function editFactVariables(text) {
+      const names = new Set();
+      for (const match of String(text ?? '').matchAll(EDIT_FACT_VARIABLE)) names.add(match[1]);
+      return [...names].sort();
+    }
+
+    /**
+     * A rewrite may not silently drop or invent a template fact. The original
+     * line owns the variable names; word order may change, placeholders may not.
+     */
+    function editSuggestionVariableProblem(original, text) {
+      const before = editFactVariables(original);
+      const after = editFactVariables(text);
+      if (before.length === 0 && after.length === 0) return '';
+      const missing = before.filter(name => !after.includes(name));
+      if (missing.length > 0) {
+        return `回答没有保留事实变量 ${missing.map(name => `{{${name}}}`).join('、')}；填入会丢失模板变量，已拒绝。`;
+      }
+      const added = after.filter(name => !before.includes(name));
+      if (added.length > 0) {
+        return `回答出现了原句没有的事实变量 ${added.map(name => `{{${name}}}`).join('、')}；请核对后再填，已拒绝。`;
+      }
+      return '';
+    }
+
+    /**
+     * Filling is an explicit local form change. The answer must still be the
+     * assistant's current final answer, as verified by the host at click time.
+     */
+    function editSuggestionFill(suggestion, current, { answerLive = false, voicePending = false, original = '' } = {}) {
+      if (!suggestion) return { ok: false, error: '还没有收到侧栏建议。' };
+      if (voicePending) return { ok: false, error: '这句已选了新 WAV；先暂存或取消这份配音，再填入回答建议。' };
+      const textError = editTextError(suggestion.text);
+      if (textError) return { ok: false, error: `这条建议不能直接用于单句：${textError}` };
+      const problem = editSuggestionProblem(suggestion.binding, current);
+      if (problem) return { ok: false, error: problem };
+      const source = typeof original === 'string' && original.trim()
+        ? original
+        : (typeof suggestion.original === 'string' ? suggestion.original : '');
+      const variableProblem = editSuggestionVariableProblem(source, suggestion.text);
+      if (variableProblem) return { ok: false, error: variableProblem };
+      if (!answerLive) return { ok: false, error: '侧栏里这条回答已不是当前最后一条完成回答；请重新选中后再交过来。' };
+      return { ok: true, text: String(suggestion.text).trim() };
+    }
+
+    /**
+     * The page-owned handoff beside the assistant: labels, the original
+     * sentence and the one-line request template. The shell only renders it.
+     */
+    function editSelectionHandoff({ episodeId, revision, title, plan, lineId, shotIndex, localSeq }) {
+      if (!episodeId) return null;
+      const row = editFindRow(plan, lineId);
+      if (!row) return null;
+      const original = String(row.raw ?? row.text ?? '');
+      if (!original.trim()) return null;
+      const version = Number(revision);
+      if (!Number.isFinite(version) || version < 0) return null;
+      const wantedShot = shotIndex === null || shotIndex === undefined ? null : editShot(plan, shotIndex);
+      if (shotIndex !== null && shotIndex !== undefined && (!wantedShot || wantedShot.line !== lineId)) return null;
+      const shotLabel = wantedShot ? `镜头 #${wantedShot.index}` : '不调镜头';
+      const position = editLineLabel(plan, lineId);
+      const sequence = Math.max(0, Math.trunc(Number(localSeq) || 0));
+      const fields = [
+        { label: '剧集', value: String(title || '').trim() },
+        { label: '位置', value: position },
+        { label: '镜头', value: shotLabel },
+        { label: '剧本版本', value: `r${version} · 基准` },
+        { label: '原句', value: original },
+      ].filter(rowValue => rowValue.value);
+      return {
+        key: `${String(episodeId)}:${version}:${lineId}:${wantedShot ? wantedShot.index : 'none'}`,
+        workId: String(episodeId),
+        title: '当前改稿选区',
+        sequence,
+        // The shell stores and returns this unchanged, so the suggestion is
+        // bound to the request-time sentence, revision, shot and local change.
+        binding: editSuggestionBinding({
+          episodeId, revision: version, lineId, shotIndex: wantedShot ? wantedShot.index : null, localSeq: sequence,
+        }),
+        fields,
+        request: {
+          label: '请助理改这句',
+          inputLabel: '一行改写要求',
+          placeholder: '例如：更口语一点，保留数字',
+          requirementLabel: '改写要求',
+          promptPrefix: `【请助理改这句】\n${position} · ${shotLabel} · 稿件 r${version}\n原句：${original}`,
+          promptSuffix: '只改这一句：保持一句、不换行，不要带 [编号]；只回复可直接替换这一句的新文字，不要修改工程或发送消息。',
+        },
+        answerAction: {
+          label: '用选中回答改稿',
+          hint: '只读取这条侧栏会话最后一条回答里你选中的一段。',
+        },
+      };
     }
 
     function EditStateCard({ plan, episode, candidate, undo, busy, onContinue, onDiscard, onUndo }) {
@@ -1904,30 +2408,116 @@ window.__ModuleLoader__.load({
           row.voice ? h('button', { className: 'rf-button', type: 'button', disabled: busy || uploading, onClick: () => onDelete(row.stableId) }, '删除') : null));
     }
 
-    function VoiceTab({ plan, voice, busy, uploadingId, onUpload, onDelete, onRefresh, account, onGenerate, onSmoke, run, onCancel }) {
+    /**
+     * One explicit confirmation for a paid LWB voice call. It shows the same
+     * range the gateway bound: work/version, exact sentences, characters,
+     * provider/model, replaced recordings and the unknown cost basis.
+     */
+    function VoiceConsentCard({ quote, busy, error, onConfirm, onCancel }) {
+      if (!quote) return null;
+      const range = quote.range || {};
+      const chapters = (range.chapters || []).map((chapter) => `${String(chapter.index + 1).padStart(2, '0')} ${chapter.name}`).join('、');
+      const replaced = quote.replaces && quote.replaces.count
+        ? `会替换 ${quote.replaces.count} 句已有声音：${(quote.replaces.rows || []).slice(0, 8).map((row) => `第 ${row.index} 句`).join('、')}${quote.replaces.count > 8 ? ' 等' : ''}`
+        : '不会替换任何已有配音';
+      const balance = (quote.cost && quote.cost.balance) || {};
+      const costText = quote.cost && quote.cost.known
+        ? `费用：${quote.cost.estimated} ${quote.cost.unit || ''}`
+        : '费用：未知。没有可靠的 LWB 配音单价，不按 0 元或模拟账单展示，实际以 LWB 账号积分结算为准。';
+      const balanceText = balance.known
+        ? `当前余额 ${balance.available} ${balance.unit || 'LWB 积分'}${balance.minimumPoints ? `（服务最低 ${balance.minimumPoints}）` : ''}。`
+        : '当前余额未知。';
+      const expires = quote.expiresAt ? new Date(quote.expiresAt).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+      const textLimit = quote.limits && quote.limits.textChars ? `，单句上限 ${quote.limits.textChars} 字` : '';
+      const accountBound = Boolean(quote.route && quote.route.accountBound);
+      const label = quote.action === 'preview'
+        ? '同意并试听'
+        : quote.action === 'full'
+          ? `同意并重配 ${range.sent} 句`
+          : `同意并补配 ${range.sent} 句`;
+      return h('div', { className: 'rf-card', 'data-voice-consent': quote.id },
+        h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+          h('h3', null, `配音确认 · ${quote.actionLabel || ''}`),
+          h(Chip, { tone: quote.blocked ? 'red' : 'orange' }, quote.blocked ? '只读 · 不能提交' : '一次有效')),
+        h('p', { className: 'rf-muted' }, `作品：${quote.project ? `${quote.project.number} ${quote.project.title}` : '当前作品'} · 版本 r${quote.project ? quote.project.revision : '?'}。`),
+        h('p', { className: 'rf-muted' }, `范围：${chapters || '—'}；第 ${range.firstIndex}–${range.lastIndex} 句，共 ${range.sent} 句 / 发送 ${range.chars} 字${textLimit}。`),
+        range.preview
+          ? h('p', null, `将朗读：「${range.preview.text}」`)
+          : null,
+        h('p', { className: 'rf-muted' }, `供应商与模型：${(quote.route && quote.route.providerLabel) || 'LWB 配音'} · ${(quote.route && quote.route.model) || '未知'}；音色：${(quote.voice && quote.voice.voiceId) || '系统音色'}，语速 ${quote.voice ? quote.voice.rate : '—'}、音量 ${quote.voice ? quote.voice.volume : '—'}、音调 ${quote.voice ? quote.voice.pitch : '—'}。`),
+        h('p', { className: 'rf-muted' }, `${replaced}。${(quote.action === 'fill' || quote.action === 'preview') && quote.preserves && quote.preserves.count ? `保留 ${quote.preserves.count} 句现有配音和词时间表。` : ''}`),
+        h('p', { className: 'rf-muted' }, accountBound
+          ? '账号：已绑定当前 LWB 账号；提交前会再核对账号、路由和积分。'
+          : '账号：没有可用的 LWB 账号身份，当前只能查看范围。需要云端配音时请先登录并重新确认，或逐句上传本地 WAV。'),
+        h('p', { className: 'rf-muted' }, `${costText} ${balanceText}`),
+        quote.blocked ? h('p', { className: 'rf-error' }, quote.blockReason) : null,
+        quote.blocked || !accountBound
+          ? h('p', { className: 'rf-muted' }, '不走云端也可以：取消本卡后，在声音页用每一句的「上传 WAV」补录本地录音；查看范围、取消或刷新都不会提交配音，也不产生费用。')
+          : null,
+        error ? h('p', { className: 'rf-error' }, error) : null,
+        h('p', { className: 'rf-muted' }, `确认在 ${expires || '短时内'} 前有效，只使用一次；取消或刷新不会调用配音服务。`),
+        h('div', { className: 'rf-actions' },
+          h('button', { className: 'rf-button', type: 'button', disabled: busy, onClick: onCancel }, '取消'),
+          h('button', {
+            className: 'rf-button', type: 'button', 'data-primary': 'true',
+            disabled: busy || quote.blocked, onClick: onConfirm,
+          }, busy ? '提交中…' : label)));
+    }
+
+    function VoiceTab({ plan, voice, busy, uploadingId, onUpload, onDelete, onRefresh, account, onQuote, onGenerate, onSmoke, run, onCancel }) {
       const rows = (voice && voice.rows) || [];
       const complete = voice && voice.complete;
-      const blocked = account && !account.authenticated;
+      const voiced = voice ? voice.voiced : 0;
+      const missing = Math.max(0, plan.rows.length - voiced);
+      // Viewing the range is local and free. Only submitting to LWB needs a
+      // signed-in, configured account; local WAV upload stays available.
+      const paidBlocked = !account || !account.authenticated || !account.configured;
+      const rangeAction = missing > 0 ? 'fill' : 'full';
       const [smoke, setSmoke] = React.useState(null);
       const [testing, setTesting] = React.useState(false);
       const [smokeError, setSmokeError] = React.useState('');
+      const [consent, setConsent] = React.useState(null);
+      const [consentBusy, setConsentBusy] = React.useState(false);
+      const [consentError, setConsentError] = React.useState('');
       const running = run && ['queued', 'running', 'cancelling'].includes(run.status)
         && (run.kind === 'voice' || run.kind === 'production');
       const latest = running ? [...(run.progress || [])].reverse().find((item) => item.done !== undefined) : null;
-      const smokeTest = async () => {
+      const requestQuote = async (action) => {
         setTesting(true);
         setSmokeError('');
+        setConsentError('');
         try {
-          setSmoke(await onSmoke());
+          const result = await onQuote(action);
+          if (!result || !result.needed || !result.quote) {
+            setSmokeError('没有需要提交的句子。');
+            return;
+          }
+          setConsent(result.quote);
         } catch (cause) {
           setSmokeError(cause.message);
         } finally {
           setTesting(false);
         }
       };
+      const confirmConsent = async () => {
+        setConsentBusy(true);
+        setConsentError('');
+        try {
+          if (consent.action === 'preview') {
+            setSmoke(await onSmoke(consent));
+          } else {
+            await onGenerate(consent);
+          }
+          setConsent(null);
+        } catch (cause) {
+          setConsentError(cause.message);
+        } finally {
+          setConsentBusy(false);
+        }
+      };
       return h('div', { className: 'rf-card' },
         h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
-          h('h3', null, complete ? '声音 · 已就绪' : `声音 · ${voice ? voice.voiced : 0}/${plan.rows.length} 句`),
+          h('h3', null, complete ? '声音 · 已就绪' : `声音 · ${voiced}/${plan.rows.length} 句`),
           h('div', { className: 'rf-actions' },
             running
               ? h(Chip, { tone: 'orange' }, latest ? `配音 ${latest.done}/${latest.total}` : `配音 ${run.phase}`)
@@ -1935,21 +2525,40 @@ window.__ModuleLoader__.load({
             running
               ? h('button', { className: 'rf-button', type: 'button', onClick: onCancel }, '取消')
               : h('button', { className: 'rf-button', type: 'button', onClick: onRefresh }, '刷新'),
-            complete || running ? null : h('button', { className: 'rf-button', type: 'button', disabled: testing || blocked, onClick: smokeTest }, testing ? '试配中…' : '试配一句'),
-            complete || running ? null : h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: busy || blocked, onClick: onGenerate }, busy ? '生成中…' : '用 LWB 生成配音'))),
+            running ? null : h('button', {
+              className: 'rf-button', type: 'button', 'data-voice-range': rangeAction,
+              disabled: busy || testing, onClick: () => void requestQuote(rangeAction),
+            }, testing ? '准备中…' : (missing > 0 ? '查看补配范围' : '查看全部范围')),
+            running ? null : h('button', { className: 'rf-button', type: 'button', disabled: testing || paidBlocked, onClick: () => void requestQuote('preview') }, testing ? '准备中…' : '试配一句'),
+            running || missing === 0 ? null : h('button', {
+              className: 'rf-button', type: 'button', 'data-primary': 'true',
+              disabled: busy || paidBlocked || testing, onClick: () => void requestQuote('fill'),
+            }, `用 LWB 补配 ${missing} 句`))),
+        !account
+          ? h('p', { className: 'rf-muted' }, '正在确认 LWB 配音账号；现在就可以查看范围，或用每一句的「上传 WAV」补录本地录音。')
+          : null,
         account && !account.authenticated
-          ? h('p', { className: 'rf-error' }, account.reason || '请先在设置里登录 LWB 账号，再用 LWB 生成配音。')
+          ? h('p', { className: 'rf-error' }, account.reason || '还没有登录 LWB 账号：可以查看范围、逐句上传本地 WAV；云端配音需登录后重新确认。')
           : null,
         account && account.authenticated && !account.configured
-          ? h('p', { className: 'rf-error' }, account.reason || 'LWB 配音服务暂不可用。')
+          ? h('p', { className: 'rf-error' }, account.reason || 'LWB 配音服务暂不可用。范围仍可查看，也可以逐句上传本地 WAV。')
           : null,
         smokeError ? h('p', { className: 'rf-error' }, smokeError) : null,
+        consent
+          ? h(VoiceConsentCard, {
+            quote: consent,
+            busy: consentBusy,
+            error: consentError,
+            onConfirm: () => void confirmConsent(),
+            onCancel: () => { setConsent(null); setConsentError(''); },
+          })
+          : null,
         smoke
           ? h('div', { className: 'rf-card', style: { background: 'var(--lwb-blue-soft)' } },
             h('p', { className: 'rf-muted' }, `试配成功：第 1 句「${smoke.text}」· ${Number(smoke.duration).toFixed(2)} 秒`),
             h('audio', { controls: true, src: `data:${smoke.mediaType};base64,${smoke.data}`, style: { width: '100%' } }))
           : null,
-        h('p', { className: 'rf-muted' }, '逐句合成、按文字缓存，改一句只重配一句。下面的逐句上传只在你要用自己的录音时使用。'),
+        h('p', { className: 'rf-muted' }, '查看范围不会提交配音，也不产生费用。逐句合成、按文字缓存，改一句只重配一句；要用自己的录音时，用下面的「上传 WAV」补录本地文件。'),
         rows.length === 0
           ? h('p', { className: 'rf-muted' }, '还没有句子，先保存口播稿。')
           : plan.chapters.map((chapter) => h('div', { key: chapter.index, style: { marginBottom: 10 } },
@@ -2280,7 +2889,7 @@ window.__ModuleLoader__.load({
           }, '改稿与节奏')));
     }
 
-    function SentenceEditPanel({ api, episodeId, detail, plan, target, voice, resumeRun, onClose, onSwitchLine, onChanged, onDirtyChange }) {
+    function SentenceEditPanel({ api, episodeId, detail, plan, target, voice, resumeRun, sideChat, onClose, onSwitchLine, onChanged, onDirtyChange }) {
       const revision = detail.episode.revision;
       const [state, setState] = React.useState({ mode: 'loading', candidate: null, undo: null });
       const [form, setForm] = React.useState(null);
@@ -2315,6 +2924,16 @@ window.__ModuleLoader__.load({
       const beforeVideo = React.useRef(null);
       const afterVideo = React.useRef(null);
       const sequence = React.useRef(false);
+      // The assistant bridge is generic: the page publishes the sentence
+      // context, verifies a manually selected answer and receives it back.
+      const publishSelection = sideChat?.publishSelection;
+      const assistantAnswer = sideChat?.assistantAnswer;
+      const consumeAssistantAnswer = sideChat?.consumeAssistantAnswer;
+      const verifyAssistantAnswer = sideChat?.verifyAssistantAnswer;
+      const [localSeq, setLocalSeq] = React.useState(0);
+      const [suggestion, setSuggestion] = React.useState(null);
+      const handledAnswer = React.useRef('');
+      const positionShotRef = React.useRef(null);
 
       const handleError = (cause) => {
         setError(String((cause && cause.message) || cause || '操作失败。'));
@@ -2324,6 +2943,7 @@ window.__ModuleLoader__.load({
         setBusy('load');
         setError('');
         setNotice('');
+        setSuggestion(null);
         try {
           // Opening is read-only: the script's own line and the shot's stored
           // timing become a local draft. No candidate is staged until the
@@ -2391,6 +3011,7 @@ window.__ModuleLoader__.load({
       }, []);
 
       const update = (key, value) => {
+        setLocalSeq(current => current + 1);
         setError('');
         setNotice('');
         setClips({ before: '', after: '' });
@@ -2409,6 +3030,157 @@ window.__ModuleLoader__.load({
         setForm((current) => (current ? { ...current, [key]: value } : current));
       };
 
+      const suggestionCurrent = () => editSuggestionBinding({
+        episodeId,
+        revision: liveRevision,
+        lineId: target.lineId,
+        shotIndex: form && form.shotIndex,
+        localSeq,
+      });
+
+      const fillSuggestion = () => {
+        if (!suggestion) return;
+        const current = suggestionCurrent();
+        let answerLive = false;
+        try {
+          answerLive = typeof verifyAssistantAnswer === 'function'
+            ? verifyAssistantAnswer(suggestion.token) : false;
+        } catch {
+          answerLive = false;
+        }
+        const result = editSuggestionFill(suggestion, current, { answerLive, voicePending });
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+        // This is still only the local draft: the existing stage/preview/apply
+        // path is what can write a candidate.
+        update('text', result.text);
+        setSuggestion(null);
+        setError('');
+        setNotice('建议已填入编辑草稿，尚未暂存；请核对后用原有预览或暂存。');
+      };
+
+      const ignoreSuggestion = () => {
+        setSuggestion(null);
+        setNotice('已忽略这条建议；编辑草稿没有变化。');
+      };
+
+      // A manually selected assistant answer becomes a local suggestion only.
+      // It never replaces the text until the creator clicks to fill it.
+      React.useEffect(() => {
+        if (!assistantAnswer || typeof assistantAnswer.key !== 'string' || !assistantAnswer.key) return;
+        if (handledAnswer.current === assistantAnswer.key) return;
+        if (!form || state.mode !== 'ready') return;
+        handledAnswer.current = assistantAnswer.key;
+        if (voicePending) {
+          setError('这句已选了新 WAV；先暂存或取消这份配音，再使用侧栏回答建议。');
+          if (typeof consumeAssistantAnswer === 'function') consumeAssistantAnswer(assistantAnswer.key);
+          return;
+        }
+        const row = editFindRow(plan, target.lineId);
+        const original = String(row ? (row.raw ?? row.text) : '').trim();
+        const textError = editTextError(assistantAnswer.text);
+        if (textError) {
+          setError(`这条回答不能作为单句建议：${textError}`);
+          if (typeof consumeAssistantAnswer === 'function') consumeAssistantAnswer(assistantAnswer.key);
+          return;
+        }
+        if (original && assistantAnswer.text.trim() === original) {
+          setError('选中的回答和原句相同，没有可填入的改动。');
+          if (typeof consumeAssistantAnswer === 'function') consumeAssistantAnswer(assistantAnswer.key);
+          return;
+        }
+        // The answer is usable only for the request that was inserted before
+        // it. The shell returns the request's own binding, so the suggestion
+        // cannot be re-bound to a sentence/version/draft that moved since.
+        const liveSelection = editSelectionHandoff({
+          episodeId, revision: liveRevision, title: detail.episode.title, plan,
+          lineId: target.lineId, shotIndex: form.shotIndex, localSeq,
+        });
+        const request = assistantAnswer.request;
+        if (!request) {
+          setError('这条建议没有与“请助理改这句”的请求绑定；请重新从侧栏插入请求并选择新回答。');
+          if (typeof consumeAssistantAnswer === 'function') consumeAssistantAnswer(assistantAnswer.key);
+          return;
+        }
+        if (!liveSelection
+          || request.selectionKey !== liveSelection.key
+          || Number(request.sequence || 0) !== Number(liveSelection.sequence || 0)) {
+          setError('工作页的句子、镜头、版本或草稿已变化；这条回答对应的不是当前这句，不能填入。');
+          if (typeof consumeAssistantAnswer === 'function') consumeAssistantAnswer(assistantAnswer.key);
+          return;
+        }
+        const requestBinding = request.binding
+          ? editSuggestionBinding({
+            episodeId: request.binding.episodeId,
+            revision: request.binding.revision,
+            lineId: request.binding.lineId,
+            shotIndex: request.binding.shotIndex,
+            localSeq: request.binding.localSeq,
+          })
+          : null;
+        if (!requestBinding) {
+          setError('这条回答没有记录请求时的句段、版本和草稿序号；请重新插入请求后再选。');
+          if (typeof consumeAssistantAnswer === 'function') consumeAssistantAnswer(assistantAnswer.key);
+          return;
+        }
+        const bindingProblem = editSuggestionProblem(requestBinding, liveSelection.binding);
+        if (bindingProblem) {
+          setError(`这条回答绑定的是另一处改稿：${bindingProblem}`);
+          if (typeof consumeAssistantAnswer === 'function') consumeAssistantAnswer(assistantAnswer.key);
+          return;
+        }
+        setSuggestion({
+          key: assistantAnswer.key,
+          text: assistantAnswer.text.trim(),
+          original,
+          token: assistantAnswer.token,
+          binding: requestBinding,
+        });
+        setError('');
+        setNotice('已收到侧栏回答里的选中片段；对照原句后，再决定是否填入编辑草稿。');
+        if (typeof consumeAssistantAnswer === 'function') consumeAssistantAnswer(assistantAnswer.key);
+      }, [assistantAnswer, form, state.mode, episodeId, liveRevision, target.lineId, localSeq, plan, voicePending, consumeAssistantAnswer]);
+
+      // Publish the current sentence context beside the assistant. The shell
+      // renders it and inserts the request; this page owns the words.
+      React.useEffect(() => {
+        if (typeof publishSelection !== 'function') return undefined;
+        if (!form || state.mode !== 'ready') {
+          publishSelection(null);
+          return undefined;
+        }
+        publishSelection(editSelectionHandoff({
+          episodeId,
+          revision: liveRevision,
+          title: detail.episode.title,
+          plan,
+          lineId: target.lineId,
+          shotIndex: form.shotIndex,
+          localSeq,
+        }));
+        return () => publishSelection(null);
+      }, [publishSelection, episodeId, liveRevision, detail.episode.title, plan, target.lineId,
+        form && form.shotIndex, localSeq, state.mode]);
+
+      // Remember only enough to offer "回到上次编辑" on the same episode and
+      // revision. The same effect runs after an apply so the stored revision
+      // follows the applied result instead of pointing at a stale version.
+      const positionShot = form ? editShotValue(form.shotIndex) : undefined;
+      React.useEffect(() => {
+        if (positionShot !== undefined) positionShotRef.current = positionShot;
+      }, [positionShot]);
+      React.useEffect(() => {
+        if (!episodeId || !target || !target.lineId) return;
+        if (!['ready', 'applied', 'empty'].includes(state.mode)) return;
+        editPositionRemember(editPositionStorage(), episodeId, {
+          revision: liveRevision,
+          lineId: target.lineId,
+          shotIndex: positionShotRef.current,
+        });
+      }, [episodeId, target && target.lineId, liveRevision, state.mode, positionShot]);
+
       const chooseVoice = async (event) => {
         const file = event.target.files && event.target.files[0];
         event.target.value = '';
@@ -2416,6 +3188,7 @@ window.__ModuleLoader__.load({
         const problem = editFileError(file);
         if (problem) { setError(problem); return; }
         setError('');
+        setSuggestion(null);
         try {
           const data = toBase64(await file.arrayBuffer());
           if (!alive.current) return;
@@ -2438,6 +3211,7 @@ window.__ModuleLoader__.load({
         }
         const validation = editValidate(form, { plan, lineId: target.lineId });
         if (!validation.ok) { setError('先处理标红的问题，再暂存。'); return null; }
+        setSuggestion(null);
         const textChanged = previous
           ? String(form.text ?? '').trim() !== String((previous.after && previous.after.text) ?? '').trim()
           : true;
@@ -2452,6 +3226,8 @@ window.__ModuleLoader__.load({
           });
           if (voiceDraft) payload.voiceData = voiceDraft.data;
           const result = await api('stageEdit', payload);
+          // A new candidate replaces whatever preview intent the old one had.
+          editPreviewReattachClear(editPreviewReattachStorage());
           if (!alive.current) return null;
           const staged = result.candidate;
           const timing = editTimingFor(plan, target.lineId, staged.shotIndex, staged);
@@ -2509,11 +3285,18 @@ window.__ModuleLoader__.load({
         setNotice('');
         try {
           const run = await api('previewEdit', { id: episodeId, expectedRevision: revision, candidateId: current.id });
+          // Record the intent even when this component unmounted while the
+          // request was in flight: the page that replaced it reads the marker
+          // when it loads, then polls this same pack-side run.
+          editPreviewReattachWrite(editPreviewReattachStorage(), editPreviewReattachRecord({
+            episodeId, revision, candidate: current, runId: run && run.id,
+          }));
           if (!alive.current) return;
           setEditRun({ ...run, candidateId: current.id });
           setClips({ before: '', after: '' });
           setNotice('本地预览正在生成；只在本机运行，不产生费用。');
         } catch (cause) {
+          editPreviewReattachClear(editPreviewReattachStorage());
           handleError(cause);
         } finally {
           if (alive.current) setBusy('');
@@ -2537,6 +3320,7 @@ window.__ModuleLoader__.load({
               if (!alive.current) return;
               const nextCandidate = (data && data.candidate) || null;
               if (!nextCandidate || !nextCandidate.preview || nextCandidate.id !== editRun.candidateId) {
+                editPreviewReattachClear(editPreviewReattachStorage());
                 setError('预览完成时候选已更新，这份预览不能用于采纳；请重新预览。');
                 return;
               }
@@ -2562,9 +3346,11 @@ window.__ModuleLoader__.load({
               }
             } else if (next.status === 'failed') {
               stopped = true;
+              editPreviewReattachClear(editPreviewReattachStorage());
               setError(next.error || '本地预览失败，请查看任务日志。');
             } else if (next.status === 'cancelled') {
               stopped = true;
+              editPreviewReattachClear(editPreviewReattachStorage());
               setNotice('已取消本地预览。');
             }
           } catch (cause) {
@@ -2575,6 +3361,25 @@ window.__ModuleLoader__.load({
         }, 1500);
         return () => { stopped = true; clearInterval(timer); };
       }, [editRun, api, episodeId, plan, target.lineId]);
+
+      // Both clips are now on screen, so the "return to this preview after a
+      // remount" intent is fulfilled. Keep it briefly past commit: a remount
+      // during the next paint must still reopen the panel, while a later visit
+      // cannot mistake this preview for new intent. The timer is cancelled on
+      // unmount, so the remounted page still finds the marker.
+      React.useEffect(() => {
+        if (!clips.before || !clips.after) return undefined;
+        if (typeof window === 'undefined' || typeof window.setTimeout !== 'function') {
+          editPreviewReattachClear(editPreviewReattachStorage());
+          return undefined;
+        }
+        const timer = window.setTimeout(() => {
+          editPreviewReattachClear(editPreviewReattachStorage());
+        }, EDIT_PREVIEW_REATTACH_ACK_MS);
+        return () => {
+          if (typeof window.clearTimeout === 'function') window.clearTimeout(timer);
+        };
+      }, [clips.before, clips.after]);
 
       React.useEffect(() => {
         const dirty = Boolean((form && editFormDirty(form, state.candidate, baseline)) || voicePending);
@@ -2607,11 +3412,13 @@ window.__ModuleLoader__.load({
         if (!current) return;
         const dirty = Boolean(editFormDirty(form, current, baseline) || voicePending);
         if (!editCanApply(current, revision, { dirty, busy: Boolean(busy), runningPreview: editRunActive(editRun) })) return;
+        setSuggestion(null);
         setBusy('apply');
         setError('');
         setNotice('');
         try {
           const result = await api('applyEdit', { id: episodeId, expectedRevision: revision, candidateId: current.id });
+          editPreviewReattachClear(editPreviewReattachStorage());
           if (!alive.current) return;
           // The response is the commit receipt. Bind its revision and undo
           // before asking the page to reload: the old snapshot is not a valid
@@ -2685,10 +3492,12 @@ window.__ModuleLoader__.load({
           setError('撤回已失效：这一期在采纳后又有修改。');
           return;
         }
+        setSuggestion(null);
         setBusy('undo');
         setError('');
         try {
           const result = await api('undoEdit', { id: episodeId, expectedRevision: liveRevision, undoId: targetUndo.id });
+          editPreviewReattachClear(editPreviewReattachStorage());
           if (!alive.current) return;
           const undoneRevision = Number(result && result.episode && result.episode.revision);
           if (Number.isFinite(undoneRevision)) noteRevision(undoneRevision);
@@ -2726,11 +3535,13 @@ window.__ModuleLoader__.load({
       const discardNow = async () => {
         const current = state.candidate;
         if (!current) return;
+        setSuggestion(null);
         setBusy('discard');
         setConfirm(null);
         setError('');
         try {
           await api('discardEdit', { id: episodeId, expectedRevision: revision, candidateId: current.id });
+          editPreviewReattachClear(editPreviewReattachStorage());
           if (!alive.current) return;
           setState({ mode: 'empty', candidate: null, undo: state.undo });
           setForm(null);
@@ -2758,6 +3569,7 @@ window.__ModuleLoader__.load({
         setError('');
         try {
           await api('discardEdit', { id: episodeId, expectedRevision: revision, candidateId: other.id });
+          editPreviewReattachClear(editPreviewReattachStorage());
           if (!alive.current) return;
           setState({ mode: 'empty', candidate: null, undo: state.undo });
           setForm(null);
@@ -2840,6 +3652,8 @@ window.__ModuleLoader__.load({
 
       const refreshStale = async () => {
         if (busy) return;
+        editPreviewReattachClear(editPreviewReattachStorage());
+        setSuggestion(null);
         setBusy('refresh');
         setError('');
         setNotice('');
@@ -2910,6 +3724,10 @@ window.__ModuleLoader__.load({
       const stagedVoice = Boolean(candidate && candidate.impact && candidate.impact.voice === 'replaced');
       const row = editFindRow(plan, target.lineId);
       const originalText = String((row && (row.raw ?? row.text)) ?? '');
+      const suggestionProblem = suggestion
+        ? editSuggestionProblem(suggestion.binding, suggestionCurrent()) : '';
+      const suggestionReplacesDraft = Boolean(suggestion && form
+        && String(form.text ?? '').trim() !== originalText.trim());
       const textChanged = Boolean(form && String(form.text ?? '').trim() !== originalText.trim());
       const textChangedSinceStage = Boolean(candidate && form
         && String(form.text ?? '').trim() !== String((candidate.after && candidate.after.text) ?? '').trim());
@@ -2919,10 +3737,17 @@ window.__ModuleLoader__.load({
       const shots = form ? editShotsForLine(plan, target.lineId) : [];
       const selectedShot = editShot(plan, editShotValue(form && form.shotIndex));
       const fixed = editShotFixed(plan, editShotValue(form && form.shotIndex));
-      const diff = candidate ? editTextDiff(candidate.before && candidate.before.text, candidate.after && candidate.after.text) : null;
+      const diffSides = candidate
+        ? editDiffSides(candidate.before && candidate.before.text, candidate.after && candidate.after.text)
+        : null;
+      const diff = diffSides ? diffSides.diff : null;
       const fieldChanges = candidate ? editFieldChanges(candidate, {
         hasNumber: editShotHasNumber(editShot(plan, candidate.shotIndex)),
       }) : [];
+      const changeSummary = candidate ? editChangeSummary(candidate, diff, fieldChanges) : '';
+      const revisionStatus = candidate ? editRevisionStatus(candidate, revision) : null;
+      const voiceOnlyChange = Boolean(candidate && diff && diff.same
+        && !fieldChanges.length && candidate.impact && candidate.impact.voice === 'replaced');
       const nextStep = state.mode === 'applied'
         ? '下一步：如这句缺配音或换了文字，可自行补录，云端配音费用待确认；补录后再出片。'
         : !candidate
@@ -3016,6 +3841,28 @@ window.__ModuleLoader__.load({
 
       const formBlock = form
         ? h('div', { className: 'rf-edit-col', 'data-edit-form': 'true' },
+          suggestion
+            ? h('div', { className: 'rf-edit-block rf-edit-suggestion', 'data-edit-suggestion': 'true' },
+              h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+                h('b', null, '侧栏选中的改稿建议'),
+                h(Chip, { tone: suggestionProblem ? 'red' : 'blue' }, suggestionProblem ? '已失效' : '待填入')),
+              h('p', null, h('b', null, '原句：'), originalText),
+              h('p', { 'data-edit-suggestion-text': 'true' }, h('b', null, '建议：'), suggestion.text),
+              h('p', { className: 'rf-edit-suggestion-source' },
+                `来自侧栏最后一条完成回答 · ${editLineLabel(plan, target.lineId)} · 稿件 r${suggestion.binding.revision}`),
+              suggestionProblem
+                ? h('p', { className: 'rf-edit-warn' }, suggestionProblem)
+                : h('p', { className: 'rf-muted' }, '填入只改本地草稿，不会自动暂存或采纳；填入时会再次核对侧栏回答。'),
+              suggestionReplacesDraft && !suggestionProblem
+                ? h('p', { className: 'rf-edit-warn' }, '填入会替换编辑框里现在的文字；原句仍保留在上面的「原句」一行。')
+                : null,
+              h('div', { className: 'rf-actions' },
+                h('button', {
+                  className: 'rf-button', type: 'button', 'data-edit-suggestion-fill': 'true',
+                  disabled: Boolean(busy) || Boolean(suggestionProblem), onClick: fillSuggestion,
+                }, '填入编辑草稿'),
+                h('button', { className: 'rf-button', type: 'button', onClick: ignoreSuggestion }, '不用这条')))
+            : null,
           h('div', { className: 'rf-edit-block' },
             h('b', null, '1 · 改这一句的文字'),
             h('p', { className: 'rf-muted' }, '只改这一句；不带 [编号]，不换行，其他句子和事实变量保持原样。'),
@@ -3134,27 +3981,33 @@ window.__ModuleLoader__.load({
             : null)
         : null;
 
+      const diffLine = (parts, tag, prefix) => (parts || []).map((part, index) => (
+        part.changed
+          ? h(tag, { key: `${prefix}${index}` }, part.text)
+          : h('span', { key: `${prefix}${index}` }, part.text)
+      ));
+
       const changeBlock = candidate
         ? h('div', { className: 'rf-edit-col', 'data-edit-change': 'true' },
           h('div', { className: 'rf-edit-block' },
             h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
-              h('b', null, '前后变化'),
-              h('span', { className: 'rf-muted' }, `r${candidate.baseRevision} → r${revision}`)),
+              h('b', null, voiceOnlyChange ? '前后变化（只换配音）' : '前后变化'),
+              revisionStatus
+                ? h('span', {
+                  className: 'rf-muted', 'data-edit-revision-status': revisionStatus.key,
+                }, revisionStatus.label)
+                : null),
             dirty ? h('p', { className: 'rf-edit-warn' }, '有未暂存的输入；下面显示的是已暂存版本，点「只暂存」或「预览」后更新。') : null,
             h('div', { className: 'rf-edit-diff', 'data-edit-diff': 'true' },
-              h('p', null, h('b', null, '改前：'), diff && diff.same
-                ? (candidate.before && candidate.before.text)
-                : [
-                  h('span', { key: 'p' }, diff ? diff.prefix : ''),
-                  diff && diff.removed ? h('del', { key: 'r' }, diff.removed) : null,
-                  diff && diff.added ? h('ins', { key: 'a' }, diff.added) : null,
-                  h('span', { key: 's' }, diff ? diff.suffix : ''),
-                ]),
-              h('p', null, h('b', null, '改后：'), candidate.after && candidate.after.text)),
+              h('p', { 'data-edit-diff-before': 'true' },
+                h('b', null, '改前：'), diffLine(diffSides && diffSides.before, 'del', 'b')),
+              h('p', { 'data-edit-diff-after': 'true' },
+                h('b', null, '改后：'), diffLine(diffSides && diffSides.after, 'ins', 'a'))),
+            h('p', { className: 'rf-muted', 'data-edit-change-summary': 'true' }, changeSummary),
             fieldChanges.length
               ? h('ul', { className: 'rf-edit-list' }, fieldChanges.map((row) => h('li', { key: row.key },
                 h('b', null, row.label), h('span', null, `${row.before} → ${row.after}`))))
-              : h('p', { className: 'rf-muted' }, '文字、镜头入点和数字设置与改前相同。'),
+              : null,
             h('ul', { className: 'rf-edit-list', 'data-edit-impact': 'true' },
               editImpactRows(candidate.impact).map((row) => h('li', { key: row.key },
                 h('b', null, row.label),
@@ -3353,6 +4206,9 @@ window.__ModuleLoader__.load({
       const [semanticError, setSemanticError] = React.useState('');
       const semanticBusy = semanticMode !== '';
       const [voiceAccount, setVoiceAccount] = React.useState(null);
+      const [voiceConsent, setVoiceConsent] = React.useState(null);
+      const [voiceConsentBusy, setVoiceConsentBusy] = React.useState(false);
+      const [voiceConsentError, setVoiceConsentError] = React.useState('');
       const [advanced, setAdvanced] = React.useState(false);
       const [recordingEnv, setRecordingEnv] = React.useState(null);
       // A sentence edit is a page-level focus: it stays visible in simple mode
@@ -3365,6 +4221,9 @@ window.__ModuleLoader__.load({
       const resumedRunIds = React.useRef(new Set());
       const [editDirty, setEditDirty] = React.useState(false);
       const [editSwitch, setEditSwitch] = React.useState(null);
+      // A same-episode position is offered only while the revision still
+      // matches; a changed version never jumps the creator into stale text.
+      const [resumeView, setResumeView] = React.useState(null);
       // The manual question/model/video picker stays folded until asked for: it
       // must not push the writing editor off the first screen.
       const [footageOpen, setFootageOpen] = React.useState(false);
@@ -3410,6 +4269,8 @@ window.__ModuleLoader__.load({
         setMedia(null);
         setVoice(null);
         setRun(null);
+        setVoiceConsent(null);
+        setVoiceConsentError('');
         setVideo(null);
         setPreviewImage(null);
         setChapter('h1');
@@ -3435,30 +4296,70 @@ window.__ModuleLoader__.load({
         return () => { alive = false; };
       }, [episodeId, load]);
 
-      // Reopen the sentence editor when this episode still has an active
-      // edit-preview (for example after the host remounted during a long
-      // render). Only the episode's own run and the current candidate at the
-      // current revision qualify; this never starts a preview and never
-      // replaces an editor the creator is already using.
+      // The stored position only names the episode, revision and sentence/shot;
+      // it never stores text or an account. Offering it is read-only.
+      React.useEffect(() => {
+        if (!episodeId || !detail || !plan || detail.episode.id !== episodeId || editTarget) {
+          setResumeView(null);
+          return;
+        }
+        const position = editPositionFor(editPositionStorage(), episodeId);
+        setResumeView(editPositionView(position, {
+          episodeId, revision: detail.episode.revision, plan,
+        }));
+      }, [episodeId, detail, plan, editTarget]);
+
+      // A preview is a page-level intent, not just panel state: the host can
+      // remount the page while the pack keeps rendering. Reopen only the
+      // preview the creator explicitly started for this episode, and only while
+      // its candidate/revision is still current. A finished run qualifies too,
+      // so a remount after completion still loads its stored clips instead of
+      // falling back to the "未采纳" summary. Manual close and episode switch
+      // clear that marker in their handlers, so history alone never expands.
       React.useEffect(() => {
         if (!episodeId || !detail || !detail.episode || detail.episode.id !== episodeId) return undefined;
         if (editTarget) return undefined;
         let alive = true;
+        const storage = editPreviewReattachStorage();
+        const record = editPreviewReattachRead(storage);
         Promise.all([
           api('listRuns', { id: episodeId }).catch(() => []),
           api('editState', { id: episodeId }).catch(() => null),
         ]).then(([runs, state]) => {
           if (!alive) return;
+          const revision = detail.episode.revision;
           const found = editResumeFor({ runs, state, episodeId, revision: detail.episode.revision });
-          const runId = found && found.run && found.run.id;
-          if (!runId) return;
-          // Remember the run even if the creator closed the panel on purpose:
-          // "继续改稿" can then reattach it without reopening unasked.
-          setEditResume({ episodeId, run: found.run });
-          if (resumedRunIds.current.has(runId)) return;
-          resumedRunIds.current.add(runId);
-          setEditTarget({ lineId: found.candidate.lineId, shotIndex: found.candidate.shotIndex ?? null });
-          setNotice('检测到这句的本地预览仍在生成，已回到改稿面板；可以继续等待或取消。');
+          const reattach = editPreviewReattachFor({
+            record, found, state, runs, episodeId, revision,
+          });
+          if (reattach) {
+            setEditResume(reattach.run ? { episodeId, run: reattach.run } : null);
+            if (reattach.run) resumedRunIds.current.add(reattach.run.id);
+            setEditTarget({ lineId: reattach.lineId, shotIndex: reattach.shotIndex ?? null });
+            setNotice(reattach.run
+              ? '检测到这句的本地预览仍在生成，已回到改稿面板；可以继续等待或取消。'
+              : '已回到这句的改稿面板；上次本地预览已完成，正在载入前后片段，不需要重新渲染。');
+            return;
+          }
+          // Drop a marker that can no longer describe the current candidate:
+          // another candidate was staged, the revision moved on, or the run
+          // failed/cancelled. An ordinary staged edit has no marker at all.
+          if (record && record.episodeId === episodeId) {
+            const candidate = state && state.candidate;
+            const current = candidate && candidate.id === record.candidateId
+              && Number(candidate.baseRevision) === Number(revision)
+              && record.baseRevision === Number(revision);
+            if (!current) {
+              editPreviewReattachClear(storage);
+            } else {
+              const recorded = record.runId
+                ? (runs || []).find((item) => item && item.id === record.runId) : null;
+              const dead = recorded && ['failed', 'cancelled'].includes(recorded.status);
+              if (dead || (!candidate.preview && (!recorded || !editRunActive(recorded)))) {
+                editPreviewReattachClear(storage);
+              }
+            }
+          }
         }).catch(() => {});
         return () => { alive = false; };
       }, [api, episodeId, detail, editTarget]);
@@ -3815,24 +4716,70 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const generateVoice = async () => {
+      const generateVoice = async (quote) => {
         setError('');
         setNotice('');
         try {
-          setRun(await api('startVoiceover', { id: episodeId }));
+          setRun(await api('startVoiceover', {
+            id: episodeId,
+            quoteId: quote.id,
+            expectedRevision: quote.project.revision,
+          }));
+        } catch (cause) {
+          setError(cause.message);
+          throw cause;
+        }
+      };
+
+      const startContinueProduction = async (quote) => {
+        setError('');
+        setNotice('');
+        setVideo(null);
+        setRun(await api('continueProduction', {
+          id: episodeId,
+          ...(quote ? { quoteId: quote.id, expectedRevision: quote.project.revision } : {}),
+        }));
+      };
+
+      /**
+       * Complete voice is local and needs no confirmation. A missing sentence
+       * first shows the exact range, route, replacements and unknown cost;
+       * nothing is sent until the creator clicks agree.
+       */
+      const continueProduction = async () => {
+        if (voice && voice.complete) {
+          try {
+            await startContinueProduction(null);
+          } catch (cause) {
+            setError(cause.message);
+          }
+          return;
+        }
+        setError('');
+        setNotice('');
+        try {
+          const result = await api('voiceQuote', { id: episodeId, action: 'fill' });
+          if (!result || !result.needed) {
+            await startContinueProduction(null);
+            return;
+          }
+          setVoiceConsentError('');
+          setVoiceConsent(result.quote);
         } catch (cause) {
           setError(cause.message);
         }
       };
 
-      const continueProduction = async () => {
-        setError('');
-        setNotice('');
-        setVideo(null);
+      const confirmVoiceConsent = async () => {
+        setVoiceConsentBusy(true);
+        setVoiceConsentError('');
         try {
-          setRun(await api('continueProduction', { id: episodeId }));
+          await startContinueProduction(voiceConsent);
+          setVoiceConsent(null);
         } catch (cause) {
-          setError(cause.message);
+          setVoiceConsentError(cause.message);
+        } finally {
+          setVoiceConsentBusy(false);
         }
       };
 
@@ -3916,6 +4863,9 @@ window.__ModuleLoader__.load({
       // the panel offers to continue it or discard it explicitly.
       const openEditLine = (lineId, shotIndex = null) => {
         if (!lineId) return;
+        // A deliberate move to another sentence retires the previous preview
+        // intent; it must not expand again after a later remount.
+        editPreviewReattachClear(editPreviewReattachStorage());
         const nextShot = shotIndex === null || shotIndex === undefined ? null : Number(shotIndex);
         if (editTarget && editDirty
           && (editTarget.lineId !== lineId || editTarget.shotIndex !== nextShot)) {
@@ -3928,6 +4878,7 @@ window.__ModuleLoader__.load({
       const requestEpisodeChange = (id) => {
         if (!id || id === episodeId) return;
         if (editTarget && editDirty) { setEditSwitch({ kind: 'episode', id }); return; }
+        editPreviewReattachClear(editPreviewReattachStorage());
         setEditTarget(null);
         setEditDirty(false);
         setEpisodeId(id);
@@ -3936,6 +4887,7 @@ window.__ModuleLoader__.load({
 
       const requestEpisodesPage = () => {
         if (editTarget && editDirty) { setEditSwitch({ kind: 'page' }); return; }
+        editPreviewReattachClear(editPreviewReattachStorage());
         setEditTarget(null);
         setEditDirty(false);
         if (props.openPackMenu) props.openPackMenu('episodes');
@@ -3943,9 +4895,15 @@ window.__ModuleLoader__.load({
 
       const markEditDirty = React.useCallback((value) => { setEditDirty(Boolean(value)); }, []);
 
+      const dismissResume = () => {
+        editPositionForget(editPositionStorage(), episodeId);
+        setResumeView(null);
+      };
+
       const confirmEditSwitch = () => {
         const pending = editSwitch;
         if (!pending) return;
+        editPreviewReattachClear(editPreviewReattachStorage());
         setEditSwitch(null);
         setEditTarget(null);
         setEditDirty(false);
@@ -4125,9 +5083,15 @@ window.__ModuleLoader__.load({
       else if (storyboardPending) primary = { label: '确认分镜提案', action: () => setStage('storyboard') };
       else if (!hasStoryboard) primary = { label: '开始制作', action: startMaking };
       else if (unresolvedNumbers > 0) primary = { label: `补 ${unresolvedNumbers} 个数字来源`, action: () => { setAdvanced(true); setStage('evidence'); } };
-      else if (!voice || !voice.complete) primary = voiceAccount && !voiceAccount.authenticated
-        ? { label: '登录 LWB 后配音', action: () => setStage('voice') }
-        : { label: '生成配音并出片', action: continueProduction };
+      else if (!voice || !voice.complete) primary = voiceAccount && voiceAccount.authenticated
+        ? { label: '生成配音并出片', action: continueProduction }
+        : {
+          label: '查看补配范围',
+          // Without an account this opens the same read-only quote card the
+          // voice page uses (cancel leaves everything untouched). While the
+          // episode is still loading, go to the page first.
+          action: () => { if (voice) void continueProduction(); else setStage('voice'); },
+        };
       else if (!(lastProduce && lastProduce.pass) && !(detail.delivery && detail.delivery.pass)) primary = { label: '出片', action: produce };
       const tab = (id) => {
         if (id === 'script') return h(ScriptTab, {
@@ -4195,8 +5159,13 @@ window.__ModuleLoader__.load({
               api('voiceAccount').then(setVoiceAccount).catch(() => {});
             },
             account: voiceAccount,
+            onQuote: (action) => api('voiceQuote', { id: episodeId, action }),
             onGenerate: generateVoice,
-            onSmoke: () => api('testVoice', { id: episodeId }),
+            onSmoke: (quote) => api('testVoice', {
+              id: episodeId,
+              quoteId: quote.id,
+              expectedRevision: quote.project.revision,
+            }),
             run,
             onCancel: cancelRun,
           });
@@ -4251,12 +5220,44 @@ window.__ModuleLoader__.load({
             h('button', { className: 'rf-button', type: 'button', onClick: () => setShowMeta((value) => !value) }, '设置'))),
         error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
         notice ? h('p', { className: 'rf-notice' }, notice) : null,
+        voiceConsent
+          ? h(VoiceConsentCard, {
+            quote: voiceConsent,
+            busy: voiceConsentBusy,
+            error: voiceConsentError,
+            onConfirm: () => void confirmVoiceConsent(),
+            onCancel: () => { setVoiceConsent(null); setVoiceConsentError(''); },
+          })
+          : null,
         editSwitch
           ? h('div', { className: 'rf-card rf-edit-confirm', 'data-edit-switch': editSwitch.kind },
             h('p', null, '改稿面板里还有没暂存的输入。离开会丢掉这些输入；已经暂存的候选和已采纳内容会保留。'),
             h('div', { className: 'rf-actions' },
               h('button', { className: 'rf-button', type: 'button', onClick: () => setEditSwitch(null) }, '继续编辑'),
               h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', onClick: confirmEditSwitch }, '放弃未暂存改动并离开')))
+          : null,
+        !editTarget && resumeView && !editSummary.candidate
+          ? h('div', {
+            className: 'rf-card rf-edit-summary', 'data-edit-resume': resumeView.canResume ? 'ready' : 'stale',
+          },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('div', { style: { minWidth: 0 } },
+              h('h3', null, '回到上次编辑'),
+              h('p', { className: 'rf-muted' }, resumeView.canResume
+                ? `上次停在 ${resumeView.label}（r${detail.episode.revision}）。`
+                : resumeView.hint)),
+            h('div', { className: 'rf-actions' },
+              resumeView.canResume
+                ? h('button', {
+                  className: 'rf-button', type: 'button', 'data-primary': 'true', 'data-edit-resume-go': 'true',
+                  disabled: busy,
+                  onClick: () => openEditLine(resumeView.lineId, resumeView.shotIndex),
+                }, '回到上次编辑')
+                : null,
+              h('button', {
+                className: 'rf-button', type: 'button', 'data-edit-resume-ignore': 'true',
+                onClick: dismissResume,
+              }, '忽略'))))
           : null,
         editTarget
           ? h(SentenceEditPanel, {
@@ -4268,7 +5269,15 @@ window.__ModuleLoader__.load({
             target: editTarget,
             voice,
             resumeRun: editResume && editResume.episodeId === episodeId ? editResume.run : null,
-            onClose: () => { setEditTarget(null); setEditDirty(false); void loadEditSummary(); },
+            sideChat: props.sideChat,
+            onClose: () => {
+              // Closing the editor is a deliberate dismissal; the next mount
+              // must not reopen this preview on its own.
+              editPreviewReattachClear(editPreviewReattachStorage());
+              setEditTarget(null);
+              setEditDirty(false);
+              void loadEditSummary();
+            },
             onSwitchLine: (lineId, shotIndex) => openEditLine(lineId, shotIndex),
             onChanged: refreshAfterEdit,
             onDirtyChange: markEditDirty,

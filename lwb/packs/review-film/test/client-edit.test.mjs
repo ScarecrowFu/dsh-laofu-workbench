@@ -671,8 +671,21 @@ test('unstaged drafts and staged candidates survive the right transitions', () =
   assert.match(source, /已经暂存的候选和已采纳内容会保留/u)
   assert.match(source, /editFormDirty\(form, state\.candidate, baseline\)/u,
     'draft and candidate dirtiness share one guard')
-  assert.doesNotMatch(source, /localStorage|sessionStorage|indexedDB/u,
-    'cross-episode state is not kept in browser storage')
+  // The editor has exactly two scoped browser stores: the position the product
+  // asks for and a short-lived preview reattach marker. Both keep ids and a
+  // revision; neither stores text, WAV data or a path.
+  assert.match(source, /EDIT_POSITION_STORAGE_KEY = 'lwb\.review-film\.edit-position\.v1'/u)
+  assert.equal((source.match(/localStorage/gu) || []).length, 1,
+    'the editor reaches browser storage only through the scoped position helper')
+  assert.match(source, /EDIT_PREVIEW_REATTACH_KEY = 'lwb\.review-film\.edit-preview-reattach\.v1'/u)
+  assert.equal((source.match(/sessionStorage/gu) || []).length, 1,
+    'the preview marker is the only session storage and stays behind its helper')
+  assert.doesNotMatch(source, /indexedDB/u)
+  assert.match(source, /registry\.byEpisode\[episodeId\] = \{ revision, lineId, shotIndex \}/u)
+  assert.doesNotMatch(source, /byEpisode\[episodeId\] = \{[^}]*(scriptText|voiceData|text)/u,
+    'draft text and WAV data never enter position storage')
+  assert.doesNotMatch(source, /candidateId,[^}]*\b(text|voiceData|path)\b/u,
+    'the reattach marker never writes the sentence, WAV or a path')
 })
 
 test('the panel states the local-preview cost and the missing-voice rules', () => {
