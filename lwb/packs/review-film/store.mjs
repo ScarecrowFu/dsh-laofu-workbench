@@ -809,6 +809,17 @@ export default class ReviewFilmStore {
     return join(this.root, 'edit-previews', id, runId)
   }
 
+  /**
+   * One isolated, cleanable cache per episode for the renderer's reusable
+   * before clip. It lives outside both the project and the per-run preview
+   * directory: staging a replacement candidate keeps it, while discard, undo,
+   * apply and stale-candidate recovery remove it with the candidate artifacts.
+   */
+  editPreviewCacheDir(id) {
+    if (!EPISODE_ID.test(String(id ?? ''))) throw new ReviewFilmStoreError('剧集标识无效。', 'INVALID_ID')
+    return join(this.root, 'edit-preview-cache', id)
+  }
+
   #previewRoot(id) {
     return join(this.root, 'edit-previews', id)
   }
@@ -1368,6 +1379,7 @@ export default class ReviewFilmStore {
     await rm(editStateFile(dir), { force: true })
     await rm(previewSidecarFile(dir), { force: true })
     await rm(this.#previewRoot(id), { recursive: true, force: true })
+    await rm(this.editPreviewCacheDir(id), { recursive: true, force: true })
     await this.#pruneCandidateFiles(dir, null)
   }
 

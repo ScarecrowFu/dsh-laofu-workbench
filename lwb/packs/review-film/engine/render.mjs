@@ -18,6 +18,10 @@ import { runCommand, hyperframes } from './scene-compiler.mjs'
 const execFileAsync = promisify(execFile)
 const PACK_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SR = 48_000
+/** Preview renders and their frame ranges share the final film's 30 fps. */
+export const PREVIEW_FPS = 30
+/** A range must save at least half the chapter to be worth its own render. */
+export const PREVIEW_RANGE_RATIO = 0.5
 
 export class RenderError extends Error {
   constructor(message, code = 'RENDER') {
@@ -388,28 +392,164 @@ export async function fitMasterFrames({
   return { path: dest, fitted: true, cached: false }
 }
 
+/**
+ * Validate a chapter-local frame range. Ranges are half-open `[start, end)`,
+ * so the output frame count is exactly `end - start`. Preview rendering fails
+ * loudly on a bad or out-of-bounds range instead of letting ffmpeg pad it.
+ */
+export function validateChapterFrameRange(range, chapterFrames) {
+  if (range === undefined || range === null) return null
+  const total = Math.round(Number(chapterFrames))
+  const startFrame = Number(range.startFrame)
+  const endFrame = Number(range.endFrame)
+  if (!(total > 0)) throw new RenderError(`章节帧数无效：${chapterFrames}。`, 'RENDER_RANGE')
+  if (!Number.isInteger(startFrame) || !Number.isInteger(endFrame)) {
+    throw new RenderError(`预览帧范围需要整数帧，当前 ${range.startFrame}–${range.endFrame}。`, 'RENDER_RANGE')
+  }
+  if (startFrame < 0 || endFrame <= startFrame) {
+    throw new RenderError(`预览帧范围无效：${startFrame}–${endFrame}，起点必须非负且终点大于起点。`, 'RENDER_RANGE')
+  }
+  if (endFrame > total) {
+    throw new RenderError(`预览帧范围 ${startFrame}–${endFrame} 越界：本章只有 ${total} 帧。`, 'RENDER_RANGE')
+  }
+  return { startFrame, endFrame, frames: endFrame - startFrame }
+}
+
+/**
+ * Decide whether a preview window is worth rendering as a range.
+ *
+ * `chapterStartFrame` and the window are absolute timeline frames. The result
+ * is chapter-local so it can be passed to HyperFrames for that chapter's film.
+ * Returns null when the window covers more than half the chapter: a full
+ * master then costs little more and can be reused by the other preview side.
+ */
+export function previewRangeFor({
+  chapterFrames, chapterStartFrame = 0, windowStartFrame, windowEndFrame,
+}) {
+  const total = Math.round(Number(chapterFrames))
+  const chapterStart = Math.round(Number(chapterStartFrame))
+  const windowStart = Number(windowStartFrame)
+  const windowEnd = Number(windowEndFrame)
+  if (!(total > 0) || !Number.isFinite(chapterStart) || chapterStart < 0) {
+    throw new RenderError('章节帧范围无效，无法规划预览窗口。', 'RENDER_RANGE')
+  }
+  if (!Number.isFinite(windowStart) || !Number.isFinite(windowEnd)) {
+    throw new RenderError(`预览窗口 ${windowStartFrame}–${windowEndFrame} 不是有效帧范围。`, 'RENDER_RANGE')
+  }
+  const start = Math.max(Math.round(windowStart), chapterStart)
+  const end = Math.min(Math.round(windowEnd), chapterStart + total)
+  if (!(end > start)) {
+    throw new RenderError(
+      `预览窗口 ${windowStartFrame}–${windowEndFrame} 与章节 ${chapterStart}–${chapterStart + total} 没有交集。`,
+      'RENDER_RANGE',
+    )
+  }
+  const frames = end - start
+  if (frames > total * PREVIEW_RANGE_RATIO) return null
+  return {
+    startFrame: start - chapterStart,
+    endFrame: end - chapterStart,
+    frames,
+  }
+}
+
+/**
+ * HyperFrames render arguments. A range is expressed in seconds and is
+ * half-open; the CLI converts each end with `Math.round(seconds * fps)`.
+ */
+export function chapterRenderArgs({ output, range } = {}) {
+  const args = [
+    'render', '.', '-o', output, '-q', 'high', '--fps', String(PREVIEW_FPS), '--video-frame-format', 'png',
+  ]
+  if (range) {
+    args.push('--start', String(range.startFrame / PREVIEW_FPS), '--end', String(range.endFrame / PREVIEW_FPS))
+  }
+  return args
+}
+
+/**
+ * Normalize HyperFrames output for a chapter master.
+ *
+ * A full chapter keeps the historical tail clone, which absorbs the final
+ * frame-timing gap. A range never pads: its raw picture is checked for missing
+ * frames first, and a short raw is an error rather than a cloned tail.
+ */
+export function chapterMasterFilter(range) {
+  return range
+    ? 'fps=30'
+    : 'fps=30,tpad=stop_mode=clone:stop_duration=0.15'
+}
+
+/**
+ * Require a range's raw output to contain every requested frame.
+ *
+ * The final master is checked again after normalization, but by then a short
+ * raw could already have been padded with repeated frames. This check runs on
+ * the raw file so missing picture fails loudly. Extra raw frames are left to
+ * the `-frames:v` trim that keeps the requested half-open window.
+ */
+export function verifyRangeRawFrames({ range, rawFrames, expected }) {
+  const actual = Math.round(Number(rawFrames))
+  if (!(actual >= expected)) {
+    throw new RenderError(
+      `帧范围 ${range?.startFrame}–${range?.endFrame} 的原始输出只有 ${rawFrames} 帧，少于 ${expected} 帧；已丢弃该片段。`,
+      'RENDER_RANGE_FRAMES',
+    )
+  }
+  return actual
+}
+
 /** Render and normalize one compiled chapter film into `master.mp4`. */
-export async function renderChapterMaster({ work, frames, signal, onProgress }) {
+export async function renderChapterMaster({ work, frames, signal, onProgress, range }) {
   const film = join(work, 'film')
-  const raw = join(work, 'raw.mp4')
-  const master = join(work, 'master.mp4')
+  const exact = validateChapterFrameRange(range, frames)
+  // A range render gets its own name: it must never look like the chapter's
+  // `master.mp4` and must never be written into the episode cache.
+  const suffix = exact ? `-${exact.startFrame}-${exact.endFrame}` : ''
+  const raw = join(work, `raw${suffix}.mp4`)
+  const master = join(work, `master${suffix}.mp4`)
   const compiled = await stat(film).catch(() => null)
   if (!compiled?.isDirectory()) {
     throw new RenderError(`缺少已编译章节目录：${film}`, 'RENDER_INPUT')
   }
-  onProgress?.({ phase: 'render', work })
-  await hyperframes(['render', '.', '-o', raw, '-q', 'high', '--fps', '30', '--video-frame-format', 'png'], {
-    cwd: film, signal, timeout: 1_800_000,
-  })
+  onProgress?.(exact ? { phase: 'render', work, range: exact } : { phase: 'render', work })
+  try {
+    await hyperframes(chapterRenderArgs({ output: raw, range: exact }), {
+      cwd: film, signal, timeout: 1_800_000,
+    })
+  } catch (error) {
+    if (!exact) throw error
+    throw new RenderError(
+      `第 ${exact.startFrame}–${exact.endFrame} 帧预览渲染失败：${String(error?.message ?? error).slice(0, 300)}`,
+      'RENDER_RANGE',
+    )
+  }
+  const expected = exact ? exact.frames : frames
+  if (exact) {
+    // Prove the range's raw picture is complete before any normalization. If
+    // HyperFrames produced fewer frames, padding would clone the tail and the
+    // final count would look correct while the requested window is missing.
+    verifyRangeRawFrames({ range: exact, rawFrames: await probeFrameCount(raw, { signal }), expected })
+  }
   await runCommand(ffmpeg(), [
     '-nostdin', '-v', 'error', '-y', '-i', raw, '-an',
-    '-vf', 'fps=30,tpad=stop_mode=clone:stop_duration=0.15',
-    '-frames:v', String(frames),
+    '-vf', chapterMasterFilter(exact),
+    '-frames:v', String(expected),
     '-c:v', 'libx264', '-crf', '22', '-pix_fmt', 'yuv420p', '-preset', 'medium',
     master,
   ], { signal })
   await rm(raw, { force: true })
-  return { master, sha256: await sha256(master), frames }
+  if (exact) {
+    const actual = await probeFrameCount(master, { signal })
+    if (actual !== expected) {
+      await rm(master, { force: true })
+      throw new RenderError(
+        `帧范围 ${exact.startFrame}–${exact.endFrame} 应输出 ${expected} 帧，实际 ${actual} 帧；已丢弃该片段。`,
+        'RENDER_RANGE_FRAMES',
+      )
+    }
+  }
+  return { master, sha256: await sha256(master), frames: expected, range: exact }
 }
 
 /**

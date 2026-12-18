@@ -318,6 +318,10 @@ export class ReviewFilmGateway extends LwbPackGateway {
       const needsSilence = !voiceData
         && String(candidate.after?.text ?? '') !== String(candidate.before?.text ?? '')
       const outputDir = this.store.editPreviewDir(id, randomUUID())
+      // A per-episode, cleanable cache outside the project. The renderer may
+      // reuse the previous before clip only while this revision's inputs hash
+      // the same; discard/undo/apply remove it with the candidate artifacts.
+      const cacheDir = this.store.editPreviewCacheDir(id)
       return this.runs.start('edit-preview', id, async ({ signal, progress }) => {
         await mkdir(outputDir, { recursive: true, mode: 0o700 })
         progress({
@@ -336,6 +340,7 @@ export class ReviewFilmGateway extends LwbPackGateway {
             after,
             candidate,
             outputDir,
+            cacheDir,
             voiceData,
             signal,
             progress,

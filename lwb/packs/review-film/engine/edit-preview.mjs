@@ -13,21 +13,24 @@
  * without a new WAV uses a silence placeholder as long as the old sentence and
  * never plays the old words under the new text.
  *
- * Contract: `renderEditPreview({before, after, candidate, outputDir, voiceData,
- * signal, progress})` writes only `before.mp4` and `after.mp4` into a unique
- * `outputDir` and returns `{before: {start, duration}, after: {start, duration}}`
- * in seconds. The caller owns the directory name, run tracking and publishing.
+ * Contract: `renderEditPreview({before, after, candidate, outputDir, cacheDir,
+ * voiceData, signal, progress})` writes only `before.mp4` and `after.mp4` into
+ * a unique `outputDir` and returns `{before: {start, duration}, after:
+ * {start, duration}}` in seconds. The caller owns the directory name, run
+ * tracking and publishing. `cacheDir` is optional: when given, the untouched
+ * before clip may be reused from a previous preview of the same inputs.
  */
 
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, relative, resolve, sep, join } from 'node:path'
+import { basename, isAbsolute, relative, resolve, sep, join } from 'node:path'
 import { promisify } from 'node:util'
 import { autoMarksFor } from './automarks.mjs'
 import { probeMedia, sha256File } from './assets.mjs'
 import { computeFacts, fill } from './facts.mjs'
-import { makeBgm, makeSfx, renderChapterMaster } from './render.mjs'
+import { withBeforeClip } from './preview-cache.mjs'
+import { makeBgm, makeSfx, previewRangeFor, renderChapterMaster, validateChapterFrameRange } from './render.mjs'
 import {
   buildChapter, planChapter, readSavedChapter, reusableChapterTiming, runCommand,
 } from './scene-compiler.mjs'
@@ -256,10 +259,95 @@ function anchorWindow({ timeline, bounds, line, rows, chapterIndex }) {
 }
 
 /**
+ * Chapters a preview window actually looks at: every chapter that intersects
+ * the window, plus the chapters an edit marked as changed.
+ */
+export function previewChapterIndexes(bounds, window, affected = new Set()) {
+  const indexes = new Set(affected)
+  const startFrame = Number(window?.startFrame)
+  const endFrame = Number(window?.endFrame)
+  for (const bound of bounds ?? []) {
+    if (bound.endFrame <= startFrame || bound.startFrame >= endFrame) continue
+    const index = Number(bound.sec) - 1
+    if (Number.isInteger(index) && index >= 0) indexes.add(index)
+  }
+  return indexes
+}
+
+function addShotSources(aliases, shot) {
+  for (const source of shot?.sources ?? []) {
+    if (typeof source === 'string') aliases.add(source)
+    else if (isObject(source) && typeof source.id === 'string') aliases.add(source.id)
+  }
+}
+
+/** Asset aliases named by shots whose line belongs to one of `chapters`. */
+function aliasesForChapters(shots, rows, chapters) {
+  const chapterByLine = new Map((rows ?? []).map((row) => [row.stableId, row.chapterIndex]))
+  const aliases = new Set()
+  for (const shot of shots ?? []) {
+    if (!chapters.has(chapterByLine.get(shot?.line))) continue
+    addShotSources(aliases, shot)
+  }
+  return aliases
+}
+
+/**
+ * The assets feeding the chapters that either preview side will render or
+ * reuse. Probing only these keeps a short preview from analyzing the whole
+ * episode, and naming them lets `loadAssetInfo` byte-verify the digests whose
+ * mtime-based cache entry could otherwise decide that an old master is still
+ * valid picture.
+ */
+export function previewAssetScope({
+  beforeShots, afterShots, beforeRows, afterRows, beforeBounds, beforeWindow,
+  afterBounds, afterWindow, affected,
+}) {
+  const chapters = new Set(affected ?? [])
+  for (const index of previewChapterIndexes(beforeBounds, beforeWindow)) chapters.add(index)
+  for (const index of previewChapterIndexes(afterBounds, afterWindow)) chapters.add(index)
+  const aliases = new Set()
+  for (const [shots, rows] of [[beforeShots, beforeRows], [afterShots, afterRows]]) {
+    for (const alias of aliasesForChapters(shots, rows, chapters)) aliases.add(alias)
+  }
+  return { chapters, aliases }
+}
+
+/**
+ * The inputs one preview side's window really touches: the chapters its window
+ * intersects (both sides of a boundary stay included), the assets their shots
+ * name, and the voices audible between the window's two frames.
+ *
+ * A cross-sentence shot is kept through its own `line`'s chapter; a shot in a
+ * chapter the window never renders is left out. The clip cache still hashes
+ * the whole timeline, storyboard and bounds, so this only limits which media
+ * files are read, not which editorial changes invalidate the clip.
+ */
+export function previewClipScope({ shots, rows, lines, bounds, window }) {
+  const chapters = previewChapterIndexes(bounds, window)
+  const start = Number(window?.startFrame) / FPS
+  const end = Number(window?.endFrame) / FPS
+  const voices = new Set()
+  for (const line of lines ?? []) {
+    if (line?.start >= end || line.start + line.dur <= start) continue
+    if (typeof line.stable_id === 'string' && line.stable_id) voices.add(line.stable_id)
+  }
+  return { chapters, aliases: aliasesForChapters(shots, rows, chapters), voices }
+}
+
+/**
  * Asset probe without `analyzeEpisodeAssets`: that helper refreshes the
  * project's `build/media.json` and thumbnails, which a preview must not do.
+ *
+ * `strictAliases` marks the assets whose bytes decide which chapter masters a
+ * preview may reuse. For those, the media.json shortcut (name + size + mtime)
+ * is not trusted: the file is hashed again, and a changed digest forces a
+ * fresh probe. A same-size rewrite with a restored mtime therefore cannot let
+ * a stale digest claim an old master still matches today's picture.
+ *
+ * Exported for tests.
  */
-async function loadAssetInfo(project, referenced, signal) {
+export async function loadAssetInfo(project, referenced, signal, strictAliases = null) {
   let cached = {}
   try {
     cached = JSON.parse(await readFile(join(project.dir, 'build', 'media.json'), 'utf8'))
@@ -285,6 +373,12 @@ async function loadAssetInfo(project, referenced, signal) {
       && Number(previous.size) === fileStat.size
       && Number(previous.mtimeMs) === fileStat.mtimeMs
     let record = cacheValid ? previous : null
+    if (record && strictAliases?.has(alias)) {
+      signal?.throwIfAborted?.()
+      const digest = await sha256File(file).catch(() => null)
+      if (!digest) throw new EditPreviewError(`素材「${alias}」无法读取。`, 'EDIT_PREVIEW_ASSET')
+      if (digest !== record.sha256) record = null
+    }
     if (!record) {
       signal?.throwIfAborted?.()
       try {
@@ -360,20 +454,39 @@ async function prepareOutputDirectory(dir) {
  */
 export async function ensureChapterMaster({
   side, chapterIndex, project, timeline, bounds, storyboardShots, assetInfo,
-  affected, reuseSource, freshMasters, workRoot, signal, progress,
+  affected, reuseSource, freshMasters, workRoot, signal, progress, segment,
 }) {
   const bound = bounds.find((item) => item.sec === chapterIndex + 1)
   if (!bound) throw new EditPreviewError(`${side} 第 ${chapterIndex + 1} 章不存在。`, 'EDIT_PREVIEW_CHAPTER')
+  // Only the window that intersects this chapter may be rendered. The range is
+  // chapter-local and half-open, so a bad window fails here instead of being
+  // padded by ffmpeg or cut from a master that does not cover it.
+  const requested = segment
+    ? validateChapterFrameRange({
+      startFrame: Math.round(Number(segment.startFrame)),
+      endFrame: Math.round(Number(segment.endFrame)),
+    }, bound.frames)
+    : null
   const compileRows = chapterRowsForCompile(timeline, chapterIndex, bound.start)
   const compileShots = chapterShotsFor(storyboardShots, compileRows)
   // A fresh master from this run's other side is just as good as one on disk:
   // the before side may have rendered it because the project had no cache yet.
   // It stays inside this preview's temporary tree and is never trusted later.
   // Prefer it, and use only the rows and frame count it was compiled from.
-  const fresh = freshMasters?.get(chapterIndex + 1) ?? null
+  let fresh = freshMasters?.get(chapterIndex + 1) ?? null
+  // A partial fresh render is trusted across the two preview sides only while
+  // its bytes still match what this call rendered. Full masters keep the old
+  // in-memory trust; hashing every reused chapter would slow long previews.
+  if (fresh?.range
+    && (fresh.range.startFrame !== 0 || fresh.range.endFrame !== fresh.frames)) {
+    const intact = await sha256(fresh.path).then((digest) => digest === fresh.sha256, () => false)
+    if (!intact) fresh = null
+  }
   let saved = null
   if (fresh) {
-    saved = { path: fresh.path, id: fresh.id, frames: fresh.frames, rows: fresh.rows }
+    saved = {
+      path: fresh.path, id: fresh.id, frames: fresh.frames, rows: fresh.rows, range: previewSourceRange(fresh),
+    }
   } else {
     const master = await readMaster(project, bound.name)
     if (master) {
@@ -382,24 +495,36 @@ export async function ensureChapterMaster({
       // move an untouched chapter by a few milliseconds, which lands in the
       // fingerprint even though the content is identical.
       const disk = await readSavedChapter(project.dir, chapterIndex + 1)
+      const fullRange = { startFrame: 0, endFrame: Math.round(Number(master.frames)) }
       if (disk && Math.round(Number(disk.frames)) === Math.round(Number(master.frames))) {
-        saved = { path: master.path, id: master.id, frames: disk.frames, rows: disk.rows }
+        saved = {
+          path: master.path, id: master.id, frames: disk.frames, rows: disk.rows, range: fullRange,
+        }
       } else if (reuseSource?.rows) {
         // Simplified fixtures may not have a finished build tree. Fall back to
         // the mapping this run computed; the full fingerprint still decides.
-        saved = { path: master.path, id: master.id, frames: master.frames, rows: reuseSource.rows }
+        saved = {
+          path: master.path, id: master.id, frames: master.frames, rows: reuseSource.rows, range: fullRange,
+        }
       }
     }
   }
 
   if (!affected && saved) {
+    // A frame-range render covers only part of the chapter. Reuse it for the
+    // other preview side only when it covers that side's requested window;
+    // otherwise compile or render the missing frames instead of pretending
+    // the partial file is a full master.
+    const coverage = saved.range
+    const covers = !requested
+      || (coverage.startFrame <= requested.startFrame && coverage.endFrame >= requested.endFrame)
     // Only the chapter's frame-aligned start may have moved. Validate the
     // current mapping against the saved one first, then require the full
     // fingerprint to match the already-rendered master.
-    const standIn = reusableChapterTiming({
+    const standIn = covers ? reusableChapterTiming({
       current: { rows: compileRows, frames: bound.frames },
       saved: { rows: saved.rows, frames: saved.frames },
-    })
+    }) : null
     if (standIn) {
       const probe = await planChapter({
         episodeDir: project.dir,
@@ -421,6 +546,7 @@ export async function ensureChapterMaster({
           sounds: probe.sounds,
           reused: true,
           id: saved.id,
+          range: coverage,
         }
       }
     }
@@ -442,32 +568,141 @@ export async function ensureChapterMaster({
     buildRoot,
   })
   const work = join(buildRoot, bound.name)
-  const rendered = await renderChapterMaster({ work, frames: bound.frames, signal, onProgress: (update) => progress?.({ ...update, side }) })
-  await writeFile(join(work, 'master.json'), JSON.stringify({ id: built.id, sha256: rendered.sha256, frames: bound.frames }, null, 2))
+  // A cold preview may only need a few seconds of a long chapter. When no
+  // reusable full master exists and the window is clearly smaller than the
+  // chapter, render just that half-open frame range. The chapter itself was
+  // still compiled whole above, so captions, animation, cross-sentence shots
+  // and cues keep their normal timeline.
+  let rangeRequest = requested
+  if (requested && fresh && fresh.id === built.id) {
+    const freshRange = previewSourceRange(fresh)
+    const startFrame = Math.min(requested.startFrame, freshRange.startFrame)
+    const endFrame = Math.max(requested.endFrame, freshRange.endFrame)
+    rangeRequest = { startFrame, endFrame, frames: endFrame - startFrame }
+  }
+  const range = rangeRequest
+    ? previewRangeFor({
+      chapterFrames: bound.frames,
+      chapterStartFrame: 0,
+      windowStartFrame: rangeRequest.startFrame,
+      windowEndFrame: rangeRequest.endFrame,
+    })
+    : null
+  if (range) {
+    // Frame counts only: temporary paths stay out of progress so callers never
+    // mistake a partial preview for a project master.
+    progress?.({
+      phase: 'chapter', side, chapter: bound.name, action: 'range',
+      startFrame: range.startFrame, endFrame: range.endFrame, frames: range.frames, chapterFrames: bound.frames,
+    })
+  }
+  const rendered = await renderChapterMaster({
+    work,
+    frames: bound.frames,
+    signal,
+    range,
+    onProgress: (update) => {
+      if (update?.phase === 'render') {
+        progress?.({ phase: 'render', side, chapter: bound.name, ...(update.range ? { range: update.range } : {}) })
+        return
+      }
+      progress?.({ ...update, side })
+    },
+  })
+  const coverage = range
+    ? { startFrame: range.startFrame, endFrame: range.endFrame }
+    : { startFrame: 0, endFrame: bound.frames }
+  if (!range) {
+    // Only a full chapter master gets master.json. A range render stays a
+    // temporary preview clip and can never enter the episode cache.
+    await writeFile(join(work, 'master.json'), JSON.stringify({ id: built.id, sha256: rendered.sha256, frames: bound.frames }, null, 2))
+  }
   // Offer this picture to the other side of the same preview. Its rows are the
-  // ones it was compiled from, so the saved-mapping check still applies.
-  freshMasters?.set(chapterIndex + 1, { path: rendered.master, id: built.id, frames: bound.frames, rows: compileRows })
-  return { master: rendered.master, frames: bound.frames, sounds: built.sounds, reused: false, id: built.id }
+  // ones it was compiled from, so the saved-mapping check still applies. The
+  // range records how much of the chapter the clip really covers.
+  freshMasters?.set(chapterIndex + 1, {
+    path: rendered.master,
+    id: built.id,
+    frames: bound.frames,
+    rows: compileRows,
+    range: coverage,
+    sha256: rendered.sha256,
+  })
+  return {
+    master: rendered.master, frames: bound.frames, sounds: built.sounds, reused: false, id: built.id, range: coverage,
+  }
+}
+
+/**
+ * The chapter-local frames a preview picture actually covers.
+ *
+ * A full chapter master covers `0–frames`. A frame-range render covers only
+ * its half-open range and must never be mistaken for the whole chapter; that
+ * is what keeps a short temporary clip out of later reuse and the final cut.
+ */
+export function previewSourceRange(source) {
+  const frames = Math.round(Number(source?.frames))
+  if (!(frames > 0)) {
+    throw new EditPreviewError(`预览片段帧数无效：${source?.frames}。`, 'EDIT_PREVIEW_RANGE')
+  }
+  if (source?.range === undefined || source?.range === null) {
+    return { startFrame: 0, endFrame: frames }
+  }
+  const startFrame = Math.round(Number(source.range.startFrame))
+  const endFrame = Math.round(Number(source.range.endFrame))
+  if (!Number.isInteger(startFrame) || !Number.isInteger(endFrame)
+    || startFrame < 0 || endFrame <= startFrame || endFrame > frames) {
+    throw new EditPreviewError(
+      `预览片段范围 ${source.range.startFrame}–${source.range.endFrame} 无效：章 ${frames} 帧。`,
+      'EDIT_PREVIEW_RANGE',
+    )
+  }
+  return { startFrame, endFrame }
+}
+
+/** Map a chapter-local preview window onto the frames a source really has. */
+export function locatePreviewSegment({ source, segmentStartFrame, segmentEndFrame }) {
+  const coverage = previewSourceRange(source)
+  const startFrame = Math.round(Number(segmentStartFrame))
+  const endFrame = Math.round(Number(segmentEndFrame))
+  if (!Number.isFinite(startFrame) || !Number.isFinite(endFrame) || endFrame <= startFrame) {
+    throw new EditPreviewError(`预览截取范围 ${segmentStartFrame}–${segmentEndFrame} 无效。`, 'EDIT_PREVIEW_RANGE')
+  }
+  if (startFrame < coverage.startFrame || endFrame > coverage.endFrame) {
+    throw new EditPreviewError(
+      `预览片段只覆盖 ${coverage.startFrame}–${coverage.endFrame} 帧，无法截取 ${startFrame}–${endFrame} 帧。`,
+      'EDIT_PREVIEW_RANGE',
+    )
+  }
+  return { localStartFrame: startFrame - coverage.startFrame, frames: endFrame - startFrame }
 }
 
 async function extractSegment({ source, localStartFrame, frames, dest, signal }) {
   const pad = Math.max(0.2, frames / FPS + 0.2)
-  await runCommand(ffmpeg(), [
-    '-nostdin', '-v', 'error', '-y', '-i', source,
-    '-vf', [
-      `tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)}`,
-      `trim=start_frame=${localStartFrame}:end_frame=${localStartFrame + frames}`,
-      'setpts=PTS-STARTPTS',
-      `scale=${PROXY_WIDTH}:${PROXY_HEIGHT}:force_original_aspect_ratio=decrease`,
-      `pad=${PROXY_WIDTH}:${PROXY_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=0x0e0e0c`,
-      'fps=30',
-      'setsar=1',
-    ].join(','),
-    '-frames:v', String(frames),
-    '-an',
-    '-c:v', 'libx264', '-crf', '20', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
-    dest,
-  ], { signal })
+  try {
+    await runCommand(ffmpeg(), [
+      '-nostdin', '-v', 'error', '-y', '-i', source,
+      '-vf', [
+        `tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)}`,
+        `trim=start_frame=${localStartFrame}:end_frame=${localStartFrame + frames}`,
+        'setpts=PTS-STARTPTS',
+        `scale=${PROXY_WIDTH}:${PROXY_HEIGHT}:force_original_aspect_ratio=decrease`,
+        `pad=${PROXY_WIDTH}:${PROXY_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=0x0e0e0c`,
+        'fps=30',
+        'setsar=1',
+      ].join(','),
+      '-frames:v', String(frames),
+      '-an',
+      '-c:v', 'libx264', '-crf', '20', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
+      dest,
+    ], { signal })
+  } catch (error) {
+    if (signal?.aborted) throw error
+    throw new EditPreviewError(
+      `截取 ${basename(source)} 的 ${localStartFrame}–${localStartFrame + frames} 帧失败：${String(error?.message ?? error).slice(0, 300)}`,
+      'EDIT_PREVIEW_SEGMENT',
+    )
+  }
 }
 
 async function readVoiceBuffer(project, line, override) {
@@ -569,6 +804,18 @@ async function renderSide({
   side, project, timeline, bounds, storyboardShots, assetInfo, window, affected,
   reuseSource, freshMasters, voiceOverrides = {}, workRoot, outputDir, signal, progress,
 }) {
+  const windowStart = window.startFrame / FPS
+  const windowEnd = window.endFrame / FPS
+  const duration = windowEnd - windowStart
+  // Read every voice the window needs before rendering any picture: a missing
+  // or unreadable take must fail fast, not after a long chapter render.
+  const voiceBuffers = new Map()
+  for (const line of timeline.lines) {
+    if (line.start >= windowEnd || line.start + line.dur <= windowStart) continue
+    signal?.throwIfAborted?.()
+    voiceBuffers.set(line.stable_id, await readVoiceBuffer(project.project, line, voiceOverrides[line.stable_id]))
+  }
+
   const chapterMasters = new Map()
   const segments = []
   for (const bound of bounds) {
@@ -591,27 +838,30 @@ async function renderSide({
         workRoot,
         signal,
         progress,
+        segment: {
+          startFrame: start - bound.startFrame,
+          endFrame: end - bound.startFrame,
+        },
       }))
     }
     const chapter = chapterMasters.get(bound.sec)
     const localStart = start - bound.startFrame
-    const frames = end - start
+    const localEnd = end - bound.startFrame
+    const frames = localEnd - localStart
+    // The source may be a full master or a same-run frame-range render. Map the
+    // window onto exactly the frames it owns and refuse to pad past them.
+    const location = locatePreviewSegment({
+      source: chapter,
+      segmentStartFrame: localStart,
+      segmentEndFrame: localEnd,
+    })
     const dest = join(workRoot, side, `segment-${bound.name}-${localStart}-${frames}.mp4`)
     await mkdir(join(workRoot, side), { recursive: true })
-    await extractSegment({ source: chapter.master, localStartFrame: localStart, frames, dest, signal })
+    await extractSegment({ source: chapter.master, localStartFrame: location.localStartFrame, frames: location.frames, dest, signal })
     segments.push({ path: dest, chapter, bound, localStart, frames })
   }
   if (!segments.length) throw new EditPreviewError(`${side} 预览没有可用画面。`, 'EDIT_PREVIEW_WINDOW')
 
-  const windowStart = window.startFrame / FPS
-  const windowEnd = window.endFrame / FPS
-  const duration = windowEnd - windowStart
-  const voiceBuffers = new Map()
-  for (const line of timeline.lines) {
-    if (line.start >= windowEnd || line.start + line.dur <= windowStart) continue
-    signal?.throwIfAborted?.()
-    voiceBuffers.set(line.stable_id, await readVoiceBuffer(project.project, line, voiceOverrides[line.stable_id]))
-  }
   const voicePath = join(workRoot, side, 'voice.wav')
   await mkdir(join(workRoot, side), { recursive: true })
   await writeFile(voicePath, buildWindowVoice({
@@ -656,11 +906,12 @@ async function renderSide({
  * @param {object} input.after - same shape with the staged script/storyboard.
  * @param {object} input.candidate - staged edit (lineId, chapterIndex, lineIndex, shotIndex, ...).
  * @param {string} input.outputDir - fresh, unique directory; only two mp4s are written.
+ * @param {string} [input.cacheDir] - optional per-episode reuse folder for the before clip.
  * @param {string|null} [input.voiceData] - base64 24 kHz mono PCM16 WAV.
  * @returns {Promise<{before: {start:number,duration:number}, after:{start:number,duration:number}}>}
  */
 export async function renderEditPreview({
-  before, after, candidate, outputDir, voiceData, signal, progress,
+  before, after, candidate, outputDir, cacheDir, voiceData, signal, progress,
 }) {
   if (!isObject(candidate)) throw new EditPreviewError('candidate 必须存在。', 'EDIT_PREVIEW_INPUT')
   const left = projectShape(before, 'before')
@@ -808,43 +1059,92 @@ export async function renderEditPreview({
       chapterIndex,
     })
 
-    const referenced = new Set()
-    for (const shot of [...beforeShots, ...afterShots]) {
-      for (const source of shot?.sources ?? []) {
-        if (typeof source === 'string') referenced.add(source)
-        else if (source && typeof source.id === 'string') referenced.add(source.id)
+    // Probe and byte-verify only the assets feeding the chapters this preview
+    // touches. Everything else in the episode stays out of the preview's cost,
+    // and the strict digests keep a stale media.json entry from declaring an
+    // old chapter master reusable after a same-size rewrite.
+    const scope = previewAssetScope({
+      beforeShots,
+      afterShots,
+      beforeRows: beforeParsed.rows,
+      afterRows: afterParsed.rows,
+      beforeBounds,
+      beforeWindow,
+      afterBounds,
+      afterWindow,
+      affected: chapterAffected,
+    })
+    const assetInfo = await loadAssetInfo(left, scope.aliases, signal, scope.aliases)
+
+    // The before clip only renders the chapters its window intersects, so its
+    // cache key may read just those chapters' assets and the voices audible in
+    // that window. `scope.aliases` was byte-verified by `loadAssetInfo` above;
+    // passing those digests by absolute path avoids hashing the same files a
+    // second time inside the same preview. The clip cache still hashes the
+    // complete timeline, storyboard and bounds.
+    const beforeClipScope = previewClipScope({
+      shots: beforeShots,
+      rows: beforeParsed.rows,
+      lines: beforeTimeline.lines,
+      bounds: beforeBounds,
+      window: beforeWindow,
+    })
+    const verifiedDigests = new Map()
+    for (const alias of scope.aliases) {
+      const item = left.assets[alias]
+      const digest = assetInfo[alias]?.sha256
+      if (isObject(item) && typeof item.file === 'string' && typeof digest === 'string') {
+        verifiedDigests.set(resolve(left.dir, item.file), digest)
       }
     }
-    const assetInfo = await loadAssetInfo(left, referenced, signal)
 
     // Chapters rendered for one side can serve the other side of the same
     // preview when their picture fingerprint matches. Scoped to this call:
     // nothing here is trusted across previews.
     const freshMasters = new Map()
 
-    const beforeSide = await renderSide({
-      side: 'before',
-      project: {
-        project: left,
-        // Every chapter master carries its own cue list: a compiled chapter
-        // contributes the fresh one, a reused chapter the probe that proved it.
-        cuesFor: (chapterMasters) => chapterWindowCues(beforeBounds, chapterMasters),
-      },
+    // The untouched before clip may come from an earlier preview of the same
+    // revision. A hit skips `renderSide`, so `freshMasters` stays empty; the
+    // after side then falls back to the masters on disk (or compiles the
+    // chapter) exactly as it would on a cold preview. Without `cacheDir`,
+    // `withBeforeClip` calls `render()` directly and nothing changes.
+    const beforeSide = await withBeforeClip({
+      cacheDir,
+      project: left,
       timeline: beforeTimeline,
       bounds: beforeBounds,
+      window: beforeWindow,
       storyboardShots: beforeShots,
       assetInfo,
-      window: beforeWindow,
-      affected: new Set(),
-      reuseSource: (index) => {
-        const bound = beforeBounds.find((item) => item.sec === index + 1)
-        return bound ? { rows: chapterRowsForCompile(beforeTimeline, index, bound.start), frames: bound.frames } : null
-      },
-      freshMasters,
-      workRoot,
+      scope: beforeClipScope,
+      verifiedDigests,
       outputDir: dir,
       signal,
       progress,
+      render: () => renderSide({
+        side: 'before',
+        project: {
+          project: left,
+          // Every chapter master carries its own cue list: a compiled chapter
+          // contributes the fresh one, a reused chapter the probe that proved it.
+          cuesFor: (chapterMasters) => chapterWindowCues(beforeBounds, chapterMasters),
+        },
+        timeline: beforeTimeline,
+        bounds: beforeBounds,
+        storyboardShots: beforeShots,
+        assetInfo,
+        window: beforeWindow,
+        affected: new Set(),
+        reuseSource: (index) => {
+          const bound = beforeBounds.find((item) => item.sec === index + 1)
+          return bound ? { rows: chapterRowsForCompile(beforeTimeline, index, bound.start), frames: bound.frames } : null
+        },
+        freshMasters,
+        workRoot,
+        outputDir: dir,
+        signal,
+        progress,
+      }),
     })
 
     // The after side compiles the edited chapter and reuses the rest only when
