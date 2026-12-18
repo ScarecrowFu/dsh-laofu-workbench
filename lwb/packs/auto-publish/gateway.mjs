@@ -11,7 +11,8 @@ import { readFile, stat } from 'node:fs/promises'
 import { dirname, basename, resolve, join } from 'node:path'
 import { homedir } from 'node:os'
 import { checkWork, blockingIssues, platformRules, PLATFORM_ORDER, PLATFORMS, BILIBILI_ZONES } from './auto-publish-constraints.mjs'
-import { contractOf, normalizeTask } from './auto-publish-task.mjs'
+import { contractOf, lockedConflicts, normalizeTask } from './auto-publish-task.mjs'
+import { reuseCandidates } from './auto-publish-reuse.mjs'
 import { mergeAdaptation } from './auto-publish-adapt.mjs'
 import { preparePlan, profileFor, resolveTarget } from './auto-publish-plan.mjs'
 import { importEpisode, fromPublishJson } from './auto-publish-importer.mjs'
@@ -210,27 +211,45 @@ function withTaskLock(gateway, id, operation) {
 }
 
 /**
- * A supplement may only be added or revoked while this draft has never been
- * delivered or rehearsed and has no live run or batch. A failed pre-submit
- * identity check is not a delivery: it never uploaded, so the correction path
- * stays open exactly where the old draft used to dead-end.
+ * A draft may only be changed through a dedicated target/copy operation while
+ * it has never been delivered or rehearsed and has no live run or batch. A
+ * failed pre-submit identity check is not a delivery: it never uploaded, so the
+ * correction path stays open exactly where the old draft used to dead-end.
  */
-async function assertSupplementSlot(ctx, id) {
+async function assertDraftSlot(ctx, id, messages) {
   const engineBatch = await engineBatchFor(ctx)
-  if (engineBatch?.taskId === id) throw new Error('这篇草稿正在执行，不能改目标账号。')
+  if (engineBatch?.taskId === id) throw new Error(messages.running)
   // Read every record, not the newest page: a delivery may be older than the
   // latest two hundred attempts, and it still closes the correction path.
   const records = await ctx.autoPublishRuns.list({ taskId: id, limit: Infinity })
   if (records.some(run => ACTIVE_RUN_STATUSES.has(run.status))) {
-    throw new Error('这篇草稿正在发布，结束前不能改目标账号。')
+    throw new Error(messages.activeRun)
   }
   const attempted = records.find(run => run.mode === 'rehearsal' || run.possibleSubmission === true ||
     run.receipt || ['submitted', 'succeeded', 'unverified', 'scheduled', 'reviewing', 'rehearsed'].includes(run.status))
-  if (attempted) throw new Error('这篇草稿已经有投递或预演记录，目标账号不能再改；请新建一篇草稿重新核对。')
+  if (attempted) throw new Error(messages.attempted)
   const batches = await ctx.autoPublishBatches.list({ taskId: id, limit: Infinity })
   if (batches.some(batch => batch.state === 'running')) {
-    throw new Error('这篇草稿还有活动的发布批次，不能改目标账号。')
+    throw new Error(messages.batch)
   }
+}
+
+function assertSupplementSlot(ctx, id) {
+  return assertDraftSlot(ctx, id, {
+    running: '这篇草稿正在执行，不能改目标账号。',
+    activeRun: '这篇草稿正在发布，结束前不能改目标账号。',
+    attempted: '这篇草稿已经有投递或预演记录，目标账号不能再改；请新建一篇草稿重新核对。',
+    batch: '这篇草稿还有活动的发布批次，不能改目标账号。',
+  })
+}
+
+function assertReuseSlot(ctx, id) {
+  return assertDraftSlot(ctx, id, {
+    running: '这篇草稿正在执行，不能沿用旧稿。',
+    activeRun: '这篇草稿正在发布，结束前不能沿用旧稿。',
+    attempted: '这篇草稿已经有投递或预演记录，不能再沿用旧稿；请新建一篇草稿重新核对。',
+    batch: '这篇草稿还有活动的发布批次，不能沿用旧稿。',
+  })
 }
 
 export class AutoPublishGateway extends LwbPackGateway {
@@ -316,6 +335,7 @@ export class AutoPublishGateway extends LwbPackGateway {
         }
       }
       const taskBatches = await this.ctx.autoPublishBatches.list({ taskId: id, limit: 10 })
+      const allTasks = await this.ctx.autoPublishStore.listTasks()
       return {
         task, runs, options, checks,
         // This page is live only when a batch for this draft is running. A
@@ -324,6 +344,9 @@ export class AutoPublishGateway extends LwbPackGateway {
         batch: taskBatches[0] || null,
         batches: taskBatches,
         issues: issuesOf(task),
+        lockedConflicts: lockedConflicts(task),
+        // Read-only comparisons only; applying one is a separate explicit call.
+        reuse: reuseCandidates(task, allTasks),
       }
     })
   }
@@ -349,7 +372,10 @@ export class AutoPublishGateway extends LwbPackGateway {
     return this.ctx.autoPublishScope.request(async () => {
       const id = text(request?.id, '任务标识')
       const task = await this.ctx.autoPublishStore.saveTask(id, request?.task, request?.expectedRevision)
-      return { task, issues: issuesOf(task) }
+      return {
+        task, issues: issuesOf(task), lockedConflicts: lockedConflicts(task),
+        reuse: reuseCandidates(task, await this.ctx.autoPublishStore.listTasks()),
+      }
     })
   }
 
@@ -367,6 +393,32 @@ export class AutoPublishGateway extends LwbPackGateway {
       const task = await this.ctx.autoPublishStore.selectTarget(id, platform, expected, request?.expectedRevision)
       return { task, issues: issuesOf(task) }
     })
+  }
+
+  /**
+   * Copy locked platform words from a previous cut of the same work.
+   *
+   * The request must name each platform explicitly and carry both revisions the
+   * page saw. Only wording/tags/short title move; target, selection,
+   * supplements, toggles, schedule, visibility, media and covers stay as they
+   * are. The old draft is read-only here and is never modified.
+   */
+  async reuseCopy(request) {
+    const id = text(request?.id, '任务标识')
+    return this.ctx.autoPublishScope.request(() => withTaskLock(this, id, async () => {
+      if (!Number.isInteger(request?.expectedRevision)) throw new Error('缺少任务版本，请刷新后再沿用旧稿。')
+      // Like a target supplement, reuse changes the saved draft. It is refused
+      // once the draft has entered submission, so a running or delivered draft
+      // cannot have its platform copy rewritten behind an active authorization.
+      await assertReuseSlot(this.ctx, id)
+      const task = await this.ctx.autoPublishStore.reuseLockedCopy(id, request?.reuse, request.expectedRevision)
+      return {
+        task,
+        issues: issuesOf(task),
+        lockedConflicts: lockedConflicts(task),
+        reuse: reuseCandidates(task, await this.ctx.autoPublishStore.listTasks()),
+      }
+    }))
   }
 
   /**
@@ -495,7 +547,11 @@ export class AutoPublishGateway extends LwbPackGateway {
       const merged = mergeAdaptation(task, result)
       merged.adapt = { at: new Date().toISOString(), source: result.source, notes: result.notes }
       const saved = await store.saveTask(id, merged, task.revision)
-      return { task: saved, issues: issuesOf(saved), notes: result.notes, source: result.source }
+      return {
+        task: saved, issues: issuesOf(saved), notes: result.notes, source: result.source,
+        lockedConflicts: lockedConflicts(saved),
+        reuse: reuseCandidates(saved, await store.listTasks()),
+      }
     })
   }
 
@@ -903,7 +959,7 @@ export class AutoPublishGateway extends LwbPackGateway {
 }
 
 const remotes = declareRemotes(AutoPublishGateway.prototype, [
-  'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'selectTarget', 'supplementTarget', 'removeTargetSupplement', 'deleteTask', 'fillFromFolder', 'adaptTask',
+  'beginMedia', 'putMedia', 'overview', 'task', 'createTask', 'saveTask', 'selectTarget', 'reuseCopy', 'supplementTarget', 'removeTargetSupplement', 'deleteTask', 'fillFromFolder', 'adaptTask',
   'previewTask', 'startTask', 'cancelTask', 'run', 'recordReceipt', 'recheckReceipt', 'recheckPending', 'receiptWorkIndex', 'recheckSchedulerStatus', 'checkIdentity',
   'accounts', 'saveAccounts', 'browserStatus',
 ])

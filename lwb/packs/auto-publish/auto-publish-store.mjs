@@ -11,6 +11,7 @@ import { join, resolve, sep } from 'node:path'
 import { SerialQueue, writeJsonAtomic } from '../../pack-sdk/store.mjs'
 import { PLATFORM_ORDER, PLATFORMS, DEFAULT_TIMEZONE } from './auto-publish-constraints.mjs'
 import { blankTask, normalizeTask, withTargetSelection, withTargetSupplement, withoutTargetSupplement } from './auto-publish-task.mjs'
+import { applyReuseCopy } from './auto-publish-reuse.mjs'
 import { removeTaskAssets } from './auto-publish-assets.mjs'
 
 const ID = /^[a-f0-9-]{36}$/u
@@ -261,6 +262,70 @@ export class AutoPublishStore {
       const next = withoutTargetSupplement(current, platform)
       const task = normalizeTask(next, current)
       task.targetSupplements = next.targetSupplements
+      task.id = key
+      task.revision = current.revision + 1
+      task.createdAt = current.createdAt
+      task.updatedAt = nowIso()
+      await writeJsonAtomic(this.#file(key), task)
+      this.cache.set(key, task)
+      return clone(task)
+    })
+  }
+
+  /**
+   * Copy locked platform words from one previous cut of the same work.
+   *
+   * This is a dedicated operation, not a normal form save: it carries only
+   * title/body/tags/hashtags and a platform short title, and it writes the old
+   * lock baseline after normalization. The caller must state both the draft
+   * revision it read and the source draft revision it was shown, so a stale
+   * tab or an edited old draft fails instead of silently copying newer text.
+   */
+  async reuseLockedCopy(id, selections, expectedRevision) {
+    const key = assertTaskId(id)
+    return this.writes.run(`task:${key}`, async () => {
+      const current = await this.#readTask(key)
+      if (!current) throw new Error('找不到这条发布任务。')
+      if (!Number.isInteger(expectedRevision)) throw new Error('缺少任务版本，请刷新后再沿用旧稿。')
+      if (expectedRevision !== current.revision) throw new Error('这条任务已经改过了，刷新后再沿用旧稿。')
+      if (!Array.isArray(selections) || !selections.length) throw new Error('请选择要沿用的平台旧稿。')
+      const picked = []
+      const seenPlatforms = new Set()
+      for (const raw of selections) {
+        const platform = String(raw?.platform || '').trim().toLowerCase()
+        if (!PLATFORMS[platform]) throw new Error('平台无效。')
+        if (seenPlatforms.has(platform)) throw new Error('同一个平台只能沿用一份旧稿。')
+        seenPlatforms.add(platform)
+        const sourceTaskId = String(raw?.sourceTaskId || '')
+        if (!ID.test(sourceTaskId)) throw new Error('旧稿标识无效。')
+        if (!Number.isInteger(raw?.expectedSourceRevision)) throw new Error('缺少旧稿版本，请刷新对照后再沿用。')
+        picked.push({ platform, sourceTaskId, expectedSourceRevision: raw.expectedSourceRevision })
+      }
+      const sourceCache = new Map()
+      const baselines = {}
+      let next = current
+      for (const pick of picked) {
+        let source = sourceCache.get(pick.sourceTaskId)
+        if (!source) {
+          source = await this.#readTask(pick.sourceTaskId)
+          if (!source) throw new Error('这份旧稿已经不存在，请刷新对照后再选择。')
+          sourceCache.set(pick.sourceTaskId, source)
+        }
+        if (source.revision !== pick.expectedSourceRevision) {
+          throw new Error('这份旧稿已经改过了，请刷新对照后再沿用。')
+        }
+        const applied = applyReuseCopy(next, source, pick.platform)
+        next = applied.task
+        baselines[pick.platform] = applied.lockBase
+      }
+      const task = normalizeTask(next, current)
+      // normalizeTask treats the first lock as a new snapshot. Reuse is the one
+      // path that must keep the *old* baseline so the difference against this
+      // version stays visible until it is explicitly checked or unlocked.
+      for (const [platform, lockBase] of Object.entries(baselines)) {
+        task.platforms[platform].locked = true
+        task.platforms[platform].lockBase = lockBase
+      }
       task.id = key
       task.revision = current.revision + 1
       task.createdAt = current.createdAt

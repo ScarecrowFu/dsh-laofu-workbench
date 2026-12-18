@@ -60,11 +60,17 @@ test('a locked platform copy remembers its base and shows a diff after a price o
   assert.equal(changed.platforms.xiaohongshu.title, '已确认的专稿')
   assert.equal(adapt(changed).platforms.douyin.title, '新品199元。')
 
-  const acknowledged = normalizeTask({
+  // Editing one locked field is not a blanket acknowledgement. The old base
+  // and every unseen difference stay visible until confirmation or an explicit
+  // unlock + re-adapt; a normal save must not clear the whole conflict list.
+  const edited = normalizeTask({
     ...changed,
     platforms: { ...changed.platforms, xiaohongshu: { ...changed.platforms.xiaohongshu, title: '新品199元｜手工版' } },
   }, changed)
-  assert.equal(lockedConflicts(acknowledged).length, 0)
+  const stillConflicted = lockedConflicts(edited)
+  assert.equal(stillConflicted.length, 1)
+  assert.equal(edited.platforms.xiaohongshu.lockBase.copy.title, '新品99元')
+  assert.equal(edited.platforms.xiaohongshu.title, '新品199元｜手工版')
 
   const switchedVideo = normalizeTask({ ...locked, video: { path: '/tmp/another.mp4', bytes: 20, name: 'another.mp4' } }, locked)
   assert.equal(lockedConflicts(switchedVideo)[0].changed.some(item => item.field === 'video'), true)

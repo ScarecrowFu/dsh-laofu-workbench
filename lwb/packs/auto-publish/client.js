@@ -40,6 +40,59 @@ window.__ModuleLoader__.load({
     function textToTags(value) { return String(value || '').split(/[,，、\n]+/u).map((s) => s.trim()).filter(Boolean); }
     function textToHashtags(value) { return String(value || '').split(/[\s,，]+/u).map((s) => s.trim()).filter(Boolean).map((s) => (s.startsWith('#') ? s : `#${s}`)); }
 
+    /** Key-order independent JSON, used to compare the form with its saved baseline. */
+    function stableText(value) {
+      if (Array.isArray(value)) return '[' + value.map(stableText).join(',') + ']';
+      if (value && typeof value === 'object') {
+        return '{' + Object.keys(value).sort()
+          .filter(key => value[key] !== undefined)
+          .map(key => JSON.stringify(key) + ':' + stableText(value[key])).join(',') + '}';
+      }
+      return JSON.stringify(value === undefined ? null : value);
+    }
+
+    /** Everything a creator can change in the publish form. */
+    function formSignature(task) {
+      if (!task) return '';
+      return stableText({
+        copy: task.copy || {},
+        video: task.video || {},
+        covers: task.covers || {},
+        platforms: Object.fromEntries(ORDER.map(platform => [platform, task.platforms?.[platform] || {}])),
+      });
+    }
+
+    /**
+     * Apply a reuse response without dropping input typed while it was in
+     * flight. Reuse only carries wording fields on the chosen platforms; a
+     * field the creator changed after the request began keeps the newer local
+     * value, while untouched fields take the server's reused text.
+     */
+    function mergeReusedPlatforms(current, snapshot, server, platforms) {
+      const next = { ...current.platforms };
+      for (const platform of platforms) {
+        const reused = server.platforms?.[platform];
+        if (!reused) continue;
+        const before = snapshot.platforms?.[platform] || {};
+        const after = current.platforms?.[platform] || {};
+        const merged = { ...after };
+        for (const [key, value] of Object.entries(reused)) {
+          if (stableText(after[key]) === stableText(before[key])) merged[key] = value;
+        }
+        next[platform] = merged;
+      }
+      return {
+        ...current,
+        copy: current.copy, video: current.video, covers: current.covers,
+        instruction: current.instruction, intake: current.intake,
+        sourceAssets: current.sourceAssets, coversDerived: current.coversDerived,
+        adapt: current.adapt,
+        target: server.target, targetSelection: server.targetSelection,
+        targetSupplements: server.targetSupplements,
+        platforms: next, revision: server.revision, updatedAt: server.updatedAt,
+      };
+    }
+
     /** The last path segment, for a name shown in the UI without its directory. */
     function baseName(path) {
       return String(path || '').split(/[\\/]/u).filter(Boolean).pop() || '';
@@ -297,8 +350,12 @@ window.__ModuleLoader__.load({
         actions ? h('div', { className: 'ap-intro-actions' }, actions) : null);
     }
 
-    function Step({ index, title, hint, action, children }) {
-      return h('section', { className: 'ap-step' },
+    function Step({ index, title, hint, action, children, testId, adapted }) {
+      return h('section', {
+        className: 'ap-step',
+        ...(testId ? { 'data-test': testId } : {}),
+        ...(adapted === undefined ? {} : { 'data-adapted': adapted ? 'true' : 'false' }),
+      },
         h('div', { className: 'ap-step-head' },
           h('h2', null, index ? h('span', { className: 'ap-step-no' }, index) : null, title),
           h('div', { className: 'ap-row' }, hint ? h('span', null, hint) : null, action || null)),
@@ -540,6 +597,16 @@ window.__ModuleLoader__.load({
       const [supplementFor, setSupplementFor] = React.useState(null);
       const [supplementName, setSupplementName] = React.useState('');
       const [localChecks, setLocalChecks] = React.useState({});
+      const [reuse, setReuse] = React.useState([]);
+      const [reusePick, setReusePick] = React.useState({});
+      const [lockConflicts, setLockConflicts] = React.useState([]);
+      /* The last saved task is the baseline for "this form has unsaved
+         changes". draftRef mirrors the newest local form so a reuse response
+         can tell whether it must preserve input typed while in flight. */
+      const savedRef = React.useRef(null);
+      const draftRef = React.useRef(null);
+      const editSeqRef = React.useRef(0);
+      const reuseTicketRef = React.useRef(0);
       const coverInput = React.useRef(null);
       const videoInput = React.useRef(null);
       const [editingCover, setEditingCover] = React.useState(null);
@@ -625,7 +692,24 @@ window.__ModuleLoader__.load({
 
 
       React.useEffect(() => {
-        if (query.value) { setDraft(query.value.task); setIssues(query.value.issues || []); setRuns(query.value.runs || []); }
+        if (query.value) {
+          const current = draftRef.current;
+          const saved = savedRef.current;
+          // A background reload must not replace copy the creator has typed
+          // since the last save; the newest server result still becomes the
+          // baseline, so the form correctly stays "unsaved".
+          const keepLocal = Boolean(current && saved && formSignature(current) !== formSignature(saved));
+          savedRef.current = query.value.task;
+          if (!keepLocal) {
+            draftRef.current = query.value.task;
+            setDraft(query.value.task);
+            setReusePick({});
+          }
+          setIssues(query.value.issues || []);
+          setRuns(query.value.runs || []);
+          setReuse(query.value.reuse || []);
+          setLockConflicts(query.value.lockedConflicts || []);
+        }
       }, [query.value]);
 
       React.useEffect(() => {
@@ -635,6 +719,9 @@ window.__ModuleLoader__.load({
 
       if (query.error) return h('div', { className: 'ap-root' }, h('p', { className: 'ap-error' }, query.error));
       if (!draft) return h('div', { className: 'ap-root' }, h('p', { className: 'ap-muted' }, '读取中…'));
+      draftRef.current = draft;
+      const savedTask = savedRef.current;
+      const formDirty = Boolean(savedTask && formSignature(draft) !== formSignature(savedTask));
 
       const enabled = ORDER.filter((platform) => draft.platforms?.[platform]?.enabled !== false);
       const byPlatform = runsByPlatform(runs);
@@ -655,10 +742,20 @@ window.__ModuleLoader__.load({
             attention: '上一批在某个平台停下，后面的平台没有执行。看完回执并处理原因后，再重新核对剩余平台。' })[batch.state] : null;
 
       const patch = next => {
+        // Any local edit invalidates an old-draft choice: the comparison and
+        // the confirmation were made against the saved baseline.
+        editSeqRef.current += 1;
+        setReusePick({});
         setIssues([]); setNote('');
-        setDraft({ ...draft, ...next, ...(next.copy || next.video ? { adapt: { at: null, notes: {} } } : {}) });
+        const base = draftRef.current || draft;
+        const nextDraft = { ...base, ...next, ...(next.copy || next.video ? { adapt: { at: null, notes: {} } } : {}) };
+        draftRef.current = nextDraft;
+        setDraft(nextDraft);
       };
-      const patchPlatform = (platform, next) => patch({ platforms: { ...draft.platforms, [platform]: { ...(draft.platforms?.[platform] || {}), ...next } } });
+      const patchPlatform = (platform, next) => {
+        const base = draftRef.current || draft;
+        patch({ platforms: { ...base.platforms, [platform]: { ...(base.platforms?.[platform] || {}), ...next } } });
+      };
 
       const recheckPending = async () => {
         setRecheckingPending(true); setError(''); setNote('');
@@ -689,7 +786,10 @@ window.__ModuleLoader__.load({
         setSaving('save'); setError('');
         try {
           const result = await api('saveTask', { id: draft.id, task: draft, expectedRevision: draft.revision });
+          savedRef.current = result.task; draftRef.current = result.task;
           setDraft(result.task); setIssues(result.issues); setNote('已保存'); onChanged?.();
+          if (result.lockedConflicts) setLockConflicts(result.lockedConflicts);
+          if (result.reuse) { setReuse(result.reuse); setReusePick({}); }
           return result.task;
         } catch (cause) { setError(errorText(cause)); return null; }
         finally { setSaving(''); }
@@ -703,9 +803,12 @@ window.__ModuleLoader__.load({
         setSaving('target'); setError(''); setNote('');
         try {
           const saved = await api('saveTask', { id: draft.id, task: draft, expectedRevision: draft.revision });
+          savedRef.current = saved.task; draftRef.current = saved.task;
+          setDraft(saved.task); setIssues(saved.issues || []);
           const result = await api('selectTarget', {
             id: draft.id, platform, expected, expectedRevision: saved.task.revision,
           });
+          savedRef.current = result.task; draftRef.current = result.task;
           setDraft(result.task); setIssues(result.issues || []);
           setNote(`已选择${NAME[platform]}发布账号「${expected}」，请核对当前登录账号。`);
           onChanged?.();
@@ -746,7 +849,8 @@ window.__ModuleLoader__.load({
             },
           }
         })
-        setDraft((current) => current ? {
+        const current = draftRef.current || draft;
+        const nextDraft = current ? {
           ...result.task,
           copy: current.copy,
           video: current.video,
@@ -762,7 +866,12 @@ window.__ModuleLoader__.load({
           targetSupplements: result.task.targetSupplements,
           revision: result.task.revision,
           updatedAt: result.task.updatedAt,
-        } : result.task);
+        } : result.task;
+        // The server state is the new saved baseline; locally typed fields the
+        // merge above kept still count as unsaved.
+        savedRef.current = result.task;
+        draftRef.current = nextDraft;
+        setDraft(nextDraft);
         setIssues(result.issues || []);
         setConfirm(false);
       };
@@ -798,13 +907,106 @@ window.__ModuleLoader__.load({
         setSaving('');
       };
 
+      /* Reusing an old platform copy is one explicit choice per platform. The
+         detached operation reads the saved task and the old draft revisions.
+         A choice is only valid against the saved baseline, so local edits clear
+         it and disable the prompt until the creator saves. */
+      const toggleReuse = (platform, candidate) => {
+        if (saving || live) return;
+        if (draft.platforms?.[platform]?.locked) return;
+        const entry = (candidate.platforms || []).find(item => item.platform === platform);
+        if (!entry?.available || draft.platforms?.[platform]?.enabled === false) return;
+        if (formDirty) { setNote('先保存当前修改，再选择旧稿。'); return; }
+        setReusePick(current => {
+          const next = { ...current };
+          if (next[platform]?.sourceTaskId === candidate.sourceTaskId) delete next[platform];
+          else {
+            next[platform] = {
+              sourceTaskId: candidate.sourceTaskId,
+              expectedSourceRevision: candidate.sourceRevision,
+              sourceVersion: candidate.source.version,
+            };
+          }
+          return next;
+        });
+      };
+      const reuseSelected = async () => {
+        if (saving || live) return;
+        if (formDirty) { setNote('先保存当前修改，再选择旧稿。'); return; }
+        // The button must never carry a platform that was hidden, disabled,
+        // locked or whose old draft changed after it was selected.
+        const valid = Object.entries(reusePick).filter(([platform, pick]) => {
+          if (!pick?.sourceTaskId || !enabled.includes(platform)) return false;
+          if (draft.platforms?.[platform]?.locked) return false;
+          const candidate = (reuse || []).find(item => item.sourceTaskId === pick.sourceTaskId);
+          if (!candidate || candidate.sourceRevision !== pick.expectedSourceRevision) return false;
+          return (candidate.platforms || []).some(entry => entry.platform === platform && entry.available);
+        });
+        if (!valid.length) { setNote('所选平台已经不能沿用旧稿，请重新选择。'); return; }
+        if (valid.length !== Object.keys(reusePick || {}).length) {
+          setReusePick(Object.fromEntries(valid));
+          setNote('已从选择里移除不能再沿用的平台，请重新确认。');
+          return;
+        }
+        const picks = valid;
+        setSaving('reuse'); setError(''); setNote('');
+        const ticket = ++reuseTicketRef.current;
+        const requestDraft = draftRef.current || draft;
+        // Snapshot only what the merge needs; later local input is compared
+        // field by field instead of being replaced by the server result.
+        const snapshot = { revision: requestDraft.revision, platforms: JSON.parse(JSON.stringify(requestDraft.platforms || {})) };
+        const editSeq = editSeqRef.current;
+        try {
+          const result = await api('reuseCopy', {
+            id: draft.id, expectedRevision: requestDraft.revision,
+            reuse: picks.map(([platform, pick]) => ({
+              platform, sourceTaskId: pick.sourceTaskId, expectedSourceRevision: pick.expectedSourceRevision,
+            })),
+          });
+          if (ticket !== reuseTicketRef.current) return;
+          const current = draftRef.current || requestDraft;
+          if (current.revision !== requestDraft.revision) {
+            // Another save or reuse landed while this request was in flight.
+            // Keep every local byte and let the refreshed comparison be redone.
+            savedRef.current = result.task;
+            setReuse(result.reuse || []);
+            setLockConflicts(result.lockedConflicts || []);
+            setReusePick({});
+            setError('本地草稿在沿用完成前已经有了新的保存，这次沿用没有覆盖任何内容。请刷新后重新选择旧稿。');
+            await query.reload();
+            return;
+          }
+          const laterEdits = editSeq !== editSeqRef.current;
+          const nextDraft = laterEdits
+            ? mergeReusedPlatforms(current, snapshot, result.task, picks.map(([platform]) => platform))
+            : result.task;
+          savedRef.current = result.task;
+          draftRef.current = nextDraft;
+          setDraft(nextDraft);
+          setIssues(result.issues || []);
+          setLockConflicts(result.lockedConflicts || []);
+          setReuse(result.reuse || []);
+          setReusePick({});
+          setConfirm(false);
+          setNote(laterEdits
+            ? '已沿用旧稿文字，同时保留沿用期间你刚输入的修改。请保存并核对；账号、开关、排期、可见性、媒体和授权都没有沿用。'
+            : '已按平台沿用旧稿的文字、标签和短标题。账号选择、补充目标、平台开关、排期、可见性、视频、封面和授权都没有沿用；旧基准差异仍保留，提交前还需核对账号并确认发布。');
+          onChanged?.();
+        } catch (cause) { setError(errorText(cause)); }
+        finally { setSaving(''); }
+      };
+
       const adapt = async () => {
         setSaving('adapt'); setError(''); setNote('');
         try {
           const saved = await api('saveTask', { id: draft.id, task: draft, expectedRevision: draft.revision });
+          savedRef.current = saved.task; draftRef.current = saved.task;
           setDraft(saved.task); setIssues(saved.issues);
           const result = await api('adaptTask', { id: draft.id });
+          savedRef.current = result.task; draftRef.current = result.task;
           setDraft(result.task); setIssues(result.issues); onChanged?.();
+          if (result.lockedConflicts) setLockConflicts(result.lockedConflicts);
+          if (result.reuse) { setReuse(result.reuse); setReusePick({}); }
           setNote(result.source === 'model' ? '已按平台改好' : '已按规则改好（没有配置模型，或模型没答上来）');
         } catch (cause) { setError(errorText(cause)); }
         setSaving('');
@@ -859,6 +1061,7 @@ window.__ModuleLoader__.load({
         setSaving('preview'); setError('');
         try {
           const saved = await api('saveTask', { id: draft.id, task: draft, expectedRevision: draft.revision });
+          savedRef.current = saved.task; draftRef.current = saved.task;
           setDraft(saved.task); setIssues(saved.issues);
           const plan = await api('previewTask', { id: draft.id, revision: saved.task.revision, mode });
           setConfirm(plan);
@@ -885,7 +1088,8 @@ window.__ModuleLoader__.load({
         return schedule && schedule.date === firstSchedule.date && schedule.time === firstSchedule.time;
       }) ? firstSchedule : null;
       const setShared = (schedule) => {
-        const platforms = { ...draft.platforms };
+        const base = draftRef.current || draft;
+        const platforms = { ...base.platforms };
         for (const platform of enabled) platforms[platform] = { ...platforms[platform], schedule, scheduleUnresolved: false };
         patch({ platforms });
       };
@@ -1230,6 +1434,77 @@ window.__ModuleLoader__.load({
         : h('p', { className: 'ap-faint', 'data-test': 'publish-target-legacy' },
           '这条旧草稿没有创作账号目标，沿用账号页的预期账号。');
 
+      const reuseText = (value) => Array.isArray(value) ? listToText(value) : String(value || '');
+      const reuseRows = (reuse || []).flatMap(candidate => (candidate.platforms || [])
+        .filter(entry => enabled.includes(entry.platform))
+        .map(entry => ({ candidate, entry })));
+      const reusePickable = (platform, candidate) => {
+        const entry = (candidate.platforms || []).find(item => item.platform === platform);
+        return Boolean(
+          !formDirty && entry?.available &&
+          reusePick?.[platform]?.sourceTaskId === candidate.sourceTaskId &&
+          reusePick?.[platform]?.expectedSourceRevision === candidate.sourceRevision &&
+          draft.platforms?.[platform]?.locked !== true &&
+          draft.platforms?.[platform]?.enabled !== false);
+      };
+      const reuseSelectedCount = reuseRows.filter(({ candidate, entry }) => reusePickable(entry.platform, candidate)).length;
+      const reuseWorkTitle = draft.copy?.title || '当前草稿';
+      const reuseBlock = reuseRows.length
+        ? h('div', {
+          className: 'ap-note', 'data-test': 'publish-reuse-copy',
+          'data-unsaved': formDirty ? 'true' : 'false', style: { display: 'grid', gap: 8 },
+        },
+          h('strong', null, '沿用同一作品的旧版平台文字'),
+          h('span', { className: formDirty ? 'ap-error' : 'ap-faint', 'data-test': 'publish-reuse-unsaved' },
+            formDirty
+              ? '这篇草稿有还没保存的修改。先保存当前修改，再选择旧稿，避免覆盖你刚改的平台文字、开关或排期。'
+              : '只读对照：同一作品、同一创作账号的旧版成片。默认不沿用。只替换所选平台的标题、正文、标签和短标题；账号、平台开关、发布时间、可见性、视频、封面和授权都不变。沿用后仍要核对平台账号和发布设置。'),
+          ...reuseRows.map(({ candidate, entry }) => {
+            const localLocked = draft.platforms?.[entry.platform]?.locked === true;
+            const checked = reusePickable(entry.platform, candidate);
+            const unavailableReason = localLocked
+              ? '这个平台已经手动改过并锁定，不会覆盖；请先保存并按需解锁，再决定是否沿用旧稿。'
+              : entry.reason;
+            const available = entry.available && !localLocked && !formDirty;
+            return h('details', {
+              key: candidate.sourceTaskId + ':' + entry.platform, className: 'ap-step',
+              'data-test': 'publish-reuse-copy-' + entry.platform,
+            },
+              h('summary', { style: { cursor: 'pointer', overflowWrap: 'anywhere' } },
+                `${NAME[entry.platform]} · 旧稿 v${candidate.source.version} · ${entry.locked.title || entry.locked.shortTitle || '已锁定文字'}`),
+              h('span', { className: 'ap-faint' },
+                `作品「${reuseWorkTitle}」 · 旧稿版本 v${candidate.source.version}${candidate.updatedAt ? ' · 更新 ' + fmt(candidate.updatedAt) : ''}`),
+              ...entry.changes.map(change => h('div', {
+                key: change.field, 'data-test': 'publish-reuse-change-' + change.field,
+                style: { display: 'grid', gap: 2 },
+              },
+                h('div', { className: 'ap-row', style: { justifyContent: 'space-between' } },
+                  h('strong', null, change.label),
+                  change.changed ? h('span', { className: 'ap-error' }, '与当前平台稿不同') : h('span', { className: 'ap-faint' }, '与当前一致')),
+                h('div', { className: 'ap-faint', style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, '旧稿：' + reuseText(change.after)),
+                h('div', { className: 'ap-faint', style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, '当前：' + reuseText(change.before)))),
+              h('label', { className: 'ap-row' },
+                h('input', {
+                  type: 'checkbox', checked, disabled: !available || Boolean(saving || live),
+                  onChange: () => toggleReuse(entry.platform, candidate),
+                }),
+                available
+                  ? '沿用这个平台的旧版文字'
+                  : (formDirty && entry.available && !localLocked ? '先保存当前修改，再选择旧稿' : (unavailableReason || '不能沿用'))),
+              !available
+                ? h('span', { className: formDirty && entry.available && !localLocked ? 'ap-faint' : 'ap-error' },
+                  formDirty && entry.available && !localLocked ? '先保存当前修改，再选择旧稿。' : (unavailableReason || '不能沿用'))
+                : null);
+          }),
+          h('div', { className: 'ap-row' },
+            h('button', {
+              type: 'button', className: 'lwb-primary-button',
+              disabled: !reuseSelectedCount || Boolean(saving || live || formDirty),
+              onClick: () => void reuseSelected(),
+            }, saving === 'reuse' ? '正在沿用…' : `确认沿用所选平台（${reuseSelectedCount}）`),
+            h('span', { className: 'ap-faint' }, '这是一次单独确认；不会上传、提交或改写旧稿。沿用后仍需核对平台账号和发布设置。')))
+        : null;
+
       const stepPlatforms = h(Step, {
         key: 'platforms', index: '4', title: '平台与时间', hint: target ? '目标来自创作账号' : `${enabled.length} 个平台`,
         action: h('button', { type: 'button', className: 'lwb-primary-button', disabled: saving === 'adapt', onClick: () => void adapt() }, saving === 'adapt' ? '正在适配…' : '按平台适配'),
@@ -1277,8 +1552,23 @@ window.__ModuleLoader__.load({
               })));
         }))));
 
-      const stepDiff = draft.adapt?.at && enabled.length
-        ? h(Step, { key: 'diff', index: '5', title: '平台最终稿', hint: '手动改过的专稿会锁定，重新适配时保留' },
+      /* The final-copy section is readable before re-adaptation whenever there
+         is something truthful to show: a locked platform copy or an old draft
+         to compare. It never stands in for adaptation — the footer still asks
+         for "按平台适配" and confirmation still requires a fresh plan. */
+      const adapted = Boolean(draft.adapt?.at);
+      const hasLockedCopy = enabled.some(platform => draft.platforms?.[platform]?.locked === true);
+      const showFinalCopy = enabled.length > 0 && (adapted || hasLockedCopy || reuseRows.length > 0);
+      const stepDiff = showFinalCopy
+        ? h(Step, {
+          key: 'diff', index: '5',
+          title: adapted ? '平台最终稿' : hasLockedCopy ? '已锁定专稿与旧稿对照' : '旧版平台文字对照',
+          hint: adapted ? '手动改过的专稿会锁定，重新适配时保留' : '还没重新适配：这里不表示已按当前底稿完成适配',
+          testId: 'publish-final-copy', adapted,
+        },
+          !adapted && h('p', { className: 'ap-note', 'data-test': 'publish-final-copy-stale' },
+            '还没重新适配：下面显示已锁定的平台专稿和旧稿对照，不代表已按当前底稿生成最终稿。可以先查看、沿用旧稿或解锁，准备好后再点「按平台适配」并核对发布方案。'),
+          reuseBlock,
           enabled.map(platform => {
             const cfg = draft.platforms[platform];
             const details = {
@@ -1290,9 +1580,11 @@ window.__ModuleLoader__.load({
               h(multiline ? 'textarea' : 'input', { className: multiline ? 'ap-textarea' : 'ap-input', value: value || '',
                 onChange: e => patchPlatform(platform, { [key]: e.target.value, locked: true }) }));
             const tags = platform === 'bilibili' ? 'tags' : 'hashtags';
+            const conflict = lockConflicts.find(item => item.platform === platform) || null;
             return h('details', { className: 'ap-step', key: platform },
-              h('summary', { style: { cursor: 'pointer' } }, NAME[platform] + ' · ' + (cfg.title || cfg.shortTitle || draft.copy.title) + (cfg.locked ? ' · 已锁定' : '')),
-              h('p', { className: 'ap-faint' }, draft.adapt.notes?.[platform]?.join(' · ')),
+              h('summary', { style: { cursor: 'pointer' } }, NAME[platform] + ' · ' + (cfg.title || cfg.shortTitle || draft.copy.title) + (cfg.locked ? ' · 已锁定' : '') + (conflict ? ' · 旧基准有差异' : '')),
+              h('p', { className: 'ap-faint' }, draft.adapt?.notes?.[platform]?.join(' · ')),
+              conflict ? h('p', { className: 'ap-error' }, `${conflict.summary}发布前需要明确核对保留这份专稿，或解锁后重新适配；普通保存和只改一个字段都不会清除这个差异。`) : null,
               TITLE_MAX[platform] && input('title', '标题', cfg.title),
               input('description', '正文', cfg.description, true),
               platform !== 'youtube' && h('label', { className: 'ap-field' }, tags === 'tags' ? '标签' : '话题',

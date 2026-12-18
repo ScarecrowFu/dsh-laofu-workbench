@@ -55,15 +55,6 @@ function sameSnapshot(left, right) {
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
-function lockedCopyFields(entry) {
-  return {
-    title: entry.title || '',
-    description: entry.description || '',
-    tags: entry.tags || [],
-    hashtags: entry.hashtags || [],
-  }
-}
-
 function intakeOf(value, previous = null) {
   const source = value && typeof value === 'object' ? value : previous
   if (!source || typeof source !== 'object') return { unresolved: [], notes: [], negations: {} }
@@ -414,14 +405,14 @@ export function normalizeTask(input, previous = null) {
       entry[key] = typeof fallback === 'boolean' ? (value === undefined ? fallback : Boolean(value)) : text(value ?? fallback, 300)
     }
     entry.locked = Boolean(incoming.locked ?? previousOne.locked)
-    // A lock remembers the base it was agreed against. Editing the locked
-    // platform copy itself is an acknowledgement of the current base; editing
-    // only the base copy keeps the old snapshot so the difference can be shown.
-    const lockedFieldsChanged = Boolean(previous) && JSON.stringify(lockedCopyFields(entry)) !== JSON.stringify(lockedCopyFields(previousOne))
+    // A lock remembers the base it was agreed against. Editing one locked
+    // field is not an acknowledgement of every other difference: the snapshot
+    // stays put so `lockedConflicts` remains visible until the creator
+    // explicitly verifies the difference at confirmation or unlocks and
+    // re-adapts. A first lock still records the current base.
     if (entry.locked) {
       const inherited = previousOne.lockBase && typeof previousOne.lockBase === 'object' ? previousOne.lockBase : null
-      if (!previousOne.locked || !inherited || lockedFieldsChanged) entry.lockBase = baseSnapshot(task)
-      else entry.lockBase = inherited
+      entry.lockBase = !previousOne.locked || !inherited ? baseSnapshot(task) : inherited
     } else {
       entry.lockBase = null
     }
