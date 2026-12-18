@@ -73,7 +73,19 @@ export async function apply(ctx, config = {}) {
   ctx.provide('lwbAtsClient', account)
   ctx.provide('lwbPackEntitlements', entitlements)
   ctx.provide('lwbTaskModel', taskModel)
-  ctx.provide('lwbPackServices', new LwbPackServices(ctx, workspaces, { account, taskModel, entitlements }))
+  const packServices = new LwbPackServices(ctx, workspaces, { account, taskModel, entitlements })
+  ctx.provide('lwbPackServices', packServices)
+  // The studio's cross-stage plans tick here. The first tick only recovers:
+  // plans armed for a previous boot are paused, never auto-started. One tick
+  // performs at most one due local step per plan; no publish/upload/model call
+  // exists in that vocabulary. A test host can disable it with interval 0.
+  ctx.effect(() => {
+    const configured = Number(process.env.LWB_STUDIO_PLAN_INTERVAL_MS)
+    if (configured === 0) return undefined
+    return packServices.studio.startScheduler({
+      intervalMs: Number.isFinite(configured) && configured >= 1000 ? configured : 60_000,
+    })
+  }, 'lwb studio: background plan tick')
   // Product updates. The build record decides whether this installation may
   // update at all: a checkout has no `build.json`, and a local test build is not
   // the published product, so neither is ever offered a release.

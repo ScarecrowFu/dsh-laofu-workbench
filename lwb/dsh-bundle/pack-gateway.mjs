@@ -45,6 +45,20 @@ export class LwbPackGateway extends TypertRemoteService {
     return this.ctx.lwbPackServices.studio.change(request)
   }
 
+  /** Run one background-plan tick now (the scheduler runs the same method). */
+  async studioPlanTick() {
+    await this.ctx.lwbPackRuntime.ready()
+    const studio = this.ctx.lwbPackServices.studio
+    const tick = await studio.tick()
+    return { tick, studio: await studio.overview() }
+  }
+
+  /** Read-only preview of the layered preference merge for a given context. */
+  async studioPreferences(request) {
+    await this.ctx.lwbPackRuntime.ready()
+    return this.ctx.lwbPackServices.studio.resolvePreferences(request || {})
+  }
+
   async clientGraph() {
     await this.ctx.lwbPackRuntime.ready()
     return this.ctx.clientModules.graph()
@@ -87,7 +101,7 @@ decorateRemote(LwbPackGateway.prototype, 'list', 'list')
 decorateRemote(LwbPackGateway.prototype, 'market', 'market')
 decorateRemote(LwbPackGateway.prototype, 'load', 'load')
 decorateRemote(LwbPackGateway.prototype, 'unload', 'unload')
-for (const method of ['studio', 'studioSuggest', 'studioChange', 'clientGraph', 'toolCatalog', 'visibility', 'clearData', 'unregisterWorkspace', 'executionStatus']) {
+for (const method of ['studio', 'studioSuggest', 'studioChange', 'studioPlanTick', 'studioPreferences', 'clientGraph', 'toolCatalog', 'visibility', 'clearData', 'unregisterWorkspace', 'executionStatus']) {
   decorateRemote(LwbPackGateway.prototype, method, method)
 }
 

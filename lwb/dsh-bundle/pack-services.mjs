@@ -210,7 +210,32 @@ function routeAvailability(route) {
 export class LwbPackServices {
   constructor(ctx, workspaces, { account, taskModel, entitlements } = {}) {
     this.ctx = ctx; this.workspaces = workspaces; this.scopes = new Map(); this.account = account; this.taskModel = taskModel; this.entitlements = entitlements
-    this.studio = new Studio(studioRuntime.productHome)
+    // Seams the studio cannot derive without the host: which scene model route
+    // a planning call would use, and whether the LWB account is signed in.
+    // Both are read-only. Neither performs a payment or a model call.
+    this.studio = new Studio(studioRuntime.productHome, {
+      route: async () => {
+        const selection = this.defaultSelection()
+        if (!selection) {
+          return { provider: null, model: null, state: 'unselected', ref: null, reason: '尚未选择场景任务模型，请在“设置 → 场景任务默认模型”中完成配置。' }
+        }
+        return { provider: selection.provider, model: selection.model, ...await modelRouteState(this.ctx, selection.provider) }
+      },
+      login: async () => {
+        if (!this.account) return { state: 'unknown', detail: 'LWB 账号服务不可用，无法检查登录状态。' }
+        try {
+          const status = await this.account.status()
+          return status?.user
+            ? { state: 'ok', detail: status.user.email || status.user.id || 'LWB 账号已登录。' }
+            : { state: 'missing', detail: '尚未登录 LWB 账号，请到设置中登录。' }
+        } catch (error) {
+          if (error?.code === 'LWB_ATS_NOT_AUTHENTICATED' || error?.status === 401) {
+            return { state: 'missing', detail: '尚未登录 LWB 账号或登录已失效，请到设置中重新登录。' }
+          }
+          return { state: 'unknown', detail: `无法确认 LWB 登录状态：${error?.message || '服务不可用'}` }
+        }
+      },
+    })
     this.sessionPolicies = new WeakMap(); this.packPresets = new Map()
     /**
      * What each pack Session was opened with, by Session id.

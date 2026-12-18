@@ -110,7 +110,9 @@ test('AI can only suggest a host-provided transfer and cannot submit to a platfo
   assert.throws(() => parseSuggestion('not-json', actions), /方案/)
 })
 test('planning remains read only until acceptance, limits titles and stops the listener', async t => {
-  const { studio, root } = await setup(t)
+  const root = await mkdtemp(join(tmpdir(), 'studio-planning-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const studio = new Studio(root, { route: async () => ({ provider: 'lwb', model: 'planner-model', state: 'ready' }) })
   let handler, stopped = false
   const ctx = { on(_, fn) { handler = fn; return () => { stopped = true } } }
   const scope = { request: fn => fn({workspacePath:root}), signal: new AbortController().signal,
@@ -122,10 +124,20 @@ test('planning remains read only until acceptance, limits titles and stops the l
       } })
     } }
   studio.register({ id: 'test', name: 'test' }, scope, { planner: true, list: () => [] })
-  const { ideas } = await studio.suggest(ctx, { prompt: '准备一期' })
+  // An AI planning call is now preceded by a quote bound to its route and cap.
+  const quoted = await studio.change({ op: 'cost-quote', revision: 0, prompt: '准备一期', includeTitles: false })
+  assert.equal(quoted.quote.status, 'quoted')
+  assert.equal(quoted.quote.blocked, false)
+  const authorized = await studio.change({ op: 'cost-authorize', revision: 1, planId: quoted.quote.id, cap: quoted.quote.estimate.creditsMax })
+  const { ideas, cost } = await studio.suggest(ctx, {
+    prompt: '准备一期', planId: quoted.quote.id, authorizationId: authorized.authorization.id,
+  })
   assert.equal(stopped, true)
+  assert.equal(cost.charged, false, 'the gate is a simulated budget, never a real charge')
+  assert.equal(cost.settled, true)
   assert.equal((await studio.read()).briefs.length, 0)
-  await studio.change({ op: 'plan', ideas, revision: 0 })
+  const revision = (await studio.read()).revision
+  await studio.change({ op: 'plan', ideas, revision })
   assert.equal((await studio.read()).briefs[0].title, '第一条')
 })
 

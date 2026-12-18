@@ -900,6 +900,42 @@ window.__ModuleLoader__.load({
       .studio-mark[data-type=idea] {background:var(--lwb-warm-soft);color:var(--lwb-warm)}
       .studio-mark[data-type=video] {background:var(--lwb-green-soft);color:var(--lwb-green)}
       @media(max-width:1020px){.studio-layout {grid-template-columns:minmax(0,1fr)}.studio-composer{padding:16px}.studio-root{gap:16px}}
+      .studio-context {border:1px dashed var(--lwb-line);border-radius:12px;padding:10px 14px;font-size:13px;color:var(--lwb-muted)}
+      .studio-context summary {cursor:pointer}
+      .studio-context-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:10px}
+      .studio-context-grid .studio-field {min-width:0}
+      .studio-context-grid .lwb-input,.studio-context-grid .lwb-select,.studio-plan-editor-step .lwb-input,.studio-plan-editor-step .lwb-select {width:100%;max-width:100%;box-sizing:border-box;min-width:0}
+      .studio-cost-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+      .studio-cost-grid > div {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+      .studio-cost-sub {font-size:12px;color:var(--lwb-muted);overflow-wrap:anywhere}
+      .studio-cost-warn {color:var(--lwb-red);font-weight:600}
+      .studio-cost-controls {align-items:flex-end}
+      .studio-cost-controls .studio-field {min-width:0}
+      .studio-cost-controls .lwb-input {width:140px;max-width:100%}
+      .studio-pref-row {display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;font-size:13px;min-width:0;overflow-wrap:anywhere}
+      .studio-pref-row span {color:var(--lwb-muted)}
+      .studio-pref-row em {font-style:normal;font-size:11px;color:var(--lwb-blue);background:var(--lwb-blue-soft);border-radius:6px;padding:1px 6px;white-space:nowrap}
+      .studio-pref-list {display:grid;gap:4px;margin-top:6px}
+      .studio-preferences,.studio-plans {display:grid;gap:12px;min-width:0}
+      .studio-pref-layer,.studio-plan,.studio-plan-editor-step {border:1px solid var(--lwb-line);border-radius:13px;background:var(--lwb-surface);padding:14px 16px;display:grid;gap:8px;min-width:0}
+      .studio-pref-layer-head {display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+      .studio-pref-layer p,.studio-plan p {margin:0;font-size:13px;color:var(--lwb-muted);overflow-wrap:anywhere}
+      .studio-plan-list {display:grid;gap:12px}
+      .studio-plan-steps {display:grid;gap:8px}
+      .studio-plan-step {border:1px solid var(--lwb-line);border-radius:10px;padding:10px 12px;display:grid;gap:3px;min-width:0}
+      .studio-plan-step[data-status=failed] {border-color:var(--lwb-red-line);background:var(--lwb-red-soft)}
+      .studio-plan-step[data-status=blocked] {border-color:var(--lwb-warm-soft);background:var(--lwb-warm-soft)}
+      .studio-plan-step[data-status=done] {background:var(--lwb-green-soft);border-color:var(--lwb-green-soft)}
+      .studio-plan-step-head {display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}
+      .studio-plan-step-head strong {font-size:14px}
+      .studio-plan-step-head .studio-date {text-align:right}
+      .studio-plan-reason {color:var(--lwb-red);font-size:13px;overflow-wrap:anywhere}
+      .studio-plan-editor-step {border:1px dashed var(--lwb-line)}
+      .studio-plan-editor-step .studio-field {min-width:0}
+      .studio-cost-coverage {font-size:13px;color:var(--lwb-muted)}
+      .studio-cost-coverage summary {cursor:pointer}
+      .studio-cost-coverage p {margin:4px 0 0;overflow-wrap:anywhere}
+      @media(max-width:1020px){.studio-cost-grid{grid-template-columns:minmax(0,1fr)}.studio-context-grid{grid-template-columns:minmax(0,1fr)}}
 
       .lwb-task-model p { margin:0; line-height:1.6; } .lwb-task-model .lwb-field { display:grid; gap:8px; } .lwb-service-card { padding:18px; border:1px solid var(--lwb-line); border-radius:12px; background:var(--lwb-surface); display:grid; gap:12px; color:var(--lwb-ink); } .lwb-service-card p { margin:0; line-height:1.6; } .lwb-service-email { overflow-wrap:anywhere; color:var(--lwb-muted); } .lwb-service-card .lwb-account-metrics { display:grid; gap:16px; grid-template-columns:1fr 1fr; } .lwb-service-card .lwb-account-metrics > div { display:grid; gap:6px; min-width:0; } .lwb-service-card .lwb-account-metrics span { color:var(--lwb-muted); font-size:12px; } .lwb-service-card .lwb-account-metrics strong { overflow-wrap:anywhere; font-size:16px; } .lwb-account-return { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:15px 20px; } .lwb-account-return > span { color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.5; }
       :root {
@@ -2024,6 +2060,33 @@ window.__ModuleLoader__.load({
       return [...packs].sort((left, right) => priority(left) - priority(right));
     }
 
+    const STUDIO_PREF_FIELDS = [
+      ['audience', '目标观众', 300], ['style', '写作风格', 500], ['tone', '语气', 200],
+      ['avoid', '避免', 300], ['notes', '补充说明', 500],
+    ];
+    const STUDIO_PREF_PLATFORMS = [['douyin', '抖音'], ['bilibili', '哔哩哔哩'], ['xiaohongshu', '小红书'], ['kuaishou', '快手'], ['wechat', '视频号'], ['youtube', 'YouTube']];
+    const STUDIO_PREF_LABELS = Object.fromEntries(STUDIO_PREF_FIELDS.map(([key, label]) => [key, label]));
+    const STUDIO_STEP_STATUS = { pending: '未开始', running: '执行中', done: '已完成', blocked: '已阻塞', failed: '失败', interrupted: '中断待核对', cancelled: '已取消', skipped: '已跳过' };
+    const STUDIO_PLAN_STATUS = { active: '等待执行', paused: '已暂停', blocked: '等待前置条件', failed: '已停止', completed: '已完成', cancelled: '已取消' };
+    const STUDIO_STEP_ACTIONS = { check: '检查条件', remind: '提醒', handoff: '本地准备交接' };
+    const STUDIO_REQUIREMENTS = [['login:lwb', 'LWB 账号已登录'], ['budget:1', '模拟预算 ≥ 1 点'], ['model', '场景模型可用'], ['login:platform', '平台登录（无法自动检查）']];
+    const studioPlatformName = id => (STUDIO_PREF_PLATFORMS.find(item => item[0] === id) || [id, id])[1];
+    const studioPrefSummary = values => {
+      const parts = STUDIO_PREF_FIELDS.filter(([key]) => values && values[key] && (!Array.isArray(values[key]) || values[key].length)).map(([key, label]) => `${label}：${Array.isArray(values[key]) ? values[key].map(studioPlatformName).join('、') : values[key]}`);
+      if (values && Array.isArray(values.platforms) && values.platforms.length) parts.push('常用平台：' + values.platforms.map(studioPlatformName).join('、'));
+      return parts.join(' · ');
+    };
+    const studioDueLabel = value => { const ms = Date.parse(value || ''); return Number.isFinite(ms) ? new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '未设时间'; };
+    const studioLocalInput = ms => { const d = new Date(ms); const pad = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    const studioRequirementLabel = key => {
+      if (key === 'login:lwb') return 'LWB 账号已登录';
+      if (key === 'login:platform') return '平台登录（无法自动检查）';
+      if (key === 'model') return '场景模型可用';
+      if (key.startsWith('budget:')) return `模拟预算 ≥ ${Number(key.slice(7)) || 0} 点`;
+      if (key.startsWith('service:')) return `服务 ${key.slice(8)} 已加载`;
+      return key;
+    };
+
     function StudioHome() {
       const { packs, phase } = usePackCatalog();
       const [data, setData] = React.useState(null);
@@ -2037,14 +2100,14 @@ window.__ModuleLoader__.load({
       const [limit, setLimit] = React.useState(10);
       const [suggestion, setSuggestion] = React.useState(null);
       const [includeTitles, setIncludeTitles] = React.useState(false);
-      const propose = async () => {
-        setBusy(true); setError(''); setNotice('');
-        try {
-          const answer = await packOperation('studioSuggest', { prompt, includeTitles });
-          setSuggestion({ ...answer, instruction: prompt });
-        } catch (e) { setError(e.message); }
-        finally { setBusy(false); }
-      };
+      // M3: cost confirmation, layered preferences, cross-stage plans.
+      const [cost, setCost] = React.useState(null);
+      const [costCap, setCostCap] = React.useState('');
+      const [costContext, setCostContext] = React.useState({ series: '', platform: '', onceTone: '', onceAvoid: '' });
+      const [prefEditor, setPrefEditor] = React.useState(null);
+      const [planEditor, setPlanEditor] = React.useState(null);
+      const [tickBusy, setTickBusy] = React.useState(false);
+      const [planMessage, setPlanMessage] = React.useState('');
       const ticket = React.useRef(0);
       const reload = React.useCallback(async () => {
         const n = ++ticket.current;
@@ -2067,6 +2130,17 @@ window.__ModuleLoader__.load({
         }
         navTo('capability', capabilityRoute(id, menu), item);
       };
+      // Mutations that must not clear the prompt/suggestion (preferences, cost, plans).
+      const mutate = async (request) => {
+        if (busy) return null;
+        setBusy(true); setError('');
+        try {
+          const result = await packOperation('studioChange', { revision: data.revision, ...request });
+          await reload();
+          return result;
+        } catch (e) { setError(e.message); return null; }
+        finally { setBusy(false); }
+      };
       const change = async (request) => {
         if (busy) return;
         setBusy(true); setError('');
@@ -2078,12 +2152,153 @@ window.__ModuleLoader__.load({
         } catch (e) { setError(e.message); }
         finally { setBusy(false); }
       };
+      // --- M3 cost confirmation -------------------------------------------------
+      const quoteCost = async (overrides = {}) => {
+        if (busy) return;
+        const text = prompt.trim();
+        if (!text) return;
+        const include = overrides.includeTitles === undefined ? includeTitles : overrides.includeTitles;
+        const ctx = { ...costContext, ...(overrides.context || {}) };
+        const once = {};
+        if ((ctx.onceTone || '').trim()) once.tone = ctx.onceTone.trim();
+        if ((ctx.onceAvoid || '').trim()) once.avoid = ctx.onceAvoid.trim();
+        setBusy(true); setError(''); setNotice('');
+        try {
+          const result = await packOperation('studioChange', {
+            revision: data.revision, op: 'cost-quote', prompt: text, includeTitles: include,
+            series: ctx.series || '', platform: ctx.platform || '', ...(Object.keys(once).length ? { once } : {}),
+          });
+          await reload();
+          setSuggestion(null);
+          setCost({ ...result.quote, costSummary: result.costSummary, coverage: result.coverage });
+          setCostCap(String(result.quote.estimate.creditsMax));
+        } catch (e) { setError(e.message); }
+        finally { setBusy(false); }
+      };
+      const updateContext = (patch) => {
+        setCostContext(prev => ({ ...prev, ...patch }));
+        if (cost) { setCost(null); setNotice('本次范围已变化，请重新点击「AI 策划」确认费用。'); }
+      };
+      const authorizeAndRun = async () => {
+        if (busy || !cost) return;
+        const text = prompt.trim();
+        if (text !== cost.scope.prompt) { setError('指令内容已改动，请重新点击「AI 策划」确认本次费用。'); return; }
+        const cap = Number(costCap);
+        if (!Number.isSafeInteger(cap)) { setError('授权上限必须是整数（模拟点）。'); return; }
+        setBusy(true); setError(''); setNotice('');
+        try {
+          const authorized = await packOperation('studioChange', { revision: data.revision, op: 'cost-authorize', planId: cost.id, cap });
+          const once = cost.context.once && Object.keys(cost.context.once).length ? cost.context.once : undefined;
+          const answer = await packOperation('studioSuggest', {
+            prompt: cost.scope.prompt, includeTitles: cost.request.includeTitles,
+            series: cost.context.series || '', platform: cost.context.platform || '',
+            ...(once ? { once } : {}), planId: cost.id, authorizationId: authorized.authorization.id,
+          });
+          setCost(null);
+          setSuggestion({ ...answer, instruction: cost.scope.prompt });
+          await reload();
+        } catch (e) {
+          await reload().catch(() => {});
+          setError(e.message);
+        } finally { setBusy(false); }
+      };
+      // --- M3 layered preferences ----------------------------------------------
+      const openPrefEditor = (scope, key = '') => {
+        const view = data.preferenceView || {};
+        const source = scope === 'general' ? (view.general || {})
+          : scope === 'platform' ? ((view.platformLayers || []).find(item => item.key === key)?.values || {})
+            : ((view.seriesLayers || []).find(item => item.key === key)?.values || {});
+        const existing = scope === 'general' ? Boolean(studioPrefSummary(view.general))
+          : scope === 'platform' ? Boolean((view.platformLayers || []).find(item => item.key === key))
+            : Boolean((view.seriesLayers || []).find(item => item.key === key));
+        setPrefEditor({ scope, key: scope === 'general' ? '' : (key || (scope === 'platform' ? STUDIO_PREF_PLATFORMS[0][0] : '')), existing,
+          values: { audience: source.audience || '', style: source.style || '', tone: source.tone || '', avoid: source.avoid || '', notes: source.notes || '', platforms: Array.isArray(source.platforms) ? source.platforms : [] } });
+      };
+      const savePreference = async () => {
+        if (!prefEditor) return;
+        const entry = prefEditor;
+        if (entry.scope !== 'general' && !String(entry.key || '').trim()) { setError(entry.scope === 'platform' ? '请选择平台。' : '请填写系列名称。'); return; }
+        const result = await mutate({ op: 'preference', scope: entry.scope, ...(entry.scope === 'general' ? {} : { key: entry.key }), values: entry.values });
+        if (result) { setPrefEditor(null); setNotice('偏好已保存。只影响之后的策划与交接，不会改写已经确认的交接。'); }
+      };
+      const revokePreference = async (scope, key) => {
+        const result = await mutate({ op: 'preference', scope, ...(scope === 'general' ? {} : { key }), remove: true });
+        if (result) { setPrefEditor(null); setNotice(scope === 'general' ? '已撤销通用偏好（保留称呼）。' : '已撤销这一层偏好。'); }
+      };
+      // --- M3 cross-stage background plans --------------------------------------
+      const runTick = async () => {
+        if (busy || tickBusy) return;
+        setTickBusy(true); setError(''); setPlanMessage('');
+        try {
+          const result = await packApi('lwbPacks')('studioPlanTick');
+          if (result.studio) setData(result.studio);
+          setPlanMessage(result.tick?.message || '已检查。');
+        } catch (e) { setError(e.message); }
+        finally { setTickBusy(false); }
+      };
+      const planAction = async (op, plan) => {
+        const labels = { 'plan-pause': '已暂停计划。', 'plan-resume': '已继续计划；到期且条件满足时才会执行下一步。', 'plan-retry-step': '已确认核对并重试当前步骤；点击「立即检查到期步骤」立即执行，或等后台检查。', 'plan-cancel': '已取消计划，未开始的步骤不会执行。', 'plan-remove': '已移除计划。' };
+        const result = await mutate({ op, id: plan.id });
+        if (result) setPlanMessage(labels[op] || '已更新计划。');
+      };
+      const updatePlanStep = (index, patch) => setPlanEditor(prev => prev && ({ ...prev, steps: prev.steps.map((step, i) => i === index ? { ...step, ...patch } : step) }));
+      const sourceKeyOf = row => JSON.stringify([row.from, row.id, row.version]);
+      const targetKeyOf = action => JSON.stringify([action.to, action.action]);
+      const nextMorning = (days, hour = 9, minute = 30) => {
+        const d = new Date(Date.now() + days * 86400000);
+        d.setHours(hour, minute, 0, 0);
+        return studioLocalInput(d.getTime());
+      };
+      const openPlanEditor = (kind) => {
+        if (kind === 'week') {
+          setPlanEditor({ kind: 'week', title: '本周内容计划', steps: [
+            { title: '检查 LWB 登录与模拟预算', action: 'check', dueAt: nextMorning(1), requires: ['login:lwb', 'budget:1'], sourceKey: '', targetKey: '', instruction: '' },
+            { title: '提醒：确认本周选题与写稿进度', action: 'remind', dueAt: nextMorning(2), requires: [], sourceKey: '', targetKey: '', instruction: '' },
+            { title: '核对发布草稿与回执，确认需要你处理的事项', action: 'check', dueAt: nextMorning(4), requires: ['login:lwb', 'budget:1'], sourceKey: '', targetKey: '', instruction: '' },
+          ] });
+          return;
+        }
+        const safeActions = data?.automation?.safeHandoffActions || [];
+        const planItems = itemsForPlan(items);
+        const first = planItems[0];
+        const firstAction = first ? safeActions.find(action => action.accepts.includes(first.type)) : null;
+        const steps = [{ title: '检查服务、登录与模拟预算', action: 'check', dueAt: studioLocalInput(Date.now() + 3600000), requires: ['login:lwb', 'budget:1'], sourceKey: '', targetKey: '', instruction: '' }];
+        if (first && firstAction) steps.push({ title: `把「${first.title}」交给${firstAction.packName}（只建本地草稿/项目）`, action: 'handoff', dueAt: nextMorning(1), requires: ['login:lwb'], sourceKey: sourceKeyOf(first), targetKey: targetKeyOf(firstAction), instruction: '' });
+        steps.push({ title: '提醒：到对应工作区确认本地草稿/项目进度', action: 'remind', dueAt: nextMorning(2), requires: [], sourceKey: '', targetKey: '', instruction: '' });
+        setPlanEditor({ kind: 'cross-stage', title: '跨阶段内容计划', steps });
+      };
+      const savePlanEditor = async () => {
+        if (!planEditor) return;
+        let steps;
+        try {
+          steps = planEditor.steps.map(step => {
+            const out = { title: step.title, action: step.action, dueAt: step.dueAt ? new Date(step.dueAt).toISOString() : '', requires: [...(step.requires || [])] };
+            if (step.action === 'handoff') {
+              const source = JSON.parse(step.sourceKey || '[]');
+              const target = JSON.parse(step.targetKey || '[]');
+              out.input = { from: source[0], id: source[1], version: source[2], to: target[0], action: target[1], instruction: step.instruction || '' };
+            } else if (step.action === 'remind') out.input = {};
+            return out;
+          });
+        } catch { setError('请为交接步骤选择有效的来源与目标。'); return; }
+        const result = await mutate({ op: 'plan-create', kind: planEditor.kind, title: planEditor.title, steps });
+        if (result) {
+          setPlanEditor(null);
+          setPlanMessage(`已创建计划「${result.plan?.title || planEditor.title}」，共 ${result.plan?.steps?.length || steps.length} 步。到期且前置条件满足后才会执行。`);
+        }
+      };
       if (!data) return h('div', { className: 'studio-info' }, error || '正在读取工作室…', error && btn('重试', reload));
       const actions = data.sources.flatMap(source => source.actions.map(action => ({ ...action, to: source.id })));
       const items = [
         ...data.briefs.map(row => ({ ...row, from: 'studio', type: 'idea', name: row.series || '灵感', status: row.archived ? '已归档' : row.day ? '计划 ' + row.day : '待策划' })),
         ...data.sources.flatMap(source => source.rows.map(row => ({ ...row, from: source.id, name: source.name }))),
       ].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+      const safeActions = data.automation?.safeHandoffActions || [];
+      const itemsForPlan = list => list.filter(row => (typeof row.version === 'number' || typeof row.version === 'string') && safeActions.some(action => action.accepts.includes(row.type)));
+      const planItems = itemsForPlan(items);
+      const plans = data.plans || [];
+      const planRunner = data.planRunner || {};
+      const prefView = data.preferenceView || { general: {}, platformLayers: [], seriesLayers: [] };
       const tabs = { '全部': () => true, '待处理': row => row.attention, '进行中': row => row.type === 'running', '计划': row => row.day || row.type === 'schedule', '灵感与选题': row => row.type === 'idea', '制作': row => ['project','experiment','running'].includes(row.type), '成片': row => row.type === 'video', '发布': row => row.type === 'distribution', '归档': row => row.archived };
       // Group by actual handoffs, never by matching titles. Independent
       // drafts can have identical names. Filters still expose each child.
@@ -2159,6 +2374,187 @@ window.__ModuleLoader__.load({
             !row.archived && next.map(action => btn(action.label, () => invoke(row, action, row.type === 'video' ? prompt : ''), false, { key: action.to + action.key }))),
           related && h('div', { className: 'studio-related' }, related.map(child => rowView(child, depth + 1))));
       };
+      // --- M3 render fragments --------------------------------------------------
+      const prefRows = (values, sources) => Object.entries(values || {}).map(([key, value]) =>
+        h('div', { className: 'studio-pref-row', key },
+          h('span', null, STUDIO_PREF_LABELS[key] || key),
+          h('strong', null, Array.isArray(value) ? value.map(studioPlatformName).join('、') : String(value)),
+          h('em', null, sources?.[key]?.label || '')));
+      const costView = cost && h('section', { className: 'studio-composer studio-cost' },
+        h('h2', null, '确认本次 AI 策划的范围与费用'),
+        cost.blocked && h('p', { role: 'alert', className: 'studio-cost-warn' }, '当前无法授权：' + (cost.blockReason || '模型路由不可用')),
+        h('div', { className: 'studio-cost-grid' },
+          h('div', null,
+            h('strong', null, '发送范围'),
+            h('p', null, `本次指令（${cost.scope.promptChars} 字）${cost.scope.includeTitles ? ` + 最近 ${cost.scope.choicesSent} 项标题与状态` : '；不附候选标题'}`),
+            cost.context.series ? h('p', { className: 'studio-cost-sub' }, `系列：${cost.context.series}`) : null,
+            cost.context.platform ? h('p', { className: 'studio-cost-sub' }, `平台：${studioPlatformName(cost.context.platform)}`) : null,
+            Object.keys(cost.scope.preferenceValues || {}).length
+              ? h('div', { className: 'studio-pref-list' }, prefRows(cost.scope.preferenceValues, cost.scope.preferenceSources))
+              : h('p', { className: 'studio-cost-sub' }, '本次没有合并到长期偏好；只发送指令、必要资料与偏好。')),
+          h('div', null,
+            h('strong', null, '模型路由与计费方'),
+            h('p', null, `${cost.route.label} · ${cost.route.model || '未选择模型'}`),
+            h('p', null, cost.route.billingParty),
+            h('p', { className: 'studio-cost-sub' }, `凭据状态：${cost.route.stateLabel}`)),
+          h('div', null,
+            h('strong', null, '消耗边界（模拟）'),
+            h('p', null, `估算 ${cost.estimate.creditsMin}–${cost.estimate.creditsMax} 模拟点；单次授权上限至少 ${cost.estimate.creditsMax} 模拟点。`),
+            h('p', { className: 'studio-cost-sub' }, cost.estimate.basis),
+            h('p', { className: 'studio-cost-sub' }, `模拟余额 ${cost.costSummary.balance} · 已预留 ${cost.costSummary.reserved} · 可用 ${cost.costSummary.available} 模拟点`))),
+        h('p', null, '这是模拟预算检查：不连接支付、不扣费，也不代表真实账单。实际模型费用由模型路由或账号服务按其规则结算。'),
+        h('label', { className: 'studio-line' }, h('input', { type: 'checkbox', checked: includeTitles, disabled: busy, onChange: e => { setIncludeTitles(e.target.checked); void quoteCost({ includeTitles: e.target.checked }); } }), '附上最近 12 项的标题与状态（更改会重新计算费用确认）'),
+        h('div', { className: 'studio-line studio-cost-controls' },
+          h('label', { className: 'studio-field' }, '单次授权上限（模拟点）',
+            h('input', { className: 'lwb-input', type: 'number', min: cost.estimate.creditsMax, max: cost.cap.max, step: 1, value: costCap, disabled: busy || cost.blocked, onChange: e => setCostCap(e.target.value) })),
+          h('span', { className: 'studio-date' }, `仅本次有效 · 至少 ${cost.estimate.creditsMax} · 最多 ${cost.cap.max}`)),
+        cost.coverage && h('details', { className: 'studio-cost-coverage' },
+          h('summary', null, '这次授权覆盖什么、不覆盖什么'),
+          h('p', null, '覆盖：' + (cost.coverage.covered || []).join('；')),
+          (cost.coverage.uncovered || []).map((line, index) => h('p', { key: index }, '未覆盖：' + line))),
+        h('div', { className: 'studio-line' },
+          btn(busy ? '正在确认…' : '授权并生成方案', authorizeAndRun, true, { disabled: busy || cost.blocked || !Number.isSafeInteger(Number(costCap)) }),
+          btn('重新确认费用', () => void quoteCost(), false, { disabled: busy }),
+          btn('取消', () => setCost(null), false, { disabled: busy })));
+      const prefEditorView = prefEditor && h('section', { className: 'studio-composer studio-pref-editor' },
+        h('h2', null, prefEditor.scope === 'general' ? '编辑通用偏好' : prefEditor.scope === 'platform' ? '编辑平台偏好' : '编辑系列偏好'),
+        prefEditor.scope === 'platform' && h('label', { className: 'studio-field' }, '平台',
+          h('select', { className: 'lwb-select', value: prefEditor.key, onChange: e => setPrefEditor({ ...prefEditor, key: e.target.value }) }, STUDIO_PREF_PLATFORMS.map(([id, label]) => h('option', { key: id, value: id }, label)))),
+        prefEditor.scope === 'series' && h('label', { className: 'studio-field' }, '系列名称',
+          h('input', { className: 'lwb-input', value: prefEditor.key, maxLength: 80, placeholder: '如：咖啡实验室', onChange: e => setPrefEditor({ ...prefEditor, key: e.target.value }) })),
+        STUDIO_PREF_FIELDS.map(([key, label, max]) => h('label', { className: 'studio-field', key }, label,
+          h(key === 'notes' || key === 'style' ? 'textarea' : 'input', { className: 'lwb-input', value: prefEditor.values[key] || '', maxLength: max,
+            onChange: e => setPrefEditor({ ...prefEditor, values: { ...prefEditor.values, [key]: e.target.value } }) }))),
+        h('div', { className: 'studio-field' }, '常用平台',
+          h('div', { className: 'studio-line' }, STUDIO_PREF_PLATFORMS.map(([id, label]) => h('label', { key: id, className: 'studio-line' },
+            h('input', { type: 'checkbox', checked: (prefEditor.values.platforms || []).includes(id), onChange: e => {
+              const set = new Set(prefEditor.values.platforms || []);
+              if (e.target.checked) set.add(id); else set.delete(id);
+              setPrefEditor({ ...prefEditor, values: { ...prefEditor.values, platforms: [...set] } });
+            } }), label)))),
+        h('div', { className: 'studio-line' },
+          btn('保存偏好', savePreference, true), btn('取消', () => setPrefEditor(null)),
+          prefEditor.existing && btn('撤销这一层', () => void revokePreference(prefEditor.scope, prefEditor.key))));
+      const preferenceSection = h('section', { className: 'studio-plans studio-preferences' },
+        h('div', { className: 'studio-head' },
+          h('div', null, h('h2', null, '偏好分层'), h('p', { className: 'studio-date' }, prefView.note || '优先级：本次指令 > 已确认平台稿 > 系列设置 > 平台设置 > 通用偏好。')),
+          h('div', { className: 'studio-line' },
+            btn('编辑通用偏好', () => openPrefEditor('general'), false, { disabled: busy }),
+            btn('＋ 平台偏好', () => openPrefEditor('platform'), false, { disabled: busy }),
+            btn('＋ 系列偏好', () => openPrefEditor('series'), false, { disabled: busy }))),
+        prefEditorView,
+        h('div', { className: 'studio-pref-layer' },
+          h('div', { className: 'studio-pref-layer-head' }, h('strong', null, '通用偏好'), h('span', { className: 'studio-date' }, '来自创作偏好与通用设置 · 优先级最低')),
+          studioPrefSummary(prefView.general) ? h('p', null, studioPrefSummary(prefView.general)) : h('p', { className: 'studio-date' }, '还没有通用偏好。'),
+          studioPrefSummary(prefView.general) && btn('撤销通用偏好', () => void revokePreference('general'), false, { disabled: busy })),
+        (prefView.platformLayers || []).map(layer => h('div', { key: 'platform:' + layer.key, className: 'studio-pref-layer' },
+          h('div', { className: 'studio-pref-layer-head' }, h('strong', null, '平台 · ' + layer.label), h('span', { className: 'studio-date' }, '高于通用偏好，低于系列设置')),
+          h('p', null, studioPrefSummary(layer.values)),
+          h('div', { className: 'studio-line' }, btn('编辑', () => openPrefEditor('platform', layer.key), false, { disabled: busy }), btn('撤销', () => void revokePreference('platform', layer.key), false, { disabled: busy })))),
+        (prefView.seriesLayers || []).map(layer => h('div', { key: 'series:' + layer.key, className: 'studio-pref-layer' },
+          h('div', { className: 'studio-pref-layer-head' }, h('strong', null, '系列 · ' + layer.label), h('span', { className: 'studio-date' }, '高于平台设置，低于已确认平台稿')),
+          h('p', null, studioPrefSummary(layer.values)),
+          h('div', { className: 'studio-line' }, btn('编辑', () => openPrefEditor('series', layer.key), false, { disabled: busy }), btn('撤销', () => void revokePreference('series', layer.key), false, { disabled: busy })))),
+        h('p', { className: 'studio-date' }, '“加入待写稿”会把该系列的「目标观众 / 写作风格」带入口播；AI 策划会收到合并后的全部偏好与来源。已确认的平台稿由各发布草稿自己保存，工作室不读取平台包私有稿件。历史观察和过往链接不会自动成为规则。'));
+      const planStepLine = (step, index) => {
+        const resultText = step.result && (step.result.message || step.result.text || (step.result.result && step.result.result.title));
+        const reason = step.status === 'blocked' && Array.isArray(step.blockedBy)
+          ? step.blockedBy.filter(item => !item.ok).map(item => `${item.label}：${item.detail}`).join('；')
+          : step.error;
+        return h('div', { className: 'studio-plan-step', key: step.id, 'data-status': step.status },
+          h('div', { className: 'studio-plan-step-head' },
+            h('strong', null, `${index + 1}. ${step.title}`),
+            h('span', { className: 'studio-date' }, `${studioDueLabel(step.dueAt)} · ${STUDIO_STEP_STATUS[step.status] || step.status} · ${STUDIO_STEP_ACTIONS[step.action] || step.action}`)),
+          step.requires?.length ? h('p', { className: 'studio-cost-sub' }, '前置条件：' + step.requires.map(studioRequirementLabel).join('、')) : null,
+          reason && h('p', { className: 'studio-plan-reason' }, reason),
+          resultText && h('p', { className: 'studio-cost-sub' }, `结果：${resultText}`),
+          step.attempts > 0 && h('p', { className: 'studio-date' }, `尝试 ${step.attempts} 次`));
+      };
+      const renderPlan = (plan) => {
+        const current = plan.steps.find(step => !['done', 'cancelled', 'skipped'].includes(step.status));
+        const retryable = current && ['failed', 'interrupted'].includes(current.status) && !['completed', 'cancelled'].includes(plan.status);
+        const resumable = plan.status === 'paused' && !(current && ['failed', 'interrupted'].includes(current.status));
+        const doneCount = plan.steps.filter(step => step.status === 'done').length;
+        return h('article', { className: 'studio-plan', key: plan.id, 'data-status': plan.status },
+          h('div', { className: 'studio-head' },
+            h('div', null,
+              h('strong', null, plan.title),
+              h('p', { className: 'studio-date' }, `${plan.kind === 'week' ? '一周计划' : '跨阶段计划'} · ${STUDIO_PLAN_STATUS[plan.status] || plan.status} · ${doneCount}/${plan.steps.length} 步完成`)),
+            h('div', { className: 'studio-line' },
+              (plan.status === 'active' || plan.status === 'blocked') && btn('暂停', () => void planAction('plan-pause', plan), false, { disabled: busy }),
+              resumable && btn('继续计划', () => void planAction('plan-resume', plan), true, { disabled: busy }),
+              retryable && btn('已核对，重试此步', () => void planAction('plan-retry-step', plan), true, { disabled: busy }),
+              !['completed', 'cancelled'].includes(plan.status) && btn('取消计划', () => void planAction('plan-cancel', plan), false, { disabled: busy }),
+              ['completed', 'cancelled'].includes(plan.status) && btn('移除', () => void planAction('plan-remove', plan), false, { disabled: busy }))),
+          plan.stopReason && h('p', { className: 'studio-plan-reason' }, plan.stopReason),
+          h('div', { className: 'studio-plan-steps' }, plan.steps.map(planStepLine)),
+          Array.isArray(plan.events) && plan.events.length > 0 && h('details', { className: 'studio-detail' },
+            h('summary', null, `执行记录（${plan.events.length}）`),
+            plan.events.slice(0, 8).map((event, index) => h('p', { key: index }, `${new Date(event.at).toLocaleString('zh-CN')} · ${event.message}`))));
+      };
+      const planStepEditor = (step, index) => {
+        const source = planItems.find(row => sourceKeyOf(row) === step.sourceKey) || null;
+        const targets = safeActions.filter(action => !source || action.accepts.includes(source.type));
+        const sourceOptions = planItems.map(row => h('option', { key: sourceKeyOf(row), value: sourceKeyOf(row) }, `${row.title} · ${row.from}`));
+        const targetOptions = targets.map(action => h('option', { key: targetKeyOf(action), value: targetKeyOf(action) }, `${action.packName} · ${action.label}`));
+        const sourceSelect = h('select', { className: 'lwb-select', value: step.sourceKey, onChange: e => {
+          const nextKey = e.target.value;
+          const nextSource = planItems.find(row => sourceKeyOf(row) === nextKey);
+          const nextTarget = safeActions.find(action => nextSource && action.accepts.includes(nextSource.type));
+          updatePlanStep(index, { sourceKey: nextKey, targetKey: nextTarget ? targetKeyOf(nextTarget) : '' });
+        } }, h('option', { value: '' }, '请选择来源'), sourceOptions);
+        const targetSelect = h('select', { className: 'lwb-select', value: step.targetKey, onChange: e => updatePlanStep(index, { targetKey: e.target.value }) }, h('option', { value: '' }, '请选择目标'), targetOptions);
+        const requiresRow = h('div', { className: 'studio-line' }, STUDIO_REQUIREMENTS.map(([key, label]) => h('label', { key, className: 'studio-line' },
+          h('input', { type: 'checkbox', checked: (step.requires || []).includes(key), onChange: e => {
+            const set = new Set(step.requires || []);
+            if (e.target.checked) set.add(key); else set.delete(key);
+            updatePlanStep(index, { requires: [...set] });
+          } }), label)));
+        return h('div', { className: 'studio-plan-editor-step', key: index },
+          h('div', { className: 'studio-head' }, h('strong', null, `第 ${index + 1} 步`),
+            btn('删除这一步', () => setPlanEditor({ ...planEditor, steps: planEditor.steps.filter((_, i) => i !== index) }), false, { disabled: busy })),
+          h('label', { className: 'studio-field' }, '步骤标题',
+            h('input', { className: 'lwb-input', value: step.title, maxLength: 120, onChange: e => updatePlanStep(index, { title: e.target.value }) })),
+          h('div', { className: 'studio-line' },
+            h('label', { className: 'studio-field' }, '动作',
+              h('select', { className: 'lwb-select', value: step.action, onChange: e => updatePlanStep(index, { action: e.target.value, ...(e.target.value === 'handoff' ? {} : { sourceKey: '', targetKey: '' }) }) }, Object.entries(STUDIO_STEP_ACTIONS).map(([key, label]) => h('option', { key, value: key }, label)))),
+            h('label', { className: 'studio-field' }, '到期时间',
+              h('input', { className: 'lwb-input', type: 'datetime-local', value: step.dueAt, onChange: e => updatePlanStep(index, { dueAt: e.target.value }) }))),
+          step.action === 'handoff' ? h('div', { className: 'studio-context-grid' },
+            h('label', { className: 'studio-field' }, '来源内容', sourceSelect),
+            h('label', { className: 'studio-field' }, '目标动作（仅本地准备）', targetSelect),
+            h('label', { className: 'studio-field' }, '交接说明（可选）',
+              h('input', { className: 'lwb-input', value: step.instruction || '', maxLength: 500, onChange: e => updatePlanStep(index, { instruction: e.target.value }) }))) : null,
+          requiresRow);
+      };
+      const planEditorView = planEditor && h('section', { className: 'studio-composer studio-plan-editor' },
+        h('h2', null, planEditor.kind === 'week' ? '新建一周计划' : '新建跨阶段计划'),
+        h('p', { className: 'studio-date' }, '到期且前置条件满足时会按顺序执行，每次只走一步；失败或等待条件即停。只能执行检查、提醒和本地准备交接；不会发布、上传、调用模型或扣费。'),
+        h('label', { className: 'studio-field' }, '计划名称',
+          h('input', { className: 'lwb-input', value: planEditor.title, maxLength: 120, onChange: e => setPlanEditor({ ...planEditor, title: e.target.value }) })),
+        planEditor.steps.map(planStepEditor),
+        h('div', { className: 'studio-line' },
+          btn('＋ 加一步', () => setPlanEditor({ ...planEditor, steps: [...planEditor.steps, { title: '', action: 'remind', dueAt: studioLocalInput(Date.now() + 86400000), requires: [], sourceKey: '', targetKey: '', instruction: '' }] }), false, { disabled: busy || planEditor.steps.length >= 12 }),
+          btn('创建计划', savePlanEditor, true, { disabled: busy }),
+          btn('取消', () => setPlanEditor(null), false, { disabled: busy })));
+      const planSection = h('section', { className: 'studio-plans' },
+        h('div', { className: 'studio-head' },
+          h('div', null, h('h2', null, '后台计划'),
+            h('p', { className: 'studio-date' }, '一周计划与跨阶段计划：只执行检查、提醒和本地准备交接（加入待写稿 / 创建制片项目 / 准备发布草稿）；不自动发布、不上传、不调用模型、不扣费。')),
+          h('div', { className: 'studio-line' },
+            btn(tickBusy ? '检查中…' : '立即检查到期步骤', runTick, false, { disabled: busy || tickBusy }),
+            btn('＋ 一周计划', () => openPlanEditor('week'), false, { disabled: busy || Boolean(planEditor) }),
+            btn('＋ 跨阶段计划', () => openPlanEditor('cross-stage'), true, { disabled: busy || Boolean(planEditor) }))),
+        h('p', { className: 'studio-date' },
+          planRunner.running
+            ? `后台检查器运行中${planRunner.lastTickAt ? ' · 上次检查 ' + new Date(planRunner.lastTickAt).toLocaleString('zh-CN') : ''} · 重启后计划会暂停，未开始步骤不会自动执行。`
+            : `后台检查器未运行（本页可手动「立即检查」）${planRunner.lastTickAt ? ' · 上次检查 ' + new Date(planRunner.lastTickAt).toLocaleString('zh-CN') : ''}。`),
+        planMessage && h('div', { role: 'status', className: 'studio-info' }, planMessage),
+        planEditorView,
+        plans.length ? h('div', { className: 'studio-plan-list' }, plans.map(renderPlan)) : h('div', { className: 'studio-empty' },
+          h('strong', null, '还没有后台计划'),
+          h('p', null, '用「一周计划」安排检查与提醒，或用「跨阶段计划」把一条灵感交接到口播、制片或发布草稿。后台只在工作台运行时检查；重启后暂停，等你确认。')),
+        data.automation?.note && h('p', { className: 'studio-date' }, data.automation.note));
       return h('div', { className: 'studio-root' },
         h('div', { className: 'studio-head' },
           h('div', null, h('div', { className: 'studio-date' }, heading),
@@ -2175,19 +2571,34 @@ window.__ModuleLoader__.load({
             h('textarea', { value: prompt, maxLength: 500, placeholder: '记下一个想法，或者输入「找选题」「开始测评」「复盘」「把成片发到抖音」',
               'aria-label': '工作室指令', onChange: e => setPrompt(e.target.value),
               onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); ask(); } } }),
+            h('details', { className: 'studio-context' },
+              h('summary', null, '本次范围（可选）：系列、平台与只本次生效的偏好'),
+              h('div', { className: 'studio-context-grid' },
+                h('label', { className: 'studio-field' }, '系列',
+                  h('select', { className: 'lwb-select', value: costContext.series, disabled: busy, onChange: e => updateContext({ series: e.target.value }) },
+                    h('option', { value: '' }, '不指定'),
+                    [...new Set([...(data.preferenceView?.seriesLayers || []).map(item => item.key), ...data.briefs.map(row => row.series).filter(Boolean)])].map(name => h('option', { key: name, value: name }, name)))),
+                h('label', { className: 'studio-field' }, '平台',
+                  h('select', { className: 'lwb-select', value: costContext.platform, disabled: busy, onChange: e => updateContext({ platform: e.target.value }) },
+                    h('option', { value: '' }, '不指定'), STUDIO_PREF_PLATFORMS.map(([id, label]) => h('option', { key: id, value: id }, label)))),
+                h('label', { className: 'studio-field' }, '本次语气（不保存）',
+                  h('input', { className: 'lwb-input', value: costContext.onceTone, maxLength: 200, placeholder: '只影响这一次', onChange: e => updateContext({ onceTone: e.target.value }) })),
+                h('label', { className: 'studio-field' }, '本次避免（不保存）',
+                  h('input', { className: 'lwb-input', value: costContext.onceAvoid, maxLength: 300, placeholder: '如：不要标题党', onChange: e => updateContext({ onceAvoid: e.target.value }) }))),
+              h('p', { className: 'studio-date' }, '优先级：本次指令 > 已确认平台稿 > 系列设置 > 平台设置 > 通用偏好。这里填写的只本次生效，不写入长期偏好。')),
             h('div', { className: 'studio-head' }, h('span', { className: 'studio-date' }, '本地快捷指令 · 只准备草稿，发布前另行确认'),
-              h('div', { className: 'studio-line' }, btn('AI 策划', () => setSuggestion({ consent: true }), false, { disabled: busy || !prompt.trim() }), btn('继续  ↗', ask, true, { disabled: busy || !prompt.trim() })))) ,
+              h('div', { className: 'studio-line' }, btn('AI 策划', () => void quoteCost(), false, { disabled: busy || !prompt.trim() }), btn('继续  ↗', ask, true, { disabled: busy || !prompt.trim() })))) ,
+        costView,
         suggestion && h('section', { className: 'studio-composer' },
-          h('h2', null, suggestion.consent ? '使用场景模型制定内容计划' : 'AI 建议'),
-          suggestion.consent ? h(React.Fragment, null,
-            h('p', null, '将把本次文字和创作偏好发送给场景模型，按所选服务计费。只返回建议，不执行发布或排期。'),
-            h('label', { className: 'studio-line' }, h('input', { type: 'checkbox', checked: includeTitles, onChange: e => setIncludeTitles(e.target.checked) }), '附上最近 12 项的标题和状态，匹配可接续的工作'),
-            h('div', { className: 'studio-line' }, btn(busy ? '正在规划…' : '生成方案', propose, true), btn('取消', () => setSuggestion(null)))) :
-            h(React.Fragment, null, h('p', null, suggestion.summary),
-              suggestion.choice && btn(suggestion.choice.label + ' · ' + suggestion.choice.title, () => change({ ...suggestion.choice, op: 'handoff', instruction: suggestion.instruction }), true),
-              suggestion.ideas.map((idea, index) => h('article', { key: index, className: 'studio-detail' },
-                h('strong', null, [idea.day, idea.title].filter(Boolean).join(' · ')), h('p', null, idea.note))),
-              h('div', { className: 'studio-line' }, suggestion.ideas.length > 0 && btn('保存为创作计划', () => change({ op: 'plan', ideas: suggestion.ideas }), true), btn('关闭', () => setSuggestion(null))))),
+          h('h2', null, 'AI 建议'),
+          h('p', null, suggestion.summary),
+          suggestion.cost && h('p', { className: 'studio-cost-sub' },
+            `本次 AI 策划：${suggestion.cost.settled ? `按估算上限记录 ${suggestion.cost.simulatedSpend} 模拟点（模拟）` : '未记录模拟消耗'}；未真实扣费。` +
+            (Number.isFinite(suggestion.cost.balanceAfter) ? ` 模拟余额 ${suggestion.cost.balanceAfter}。` : '')),
+          suggestion.choice && btn(suggestion.choice.label + ' · ' + suggestion.choice.title, () => change({ ...suggestion.choice, op: 'handoff', instruction: suggestion.instruction }), true),
+          suggestion.ideas.map((idea, index) => h('article', { key: index, className: 'studio-detail' },
+            h('strong', null, [idea.day, idea.title].filter(Boolean).join(' · ')), h('p', null, idea.note))),
+          h('div', { className: 'studio-line' }, suggestion.ideas.length > 0 && btn('保存为创作计划', () => change({ op: 'plan', ideas: suggestion.ideas }), true), btn('关闭', () => setSuggestion(null)))),
         notice && h('div', { role: 'status', className: 'studio-info' }, notice),
         Array.isArray(data.pendingHandoffs) && data.pendingHandoffs.length > 0 && h('div', { role: 'status', className: 'studio-info' },
           h('strong', null, `有 ${data.pendingHandoffs.length} 条待确认的交接`),
@@ -2195,6 +2606,8 @@ window.__ModuleLoader__.load({
           data.pendingHandoffs.map(item => h('div', { key: item.handoffId || item.key, className: 'studio-line' },
             h('span', null, `${item.label || item.action || '交接'} · ${item.to || ''}${item.updatedAt ? ' · ' + new Date(item.updatedAt).toLocaleString('zh-CN') : ''}${item.lastError ? ' · 上次失败：' + item.lastError : ''}`),
             btn('已核对，清除', () => change({ op: 'handoff-dismiss', key: item.key }))))),
+        preferenceSection,
+        planSection,
         items.some(row => row.attention || row.type === 'running') && h('div', { className: 'studio-info' },
           h('strong', null, '工作进度'),
           btn(items.filter(row => row.attention).length + ' 项待处理', () => { setQuery(''); setTab('待处理'); }),
