@@ -545,3 +545,16 @@
 ### 未验
 
 系统原生文件/目录选择器、完整生产链路、中断恢复、窄屏与键盘操作、两次并行渲染波动、人工用时对照在本轮桌面烟雾中未覆盖；`restart.py` 自带的旧标题等待因应用恢复到能力包页而超时（是测试断言过时，重连后经导航验证通过，未改产品）。真实长录屏、真实在线配音、真实投稿与付费仍未验证。
+
+## 2026-12-18 深夜 · 第八轮发布草稿未保存保护
+
+起点 `c5194e7`。此前离页保护只在测评制片改稿；auto-publish 的发布草稿（平台专稿文字、开关、时间、可见性、封面与视频）虽用 `formDirty` 判断有无修改，却没有登记宿主离页检查，点「返回列表」还会直接 `setOpenId(null)` 丢掉输入。改动只在 `lwb/packs/auto-publish/client.js`：
+
+- `TaskView` 用与保存按钮同一个 `formSignature` 脏基线登记宿主 `leaveGuard`，并加 `beforeunload`；只有未保存的本地输入才拦。文案说明已保存草稿、锁定专稿、回执与发布记录会保留。
+- 「返回列表」在有未保存输入时先弹出页内确认（继续编辑 / 放弃修改并返回列表）；保存后离开不再询问；放弃不写任务 JSON。
+
+`leaveqa/result.md`：隔离临时产品根 + 真实 Chrome（1380×900 / 390×844）+ 回环 Web Host，**24/24 通过**；0 pageerror、0 console error、0 外联；390 宽确认框 `scrollWidth=390` 无横向溢出。实测：打开已适配的合成发布草稿→改抖音平台专稿标题→点左栏「工作室」出现宿主对话框（标题、说明、继续编辑/放弃）→取消后输入仍在→「返回列表」出现页内确认→窄屏检查→继续编辑仍保留→再次返回并确认放弃→回到列表且任务 JSON 哈希未变→重开恢复已保存标题→修改并保存→返回不再询问且任务 JSON 更新。截图 `leave-01-host-dialog-1380.jpg`、`leave-02-back-confirm-390.jpg`、`leave-03-back-to-list-1380.jpg`。
+
+**回归**　Node 24.22.3、本机 Chrome。`npm test` 退出 0：`check-syntax: 583 files OK`；宿主 618 项 + 能力包 1,896 项 = **2,514 项通过，零失败零跳过**。`npm run test:integration` 退出 0（真实 Host 七包生命周期、数据保留、启动恢复与脚本化模型会话）。新增 `client-leave-guard.test.mjs` 4 项；`client-work-item.test.mjs` 的 PublishPage 签名断言同步。见 `round8/full/test.log`、`round8/full/int.log`。
+
+**未验**　auto-publish 账号页、口播脚本、复盘等其它表单还没有离页保护；刷新/关闭只有原生 `beforeunload` 提示，本轮没有在自动化中真正关窗；种子样包 `0.1.9-test.2026121804` 早于本轮，不含这次改动。
