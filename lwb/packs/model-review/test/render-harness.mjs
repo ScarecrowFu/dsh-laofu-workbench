@@ -331,6 +331,7 @@ export function loadPack({ api, client = '../client.js' }) {
       if (!Component) throw new Error(`unknown page: ${name}`)
       engine.reset()
       const element = { __el: true, type: Component, children: [], props: {
+        ...props,
         renderConversation: props.renderConversation || defaultConversation,
         focusSession: props.focusSession || (() => {}),
       } }

@@ -230,7 +230,7 @@ await assembleProductPayload({
   payload,
   onFile: async (key, source) => { digest.update(key).update(await readFile(source)) },
 })
-for (const path of ['bootstrap.mjs', 'entry-policy.mjs', 'registry-migration.mjs']) {
+for (const path of ['bootstrap.mjs', 'entry-policy.mjs', 'registry-migration.mjs', 'native-picker.mjs', 'native-picker-preload.cjs']) {
   digest.update(`desktop-entry:${path}`).update(await readFile(join(LWB_RUNTIME.projectRoot, 'lwb', 'desktop', path)))
 }
 for (const path of ['package.json', 'package-lock.json']) await cp(join(LWB_RUNTIME.projectRoot, path), join(payload, path))

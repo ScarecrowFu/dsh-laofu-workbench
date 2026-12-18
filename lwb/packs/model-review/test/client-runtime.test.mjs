@@ -31,7 +31,7 @@ test('browser client shows each model through the host conversation face', async
   assert.ok(source.includes('renderConversation({ sessionId: run.sessionId })'), 'the real conversation is rendered per run')
   assert.ok(source.includes('function RunCard({ task, run, renderConversation, focusSession, onFocus, active })'))
   assert.ok(source.includes('function Evaluation({ renderConversation, focusSession })'))
-  assert.ok(source.includes('function History({ renderConversation, focusSession })'))
+  assert.ok(source.includes('function History({ renderConversation, focusSession, studioItem, StudioNext, openStudio, openPacks, onWorkItemChange })'))
   assert.doesNotMatch(source, /openSessionSurface|sessionSurface|renderSlot|executionPage|followExecution|SessionProvider|renderArtifacts/u)
 })
 
@@ -154,7 +154,7 @@ test('the bank and the history list hand work to the next page', async () => {
   assert.match(source, /以此题开始测评 →/u)
   assert.match(source, /重跑这次测评/u)
   assert.match(source, /导出记录/u)
-  assert.match(source, /function History\(\{ renderConversation, focusSession \}\)/u)
+  assert.match(source, /function History\(\{ renderConversation, focusSession, studioItem, StudioNext, openStudio, openPacks, onWorkItemChange \}\)/u)
   // The list and a single task detail are two states of one page, not a
   // narrow master-detail split that squeezed four conversations into one column.
   assert.match(source, /const detailPanel = !detail \? null :/u)

@@ -30,10 +30,20 @@ export async function createLwbPackageConfig(payload, identity) {
   config.extraMetadata = { ...config.extraMetadata, main: 'lwb-bootstrap.mjs' }
   const entry = join(payload, '..', 'desktop-entry')
   await mkdir(entry, { recursive: true })
-  await cp(fileURLToPath(new URL('./bootstrap.mjs', import.meta.url)), join(entry, 'lwb-bootstrap.mjs'))
-  await cp(fileURLToPath(new URL('./entry-policy.mjs', import.meta.url)), join(entry, 'lwb-entry-policy.mjs'))
-  await cp(fileURLToPath(new URL('./registry-migration.mjs', import.meta.url)), join(entry, 'registry-migration.mjs'))
-  config.files.push({ from: entry, to: '.', filter: ['lwb-bootstrap.mjs', 'lwb-entry-policy.mjs', 'registry-migration.mjs'] })
+  const entryFiles = [
+    ['bootstrap.mjs', 'lwb-bootstrap.mjs'],
+    ['entry-policy.mjs', 'lwb-entry-policy.mjs'],
+    ['registry-migration.mjs', 'registry-migration.mjs'],
+    // The local selection bridge. `native-picker.mjs` owns the IPC checks; the
+    // preload is what the app document actually receives. Both must ship
+    // together, or the pack falls back to manual paths in the desktop build.
+    ['native-picker.mjs', 'lwb-native-picker.mjs'],
+    ['native-picker-preload.cjs', 'lwb-native-picker-preload.cjs'],
+  ]
+  for (const [source, target] of entryFiles) {
+    await cp(fileURLToPath(new URL(`./${source}`, import.meta.url)), join(entry, target))
+  }
+  config.files.push({ from: entry, to: '.', filter: entryFiles.map(([, target]) => target) })
   applyLwbProductResources(config, payload, identity.logoFile)
   const afterPack = config.afterPack
   config.afterPack = async context => {

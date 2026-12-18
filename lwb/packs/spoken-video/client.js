@@ -2344,7 +2344,7 @@ window.__ModuleLoader__.load({
      * when its topic is confirmed, and rebinding here would rewrite the topic
      * artifact and destroy the script plus every downstream stage.
      */
-    function ScriptPage({ packId, openConversation, openPackMenu, studioItem }) {
+    function ScriptPage({ packId, openConversation, openPackMenu, studioItem, openStudio, onWorkItemChange }) {
       const { projects, refresh, error, setError } = useProjects(packId);
       const [topics, setTopics] = React.useState([]);
       const [accountLibrary, setAccountLibrary] = React.useState({ accounts: [], defaultAccountId: null });
@@ -2434,6 +2434,11 @@ window.__ModuleLoader__.load({
         incomingTopic.current = null;
         setActiveTab(key);
         setFormsByTab(prev => ({ ...prev, [key]: { ...(prev[key] || emptyScriptForm()), targetId: selected.projectId } }));
+        // A studio handoff says which project it just created. Opening its
+        // drawer makes the selected manuscript the visible result, not just a
+        // preselected value somewhere below the fold.
+        setOpenProject(selected.projectId);
+        setDrawerMode('read');
       }, [topics, accountLibrary]);
 
       // Keep a valid new-run target for the active tab.
@@ -2458,6 +2463,19 @@ window.__ModuleLoader__.load({
 
       const form = formsByTab[activeTab] || emptyScriptForm();
       const patchForm = (fn) => setFormsByTab((prev) => ({ ...prev, [activeTab]: fn(prev[activeTab] || emptyScriptForm()) }));
+      // Selecting another manuscript (the open drawer) or another writing
+      // target changes the work the assistant is associated with. The page owns
+      // the title and status; the id is only the stable key.
+      const workProjectId = openProject || form.targetId || null;
+      const workTopic = workProjectId ? topics.find((topic) => topic.projectId === workProjectId) || null : null;
+      const workProject = workProjectId ? projects.find((project) => project.id === workProjectId) || null : null;
+      const workTitle = (detail?.id === workProjectId ? detail.title : '') || workTopic?.title || workProject?.title || '';
+      const workStatus = workTopic ? (SCRIPT_STATE_LABEL[workTopic.scriptState] || '')
+        : workProject ? stageName(workProject) : '';
+      React.useEffect(() => {
+        if (typeof onWorkItemChange !== 'function') return;
+        onWorkItemChange(workProjectId ? { id: workProjectId, title: workTitle, status: workStatus } : null);
+      }, [onWorkItemChange, workProjectId, workTitle, workStatus]);
 
       const topicData = stageData(detail, 'topic');
       const account = topicData?.account || null;
@@ -2901,7 +2919,7 @@ window.__ModuleLoader__.load({
       const approvedCount = topics.filter((topic) => topic.scriptState === 'approved').length;
       const hero = h(HeroMini, { cells: [{ label: '可写稿选题', value: String(topics.length), tone: 'brand' }, { label: '已保存稿件', value: String(draftCount + approvedCount), tone: 'green' }, { label: '当前账号', value: tabName, tone: 'brand' }, { label: '生成状态', value: anyRunning ? '生成中' : '空闲', tone: anyRunning ? 'brand' : 'green' }] });
 
-      return h(PackFrame, { packId, openConversation, title: '写稿', accent: 'violet', copy: '按账号定位分 Tab；左侧选择可写稿选题、篇幅与额外要求交给 DSH 写稿，右侧是任务列表。AI 生成的稿件会自动保存并可直接进入配音；编辑后用“保存并进入配音”一次完成。切换页面不会中断生成。', hero },
+      return h(PackFrame, { packId, openConversation, title: '写稿', accent: 'violet', copy: '按账号定位分 Tab；左侧选择可写稿选题、篇幅与额外要求交给 DSH 写稿，右侧是任务列表。AI 生成的稿件会自动保存并可直接进入配音；编辑后用“保存并进入配音”一次完成。切换页面不会中断生成。', hero, introActions: openStudio ? h('button', { type: 'button', className: 'lwb-plain-button', onClick: openStudio }, '← 工作室') : null },
         h(Notice, { error: error || detailError }),
         h('section', { className: 'sv-split' }, configCard, taskPanel),
         moreDrawer,
@@ -3887,7 +3905,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'lwb-primary-button', disabled: Boolean(busy) || (provider === 'lwb' ? !credential?.configured : !apiKey.trim() && !credential?.configured), onClick: () => { void save(); } }, busy === 'save' ? '正在保存…' : provider === 'lwb' ? '使用 LWB 账号服务' : '保存并使用百炼')),
         ));
     }
-    function AudioCaptionsPageV2({ packId, openConversation, lwbAccount }) {
+    function AudioCaptionsPageV2({ packId, openConversation, lwbAccount, studioItem, onWorkItemChange }) {
       const account = lwbAccount.useAccount();
       const { projects, refresh, error, setError } = useProjects(packId);
       const [service, setService] = React.useState(null);
@@ -3927,6 +3945,7 @@ window.__ModuleLoader__.load({
       const [subtitleDrawer, setSubtitleDrawer] = React.useState(null);
       const [confirmNode, ask] = useSvConfirm();
       const textRef = React.useRef(null);
+      const studioHandoffRef = React.useRef(studioItem);
       const voiceFileInputRef = React.useRef(null);
 
       const refreshService = React.useCallback(async () => {
@@ -3993,19 +4012,33 @@ window.__ModuleLoader__.load({
         };
         void load(); return () => { cancelled = true; };
       }, [pickerOpen, pickerQuery, pickerPage, packId, activeTab, setError]);
+      React.useEffect(() => { if (studioItem) studioHandoffRef.current = studioItem; }, [studioItem]);
       React.useEffect(() => {
-        const handoff = audioCaptionsHandoff;
+        const handoff = studioHandoffRef.current || audioCaptionsHandoff;
         if (!handoff || !packId) return;
+        studioHandoffRef.current = null;
         audioCaptionsHandoff = null;
         void remote(packId, 'get', { projectId: handoff }).then((detail) => {
           const body = stageData(detail, 'script')?.body || '';
-          if (!body.trim()) return;
-          setSource({ projectId: detail.id, title: detail.title }); setText(body);
+          if (!body.trim()) throw new Error('这条作品没有可配音的已确认稿件正文。');
+          setSource({ projectId: detail.id, title: detail.title }); setText(body); setError(null);
         }).catch((cause) => setError(cause.message));
-      }, [packId, setError]);
+      }, [packId, setError, studioItem]);
       const taskFeed = useAudioTasks(packId, taskQuery, taskFilter, taskPage, activeTab === GENERAL_TAB ? { general: true } : { accountId: activeTab }, setError, refresh);
       const settlement = (taskFeed.items || []).map(task => `${task.id}:${task.status}:${task.subtitle?.status || ''}`).join('|');
       React.useEffect(() => { if (settlement) void lwbAccount.refresh(); }, [settlement, lwbAccount]);
+      // The assistant follows the manuscript chosen for this voiceover. Manual
+      // text has no work id, so it falls back to the tool scope instead of
+      // borrowing the previous manuscript's association.
+      const workProject = source?.projectId ? projects.find((project) => project.id === source.projectId) || null : null;
+      const workTitle = source?.title || workProject?.title || '';
+      const workStatus = source
+        ? (workProject ? ((workProject.completedStages || []).includes('voiceover') ? '配音已完成' : '待配音') : '已确认稿件')
+        : '';
+      React.useEffect(() => {
+        if (typeof onWorkItemChange !== 'function') return;
+        onWorkItemChange(source?.projectId ? { id: source.projectId, title: workTitle, status: workStatus } : null);
+      }, [onWorkItemChange, source?.projectId, workTitle, workStatus]);
 
       if (!packId) return h(NeedPack, { openConversation });
 
@@ -4262,7 +4295,7 @@ window.__ModuleLoader__.load({
       const accountTabs = h(AccountTabs, { accountLibrary, activeTab, onChange: setActiveTab, label: '按账号查看配音任务' });
       return h(PackFrame, { packId, openConversation, title: '配音 / 字幕', accent: 'pink', copy: '按账号选择稿件并生成配音；默认同时生成字幕，也可取消；字幕失败不影响已完成的配音。每条任务保留执行记录并同步项目产物。', hero, introActions: h('button', { type: 'button', className: 'sv-media-config-trigger', 'data-attention': service && !providerEntries.length ? 'true' : 'false', onClick: () => { setConnectionProvider('lwb'); setConnectionOpen(true); } }, h(React.Fragment, null, h(IconSettingsOutlineRegular, { size: 16, 'aria-hidden': true }), '连接配置', h('span', { className: 'sv-config-state' }, !service ? '读取中' : providerEntries.length ? '已就绪' : '待配置'))) }, h(Notice, { error }), accountTabs, h('section', { className: 'sv-split sv-audio-workbench' }, newTaskPanel, taskPanel), scriptPickerDrawer, connectionDrawer, sourceDrawerNode, subtitleDrawerNode, confirmNode);
     }
-    function VideoPreviewPageV2({ packId, openConversation }) {
+    function VideoPreviewPageV2({ packId, openConversation, onWorkItemChange }) {
       const { projects, refresh, error, setError } = useProjects(packId);
       const [accountLibrary, setAccountLibrary] = React.useState({ accounts: [], defaultAccountId: null });
       const [activeTab, setActiveTab] = React.useState(GENERAL_TAB);
@@ -4314,6 +4347,20 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (selectedId && taskFeed.items.some((task) => task.projectId === selectedId && (task.status === 'succeeded' || task.status === 'failed'))) void reload();
       }, [selectedId, taskFeed.items, reload]);
+      // The assistant is scoped to the source manuscript selected for video
+      // production, not to the whole video tool. Changing the source moves the
+      // association with it.
+      const workProject = selectedId
+        ? projects.find((project) => project.id === selectedId) || (detail?.id === selectedId ? detail : null)
+        : null;
+      const workTitle = workProject?.title || '';
+      const workStatus = workProject
+        ? ((workProject.completedStages || []).includes('video') || done(workProject, 'video') ? '视频已完成' : stageName(workProject))
+        : '';
+      React.useEffect(() => {
+        if (typeof onWorkItemChange !== 'function') return;
+        onWorkItemChange(selectedId ? { id: selectedId, title: workTitle, status: workStatus } : null);
+      }, [onWorkItemChange, selectedId, workTitle, workStatus]);
       if (!packId) return h(NeedPack, { openConversation });
       const hasRequiredSource = detail && done(detail, 'script') && done(detail, 'voiceover') && (!subtitleEnabled || done(detail, 'subtitles'));
       const selectedSource = candidates.find((project) => project.id === selectedId) || null;
@@ -4516,7 +4563,7 @@ window.__ModuleLoader__.load({
      * description/tags means publishable; there are no approval or queue
      * gates and nothing is ever sent to a platform.
      */
-    function PublishPageV4({ packId, openConversation, lwbAccount }) {
+    function PublishPageV4({ packId, openConversation, lwbAccount, studioItem, StudioNext, openStudio, openPacks, onWorkItemChange }) {
       const account = lwbAccount.useAccount();
       const { refresh, error, setError } = useProjects(packId);
       const [service, setService] = React.useState(null);
@@ -4566,6 +4613,16 @@ window.__ModuleLoader__.load({
         void Promise.all([remote(packId, 'listAccounts'), loadItems()])
           .then(([accounts, shelfItems]) => {
             setAccountLibrary(accounts);
+            if (studioItem) {
+              const item = shelfItems.find((row) => row.id === studioItem);
+              if (item) {
+                const accountId = item.account?.id;
+                setOpenProject(item.id);
+                setActiveTab(accountId && accounts.accounts.some((row) => row.id === accountId && row.status === 'active') ? accountId : GENERAL_TAB);
+                return;
+              }
+              setError('没有找到这条过检成片，可能已被归档或尚未通过质检。');
+            }
             if (publishHandoff?.packId === packId) {
               const target = publishHandoff.projectId; publishHandoff = null;
               const item = shelfItems.find((row) => row.id === target);
@@ -4575,7 +4632,7 @@ window.__ModuleLoader__.load({
             }
             setActiveTab((current) => current !== GENERAL_TAB && accounts.accounts.some((item) => item.id === current && item.status === 'active') ? current : accounts.defaultAccountId || GENERAL_TAB);
           }).catch((cause) => setError(cause.message));
-      }, [packId, loadItems, setError]);
+      }, [packId, loadItems, setError, studioItem]);
       // Reflect the saved image-generation config into the drawer form.
       React.useEffect(() => {
         if (!service) return;
@@ -4585,6 +4642,19 @@ window.__ModuleLoader__.load({
       const openItem = openProject ? items.find((item) => item.id === openProject) || null : null;
       const openTask = openItem?.task || null;
       const running = Boolean(openTask && ['queued', 'running'].includes(openTask.status));
+      // The drawer is this page's one selection surface. Report the opened
+      // video and its publish-material state; switching or closing the drawer
+      // moves the assistant with it.
+      const openTitle = openItem?.title || (detail?.id === openProject ? detail.title : '') || '';
+      const openStatus = !openItem ? ''
+        : openItem.packaging ? PUBLISH_STATE_LABEL.ready
+          : running ? PUBLISH_STATE_LABEL.running
+            : openTask?.status === 'failed' ? PUBLISH_STATE_LABEL.failed
+              : PUBLISH_STATE_LABEL.none;
+      React.useEffect(() => {
+        if (typeof onWorkItemChange !== 'function') return;
+        onWorkItemChange(openProject ? { id: openProject, title: openTitle, status: openStatus } : null);
+      }, [onWorkItemChange, openProject, openTitle, openStatus]);
       // While a generation runs, keep the shelf, the detail and the task summary fresh.
       React.useEffect(() => {
         if (!packId || !running || !openProject) return undefined;
@@ -4596,6 +4666,7 @@ window.__ModuleLoader__.load({
       }, [packId, running, openProject, loadItems, reload, refresh]);
 
       const packaging = stageData(detail, 'packaging') || null;
+      const qcPassed = detail?.artifacts?.qc?.data?.passed === true;
       // Load the persisted publish info into the editor on every artifact change.
       React.useEffect(() => {
         const data = stageData(detail, 'packaging');
@@ -4831,6 +4902,16 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sv-pb-section-heading' }, h('div', null, h('p', { className: 'sv-pb-section-number' }, '01 / 成片'), h('h4', null, '预览与下载'), h('p', null, drawerSpec || '上一模块生成的视频')), h(PublishAssetDownload, { packId, projectId: detail.id, title: detail.title, kind: 'video', disabled: !detailVideo?.video && !openItem?.video })),
           h(PublishVideoThumb, { packId, item: { id: detail.id, title: detail.title, video: detailVideo?.video || openItem?.video || null, orientation: detailVideo?.orientation || openItem?.orientation || null, packaging: packaging || openItem?.packaging || null }, setError }),
         ),
+        qcPassed && StudioNext ? h(StudioNext, {
+          item: {
+            from: 'spoken-video', id: detail.id, version: detail.revision, type: 'video',
+            title: detail.title, labels: { prepare: '准备多平台发布' },
+          },
+          label: '过检成片 · 下一步',
+          description: '交给多平台自动发布创建本地草稿；冻结这一版成片，不会重新上传，也不会提交。',
+          openPacks,
+          compact: true,
+        }) : null,
         !packaging
           ? h('div', { className: 'sv-sc-empty-manuscript' },
               running
@@ -4911,7 +4992,9 @@ window.__ModuleLoader__.load({
         { label: '封面生图', value: service?.configured ? (service.provider === 'bailian' ? '百炼' : 'LWB') : '待配置', tone: service?.configured ? 'green' : undefined },
       ] });
 
-      return h(PackFrame, { packId, openConversation, title: '发布', accent: 'red', copy: '这里直接陈列上一模块生成的成片，可点开播放。点「发布」查看或生成发布资料：标题、文案、描述、标签与横竖封面。资料齐备即视为可发布，复制到平台即可；封面可按提示词重生，也可自行上传。本模块不会向任何平台直发。', hero, introActions: h('button', { type: 'button', className: 'sv-media-config-trigger', 'data-attention': service && !service.configured ? 'true' : 'false', onClick: () => { setConnectionProvider('lwb'); setConnectionOpen(true); } }, h(React.Fragment, null, h(IconSettingsOutlineRegular, { size: 16, 'aria-hidden': true }), '封面生图', h('span', { className: 'sv-config-state' }, !service ? '读取中' : service.configured ? '已就绪' : '待配置'))) },
+      return h(PackFrame, { packId, openConversation, title: '发布', accent: 'red', copy: '这里直接陈列上一模块生成的成片，可点开播放。点「发布」查看或生成发布资料：标题、文案、描述、标签与横竖封面。资料齐备即视为可发布，复制到平台即可；封面可按提示词重生，也可自行上传。本模块不会向任何平台直发。', hero, introActions: h(React.Fragment, null,
+        openStudio ? h('button', { type: 'button', className: 'lwb-plain-button', onClick: openStudio }, '← 工作室') : null,
+        h('button', { type: 'button', className: 'sv-media-config-trigger', 'data-attention': service && !service.configured ? 'true' : 'false', onClick: () => { setConnectionProvider('lwb'); setConnectionOpen(true); } }, h(React.Fragment, null, h(IconSettingsOutlineRegular, { size: 16, 'aria-hidden': true }), '封面生图', h('span', { className: 'sv-config-state' }, !service ? '读取中' : service.configured ? '已就绪' : '待配置')))) },
         h(Notice, { error: error || detailError }),
         shelf,
         lifecycleDrawer,

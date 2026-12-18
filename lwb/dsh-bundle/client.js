@@ -936,6 +936,136 @@ window.__ModuleLoader__.load({
       .studio-cost-coverage summary {cursor:pointer}
       .studio-cost-coverage p {margin:4px 0 0;overflow-wrap:anywhere}
       @media(max-width:1020px){.studio-cost-grid{grid-template-columns:minmax(0,1fr)}.studio-context-grid{grid-template-columns:minmax(0,1fr)}}
+      .studio-home {gap:18px}
+      .studio-hero {display:flex;justify-content:space-between;gap:24px;align-items:flex-start;padding:6px 0 0}
+      .studio-hero-copy {display:grid;gap:7px;max-width:760px;min-width:0}
+      .studio-kicker {font-size:12px;font-weight:650;letter-spacing:.06em;color:var(--lwb-muted)}
+      .studio-briefing {font-size:15px;color:var(--lwb-ink);max-width:68ch;overflow-wrap:anywhere}
+      .studio-pulse {display:flex;gap:6px;flex-wrap:wrap}
+      .studio-pulse span {font-size:12px;color:var(--lwb-muted);background:var(--lwb-sunken);border-radius:999px;padding:2px 9px;white-space:nowrap}
+      .studio-hero-actions {display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+      .studio-entry-row {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:start}
+      /* The account section contributes its two disclosures directly to the
+         row, so account, history, manuscript and video share one baseline. */
+      .studio-entry-row .studio-creators {display:contents}
+      .studio-home .studio-entry-row .studio-creator-switcher,
+      .studio-home .studio-entry-row .studio-library,
+      .studio-home .studio-entry-row .studio-script-entry-home,
+      .studio-home .studio-entry-row .studio-video-entry-home {border:1px solid var(--lwb-line);border-radius:14px;background:var(--lwb-surface);padding:0 14px;min-width:0;align-self:start}
+      .studio-home .studio-entry-row .studio-creator-switcher > summary,
+      .studio-home .studio-entry-row .studio-library > summary,
+      .studio-home .studio-entry-row .studio-script-entry-home > summary,
+      .studio-home .studio-entry-row .studio-video-entry-home > summary {position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:3px;padding:13px 22px 13px 0;font-size:14px;font-weight:600;cursor:pointer;list-style:none;min-width:0}
+      .studio-home .studio-entry-row summary::-webkit-details-marker {display:none}
+      .studio-home .studio-entry-row .studio-creator-switcher > summary strong,
+      .studio-home .studio-entry-row .studio-library > summary strong {font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .studio-home .studio-entry-row .studio-creator-switcher > summary span,
+      .studio-home .studio-entry-row .studio-library > summary span,
+      .studio-home .studio-entry-row .studio-script-entry-home > summary span,
+      .studio-home .studio-entry-row .studio-video-entry-home > summary span {font-size:12px;color:var(--lwb-muted);font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+      .studio-home .studio-entry-row .studio-creator-switcher > summary::after,
+      .studio-home .studio-entry-row .studio-library > summary::after,
+      .studio-home .studio-entry-row .studio-script-entry-home > summary::after,
+      .studio-home .studio-entry-row .studio-video-entry-home > summary::after {content:'＋';position:absolute;right:0;top:13px;color:var(--lwb-muted);font-weight:400}
+      .studio-home .studio-entry-row .studio-creator-switcher[open] > summary::after,
+      .studio-home .studio-entry-row .studio-library[open] > summary::after,
+      .studio-home .studio-entry-row .studio-script-entry-home[open] > summary::after,
+      .studio-home .studio-entry-row .studio-video-entry-home[open] > summary::after {content:'－'}
+      .studio-entry-row > details[open],
+      .studio-entry-row > .studio-creators > details[open] {grid-column:1 / -1}
+      .studio-home .studio-entry-row .studio-creator-switcher[open],
+      .studio-home .studio-entry-row .studio-library[open],
+      .studio-home .studio-entry-row .studio-script-entry-home[open],
+      .studio-home .studio-entry-row .studio-video-entry-home[open] {padding-bottom:14px}
+      .studio-home .studio-entry-row .studio-creator-switcher > * + *,
+      .studio-home .studio-entry-row .studio-library > * + * {margin-top:10px}
+      .studio-home .studio-entry-row > .studio-creator-editor,
+      .studio-home .studio-entry-row > .studio-creators > .studio-creator-editor {grid-column:1 / -1}
+      .studio-home .studio-entry-row > .studio-creators > p {grid-column:1 / -1}
+      .studio-library-note {line-height:1.55;max-width:78ch}
+      .studio-fineprint > summary {cursor:pointer;font-size:12px;color:var(--lwb-muted)}
+      .studio-fineprint p {margin:6px 0 0;font-size:12px;color:var(--lwb-muted);line-height:1.55}
+      .studio-creator-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}
+      .studio-creator {display:grid;gap:8px;border:1px solid var(--lwb-line);border-radius:12px;padding:12px 14px;min-width:0;background:var(--lwb-surface)}
+      .studio-creator[data-active=true] {border-color:var(--lwb-blue-line);background:var(--lwb-blue-soft)}
+      .studio-creator p {margin:0;overflow-wrap:anywhere}
+      .studio-library-picker {display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;align-items:end}
+      .studio-library-picker .studio-field {display:grid;gap:6px;min-width:0;padding:10px 12px;border:1px dashed var(--lwb-line-strong);border-radius:10px;background:var(--lwb-page)}
+      .studio-library-picker input[type=file] {min-width:0;max-width:100%;font-size:12px;color:var(--lwb-muted)}
+      .studio-library-preview {display:grid;gap:8px;padding:12px 14px;border:1px solid var(--lwb-line);border-radius:12px;background:var(--lwb-page);min-width:0}
+      .studio-library-preview p {margin:0}
+      .studio-library-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+      .studio-library-item {display:grid;gap:8px;min-width:0;padding:14px 16px;border:1px solid var(--lwb-line);border-radius:12px;background:var(--lwb-surface)}
+      .studio-library-item[data-status=adopted] {border-color:var(--lwb-green-soft);background:var(--lwb-green-soft)}
+      .studio-library-item .studio-head {align-items:flex-start;gap:10px}
+      .studio-library-item > p {margin:0;font-size:13px;color:var(--lwb-muted);line-height:1.55}
+      .studio-library-item .studio-line {gap:8px}
+      .studio-library-ignored > summary {cursor:pointer;padding:4px 0;font-size:12px;color:var(--lwb-muted)}
+      .studio-creator-editor {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start;padding:18px 20px}
+      .studio-creator-editor > h2,
+      .studio-creator-editor > div.studio-field,
+      .studio-creator-editor > .studio-line,
+      .studio-creator-editor > p {grid-column:1 / -1}
+      .studio-creator-editor > .studio-field {min-width:0;max-width:none}
+      .studio-creator-editor textarea {min-height:72px}
+      .studio-focus-single {grid-template-columns:minmax(0,1fr)}
+      .studio-home-quiet {padding:0 2px}
+      .studio-focus {display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.25fr);gap:16px;align-items:start}
+      .studio-panel {border:1px solid var(--lwb-line);border-radius:16px;background:var(--lwb-surface);padding:16px 18px;display:grid;gap:12px;min-width:0;box-shadow:var(--lwb-shadow-flat)}
+      .studio-panel-quiet {padding-top:12px;padding-bottom:12px;gap:0}
+      .studio-panel-head {display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap}
+      .studio-panel-head h2 {font-size:15px}
+      .studio-panel-head span,.studio-panel-head p {font-size:12px;color:var(--lwb-muted)}
+      .studio-focus-item {display:grid;gap:4px;padding:10px 0;border-top:1px solid var(--lwb-line);min-width:0}
+      .studio-focus-item:first-of-type {border-top:0;padding-top:0}
+      .studio-focus-item h3 {font-size:15px;font-weight:600;margin:0;overflow-wrap:anywhere}
+      .studio-focus-meta {font-size:12px;color:var(--lwb-muted);overflow-wrap:anywhere}
+      .studio-focus-actions {display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0}
+      .studio-focus-more {font-size:13px;color:var(--lwb-muted)}
+      .studio-focus-more summary,.studio-script-slot summary {cursor:pointer;color:var(--lwb-blue)}
+      .studio-stage {display:inline-flex;align-items:center;font-size:11px;font-weight:650;color:var(--lwb-blue);background:var(--lwb-blue-soft);border-radius:999px;padding:1px 8px;white-space:nowrap}
+      .studio-stage[data-type=video] {color:var(--lwb-green);background:var(--lwb-green-soft)}
+      .studio-stage[data-type=idea] {color:var(--lwb-warm);background:var(--lwb-warm-soft)}
+      .studio-stage[data-type=script] {color:var(--lwb-warm);background:var(--lwb-warm-soft)}
+      .studio-stage[data-type=running] {color:var(--lwb-green);background:var(--lwb-green-soft)}
+      .studio-quiet {font-size:13px;color:var(--lwb-muted);overflow-wrap:anywhere}
+      .studio-quick-input {padding:16px 18px;border-radius:14px;background:var(--lwb-surface);box-shadow:var(--lwb-shadow-flat);gap:12px}
+      .studio-quick-input > textarea {min-height:56px;padding:2px 0}
+      .studio-quick-input .studio-context {border-style:solid;background:var(--lwb-page)}
+      .studio-input-foot {display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+      .studio-flow {border:1px solid var(--lwb-blue-line);border-radius:16px;padding:16px 18px;background:linear-gradient(120deg,var(--lwb-blue-soft),var(--lwb-surface));display:grid;gap:12px}
+      .studio-flow-head {display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+      .studio-flow-steps {display:grid;gap:6px;margin:0;padding-left:20px;font-size:13px;color:var(--lwb-muted)}
+      .studio-flow-steps li::marker {color:var(--lwb-blue);font-weight:650}
+      .studio-flow-steps li[data-done=true] {color:var(--lwb-ink)}
+      .studio-flow-note {font-size:12px;color:var(--lwb-muted)}
+      .studio-overview-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;align-items:start}
+      .studio-all-works > .studio-panel-head .lwb-input {max-width:260px}
+      .studio-list {display:grid;gap:10px;min-width:0}
+      .studio-row {align-items:flex-start}
+      .studio-row-title {display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
+      .studio-row-next {margin-left:auto;justify-content:flex-end}
+      .studio-row-more summary {cursor:pointer;font-size:12px;color:var(--lwb-muted)}
+      .studio-script-slot {margin-top:4px;font-size:13px}
+      .studio-script-slot .studio-composer,
+      .studio-script-entry-home .studio-composer {border:0;box-shadow:none;padding:0;background:transparent}
+      .studio-tabs {display:flex;gap:2px;overflow-x:auto;padding-bottom:2px;scrollbar-width:thin}
+      .studio-tabs .studio-tab {flex:none}
+      .studio-secondary-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;align-items:start}
+      .studio-secondary {border:1px solid var(--lwb-line);border-radius:14px;background:var(--lwb-surface);padding:0 16px;min-width:0}
+      .studio-secondary > summary {cursor:pointer;padding:13px 0;font-size:14px;font-weight:600;list-style:none;display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+      .studio-secondary > summary::-webkit-details-marker {display:none}
+      .studio-secondary > summary::after {content:'＋';font-weight:400;color:var(--lwb-muted)}
+      .studio-secondary[open] > summary::after {content:'－'}
+      .studio-secondary > summary span {font-size:12px;color:var(--lwb-muted);font-weight:400}
+      .studio-secondary-body {padding-bottom:16px;display:grid;gap:12px}
+      .studio-secondary-body:before {content:'';display:block;border-top:1px solid var(--lwb-line)}
+      .studio-secondary-body > :first-child {margin-top:12px}
+      .studio-secondary-body .studio-composer {padding:0;border:0;background:transparent;box-shadow:none}
+      @media(max-width:1180px){.studio-entry-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
+      @media(max-width:1020px){.studio-focus{grid-template-columns:minmax(0,1fr)}}
+      @media(max-width:900px){.studio-hero{flex-direction:column}.studio-hero-actions{justify-content:flex-start}}
+      @media(max-width:640px){.studio-root{padding-bottom:32px}.studio-entry-row{grid-template-columns:minmax(0,1fr)}.studio-panel,.studio-flow,.studio-secondary{padding-left:14px;padding-right:14px}.studio-hero-actions{width:100%}.studio-hero-actions>*{flex:1 1 auto}.studio-row-next{width:100%;margin-left:0;justify-content:flex-start}.studio-secondary-grid,.studio-library-list,.studio-library-picker{grid-template-columns:minmax(0,1fr)}.studio-creator-editor{grid-template-columns:minmax(0,1fr)}.studio-all-works > .studio-panel-head .lwb-input{max-width:none;width:100%}}
 
       .lwb-task-model p { margin:0; line-height:1.6; } .lwb-task-model .lwb-field { display:grid; gap:8px; } .lwb-service-card { padding:18px; border:1px solid var(--lwb-line); border-radius:12px; background:var(--lwb-surface); display:grid; gap:12px; color:var(--lwb-ink); } .lwb-service-card p { margin:0; line-height:1.6; } .lwb-service-email { overflow-wrap:anywhere; color:var(--lwb-muted); } .lwb-service-card .lwb-account-metrics { display:grid; gap:16px; grid-template-columns:1fr 1fr; } .lwb-service-card .lwb-account-metrics > div { display:grid; gap:6px; min-width:0; } .lwb-service-card .lwb-account-metrics span { color:var(--lwb-muted); font-size:12px; } .lwb-service-card .lwb-account-metrics strong { overflow-wrap:anywhere; font-size:16px; } .lwb-account-return { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:15px 20px; } .lwb-account-return > span { color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.5; }
       :root {
@@ -1226,6 +1356,58 @@ window.__ModuleLoader__.load({
          leading edge needs its own band. */
       @media (max-width:680px) {
         html[data-platform='darwin'] .lwb-mobile-chrome { display:block; position:fixed; top:0; left:0; width:var(--lwb-conversation-panel-width,264px); height:var(--lwb-desktop-chrome-height,48px); }
+      }
+
+      /* Work-side assistant on professional pages. The professional page and
+         the assistant are one flex row, so collapsing the assistant hides the
+         aside without unmounting the page underneath it. At the narrow
+         breakpoint the same aside becomes a drawer over the work page. The
+         breakpoint is mirrored by SIDE_CHAT_WIDE_MIN_WIDTH in the component. */
+      .lwb-overlay-body.lwb-sidechat-body { display:flex; overflow:hidden; }
+      .lwb-sidechat-layout { position:relative; display:flex; flex:1; width:100%; min-height:0; }
+      .lwb-sidechat-work { flex:1; min-width:0; min-height:0; overflow:auto; }
+      .lwb-sidechat-panel { display:flex; flex:none; width:clamp(320px,30vw,420px); min-width:300px; min-height:0; flex-direction:column; border-left:1px solid var(--lwb-line); background:var(--lwb-surface); color:var(--lwb-ink); }
+      .lwb-sidechat-panel[data-open="false"] { display:none; }
+      .lwb-sidechat-head { display:flex; flex:none; align-items:center; justify-content:space-between; gap:10px; min-height:52px; padding:10px 12px 10px 14px; border-bottom:1px solid var(--lwb-line); }
+      .lwb-sidechat-head-copy { display:grid; min-width:0; gap:2px; }
+      .lwb-sidechat-head strong { font-size:var(--lwb-text-sm,14px); letter-spacing:-.01em; }
+      .lwb-sidechat-head small { color:var(--lwb-muted); font-size:11px; }
+      .lwb-sidechat-head-actions { display:flex; flex:none; gap:4px; }
+      .lwb-sidechat-icon { display:grid; width:28px; height:28px; place-items:center; border:0; border-radius:6px; color:var(--lwb-muted); background:transparent; font:inherit; font-size:16px; cursor:pointer; }
+      .lwb-sidechat-icon:hover { color:var(--lwb-blue); background:var(--lwb-blue-soft); }
+      .lwb-sidechat-start { display:grid; gap:12px; align-content:start; padding:16px 14px; overflow:auto; }
+      .lwb-sidechat-start p { margin:0; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.6; }
+      .lwb-sidechat-meta { display:grid; gap:8px; margin:0; padding:10px 12px; border:1px solid var(--lwb-line); border-radius:10px; background:var(--lwb-page); }
+      .lwb-sidechat-meta div { display:flex; justify-content:space-between; gap:10px; min-width:0; }
+      .lwb-sidechat-meta dt { flex:none; color:var(--lwb-muted); font-size:12px; }
+      .lwb-sidechat-meta dd { min-width:0; margin:0; overflow:hidden; font-size:12px; font-weight:600; text-overflow:ellipsis; white-space:nowrap; }
+      .lwb-sidechat-primary { min-height:36px; padding:0 14px; border:1px solid var(--lwb-blue); border-radius:8px; color:var(--lwb-surface); background:var(--lwb-blue); font:inherit; font-size:var(--lwb-text-sm,13px); font-weight:650; cursor:pointer; }
+      .lwb-sidechat-primary:disabled { cursor:progress; opacity:.65; }
+      .lwb-sidechat-secondary { min-height:32px; padding:0 12px; border:1px solid var(--lwb-line); border-radius:8px; color:var(--lwb-ink); background:var(--lwb-surface); font:inherit; font-size:var(--lwb-text-sm,13px); cursor:pointer; }
+      .lwb-sidechat-secondary:hover { border-color:var(--lwb-blue); color:var(--lwb-blue); }
+      .lwb-sidechat-notice { margin:0; padding:8px 10px; border-radius:8px; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+      .lwb-sidechat-notice[data-tone="error"] { border:1px solid var(--lwb-red-line); color:var(--lwb-red); background:var(--lwb-red-soft); }
+      .lwb-sidechat-notice[data-tone="status"] { border:1px solid var(--lwb-blue-line); color:var(--lwb-blue); background:var(--lwb-blue-soft); }
+      .lwb-sidechat-notice[data-tone="warn"] { border:1px solid var(--lwb-warm-soft); color:var(--lwb-warm); background:var(--lwb-warm-soft); }
+      .lwb-sidechat-content { display:flex; min-height:0; flex:1; flex-direction:column; overflow:hidden; }
+      .lwb-sidechat-context { flex:none; padding:10px 12px; border-bottom:1px solid var(--lwb-line); background:var(--lwb-page); }
+      .lwb-sidechat-context summary { cursor:pointer; font-size:12px; font-weight:650; }
+      .lwb-sidechat-context-body { display:grid; gap:8px; margin-top:10px; }
+      .lwb-sidechat-check { display:flex; align-items:flex-start; gap:7px; min-width:0; font-size:12px; line-height:1.5; }
+      .lwb-sidechat-check input { flex:none; margin:2px 0 0; }
+      .lwb-sidechat-check span { min-width:0; overflow-wrap:anywhere; }
+      .lwb-sidechat-check code { padding:0 4px; border-radius:4px; color:var(--lwb-muted); background:var(--lwb-sunken); font-size:11px; }
+      .lwb-sidechat-context-actions { display:flex; flex-wrap:wrap; gap:6px; }
+      .lwb-sidechat-selection { max-height:110px; overflow:auto; margin:0; padding:8px 10px; border:1px dashed var(--lwb-line); border-radius:8px; color:var(--lwb-muted); font-family:inherit; font-size:12px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .lwb-sidechat-conversation { display:flex; min-height:0; flex:1; flex-direction:column; }
+      .lwb-sidechat-conversation > * { min-height:0; flex:1; }
+      .lwb-sidechat-foot { display:flex; flex:none; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; border-top:1px solid var(--lwb-line); color:var(--lwb-muted); font-size:11px; }
+      .lwb-sidechat-handle { position:absolute; z-index:2; top:50%; right:0; display:inline-flex; min-height:32px; align-items:center; padding:10px 6px; border:1px solid var(--lwb-line); border-right:0; border-radius:8px 0 0 8px; color:var(--lwb-muted); background:var(--lwb-surface); box-shadow:var(--lwb-shadow-raised); font:inherit; font-size:12px; font-weight:650; letter-spacing:.06em; writing-mode:vertical-rl; cursor:pointer; transform:translateY(-50%); }
+      .lwb-sidechat-handle:hover { border-color:var(--lwb-blue); color:var(--lwb-blue); }
+      .lwb-sidechat-backdrop { display:none; }
+      @media (max-width:1080px) {
+        .lwb-sidechat-panel { position:fixed; z-index:80; top:0; right:0; bottom:0; width:min(420px,94vw); min-width:0; border-left:1px solid var(--lwb-line); box-shadow:var(--lwb-shadow-float); }
+        .lwb-sidechat-backdrop { position:fixed; z-index:75; inset:0; display:block; border:0; background:rgba(24,39,56,.24); }
       }
 
     `;
@@ -2070,6 +2252,127 @@ window.__ModuleLoader__.load({
     const STUDIO_PLAN_STATUS = { active: '等待执行', paused: '已暂停', blocked: '等待前置条件', failed: '已停止', completed: '已完成', cancelled: '已取消' };
     const STUDIO_STEP_ACTIONS = { check: '检查条件', remind: '提醒', handoff: '本地准备交接' };
     const STUDIO_REQUIREMENTS = [['login:lwb', 'LWB 账号已登录'], ['budget:1', '模拟预算 ≥ 1 点'], ['model', '场景模型可用'], ['login:platform', '平台登录（无法自动检查）']];
+    const STUDIO_SCRIPT_LIMIT = 30000;
+    /**
+     * Import or reopen a finished manuscript without loading a creative pack.
+     * The body is kept byte-for-byte (except the explicit size gate), because
+     * this is the creator's text, not generated prompt material. Handing it to
+     * dubbing is a separate, explicit action after a separate local save.
+     */
+    function StudioScriptEntry({ row, data, mutate, open }) {
+      const [title, setTitle] = React.useState(row?.title || '');
+      const [scriptText, setScriptText] = React.useState(typeof row?.scriptText === 'string' ? row.scriptText : '');
+      const [savedId, setSavedId] = React.useState(row?.id || null);
+      const [finalized, setFinalized] = React.useState(false);
+      const [busy, setBusy] = React.useState(false);
+      const [notice, setNotice] = React.useState(null);
+      const fileRef = React.useRef(null);
+      // A double click must not import the same manuscript twice: React state
+      // has not re-rendered yet when the second click arrives.
+      const savingRef = React.useRef(false);
+      React.useEffect(() => {
+        setTitle(row?.title || '');
+        setScriptText(typeof row?.scriptText === 'string' ? row.scriptText : '');
+        setSavedId(row?.id || null);
+        setFinalized(false);
+        setBusy(false);
+        setNotice(null);
+        savingRef.current = false;
+      }, [row?.id]);
+      const chars = Array.from(scriptText).length;
+      const overLimit = scriptText.length > STUDIO_SCRIPT_LIMIT;
+      const target = (data?.sources || [])
+        .flatMap(source => (source.actions || []).filter(action => Array.isArray(action.accepts) && action.accepts.includes('script')).map(action => ({ ...action, to: source.id })))[0] || null;
+      const readLocalFile = async (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+        if (!/\.(?:txt|md)$/iu.test(file.name)) { setNotice({ tone: 'error', text: '只读取本地 .txt 或 .md 文件，其他格式未导入。' }); return; }
+        try {
+          const text = await file.text();
+          if (text.length > STUDIO_SCRIPT_LIMIT) {
+            setNotice({ tone: 'error', text: `文件有 ${text.length} 字，超过 ${STUDIO_SCRIPT_LIMIT} 字上限；未导入，也不会截断。` });
+            return;
+          }
+          setScriptText(text);
+          setFinalized(false);
+          setTitle(current => current.trim() ? current : file.name.replace(/\.(?:txt|md)$/iu, '').slice(0, 160));
+          setNotice({ tone: 'status', text: `已读取 ${file.name}，全文 ${text.length} 字。` });
+        } catch (error) {
+          setNotice({ tone: 'error', text: `读取文件失败：${error?.message || '未知错误'}` });
+        }
+      };
+      const save = async (handoff = false) => {
+        if (busy || savingRef.current) return;
+        const cleanTitle = title.trim();
+        if (!cleanTitle) { setNotice({ tone: 'error', text: '先写作品标题。' }); return; }
+        if (!scriptText.trim()) { setNotice({ tone: 'error', text: '先粘贴或导入稿件全文。' }); return; }
+        if (overLimit) { setNotice({ tone: 'error', text: `稿件全文 ${scriptText.length} 字，超过 ${STUDIO_SCRIPT_LIMIT} 字上限；未保存，也不会截断。` }); return; }
+        if (handoff && !finalized) { setNotice({ tone: 'error', text: '只有在你明确勾选「已定稿」后才能交给口播配音。' }); return; }
+        savingRef.current = true;
+        setBusy(true); setNotice(null);
+        try {
+          const saved = await mutate({
+            op: 'script-import',
+            ...(savedId || row?.id ? { id: savedId || row.id } : {}),
+            title: cleanTitle,
+            scriptText,
+          });
+          if (!saved?.brief?.id) return;
+          setSavedId(saved.brief.id);
+          if (!handoff) {
+            setNotice({ tone: 'status', text: '作品稿已保存到本机，之后可回来继续编辑；尚未进入口播配音。' });
+            return;
+          }
+          if (!target) {
+            setNotice({ tone: 'error', text: '作品稿已保存到本机；口播能力包尚未加载，加载后再从这篇作品稿进入配音。' });
+            return;
+          }
+          const handed = await mutate({
+            op: 'handoff', from: 'studio', id: saved.brief.id, version: saved.brief.version,
+            to: target.to, action: target.key, instruction: '',
+            ...(Number.isInteger(saved.revision) ? { revision: saved.revision } : {}),
+          });
+          if (handed?.id) {
+            setNotice({ tone: 'status', text: '已定稿并进入口播配音。' });
+            open?.(target.to, handed.menu || 'audio-captions', handed.id);
+          } else {
+            setNotice({ tone: 'error', text: '作品稿已保存到本机；交接没有完成，请处理上方错误后重试。' });
+          }
+        } finally {
+          savingRef.current = false;
+          setBusy(false);
+        }
+      };
+      const buttonProps = { disabled: busy || overLimit };
+      return h('section', { className: 'studio-composer studio-script-entry', 'aria-label': row ? '编辑作品稿' : '已有稿件直入口播' },
+        h('div', { className: 'studio-head' },
+          h('div', null,
+            h('h2', null, row ? '编辑作品稿' : '已有稿件，直接进入口播'),
+            h('p', { className: 'studio-date' }, '粘贴全文或读取本机 .txt / .md。可先只保存在本机，不需要加载任何能力包；定稿后才会交给口播配音。')),
+          row && h('span', { className: 'studio-date' }, `本机作品稿 · 版本 ${row.version ?? '—'}`)),
+        h('label', { className: 'studio-field' }, '作品标题',
+          h('input', { className: 'lwb-input', value: title, maxLength: 160, placeholder: '这篇口播稿的标题', onChange: (event) => setTitle(event.target.value) })),
+        h('div', { className: 'studio-line' },
+          h('input', { ref: fileRef, type: 'file', accept: '.txt,.md,text/plain,text/markdown', style: { display: 'none' }, onChange: readLocalFile }),
+          button('lwb-plain-button', '读取本机 txt / md', () => fileRef.current?.click(), { disabled: busy }),
+          h('span', { className: 'studio-date' }, `${chars} 字${overLimit ? ` · 超过 ${STUDIO_SCRIPT_LIMIT} 字上限，保存被拒绝` : ''}`)),
+        h('label', { className: 'studio-field' }, '稿件全文',
+          h('textarea', {
+            value: scriptText, rows: 14, placeholder: '粘贴已写好的口播稿全文，或从本机读取 txt / md',
+            style: { width: '100%', minHeight: '260px', resize: 'vertical', boxSizing: 'border-box' },
+            onChange: (event) => { setScriptText(event.target.value); setFinalized(false); },
+          })),
+        h('p', { className: 'studio-date' }, '全文原样保留；超过上限时整篇拒绝保存，不截断。此页不会调用模型，也不会把正文发给 AI 策划。'),
+        h('label', { className: 'studio-line' },
+          h('input', { type: 'checkbox', checked: finalized, disabled: busy || overLimit, onChange: (event) => setFinalized(event.target.checked) }),
+          '我已确认这篇稿件已定稿，可以交给口播配音'),
+        h('div', { className: 'studio-line' },
+          button('lwb-plain-button', '保存作品稿', () => { void save(false); }, buttonProps),
+          button('lwb-primary-button', '保存并进入口播配音', () => { void save(true); }, { ...buttonProps, disabled: busy || overLimit || !finalized })),
+        notice && h('p', { className: notice.tone === 'error' ? 'studio-cost-warn' : 'studio-date', role: notice.tone === 'error' ? 'alert' : 'status' }, notice.text),
+      );
+    }
     const studioPlatformName = id => (STUDIO_PREF_PLATFORMS.find(item => item[0] === id) || [id, id])[1];
     const studioPrefSummary = values => {
       const parts = STUDIO_PREF_FIELDS.filter(([key]) => values && values[key] && (!Array.isArray(values[key]) || values[key].length)).map(([key, label]) => `${label}：${Array.isArray(values[key]) ? values[key].map(studioPlatformName).join('、') : values[key]}`);
@@ -2086,6 +2389,384 @@ window.__ModuleLoader__.load({
       if (key.startsWith('service:')) return `服务 ${key.slice(8)} 已加载`;
       return key;
     };
+
+    // --- studio home helpers -------------------------------------------------
+    // Pure display helpers for the home briefing. They only read the rows the
+    // page already has; a missing fact is left out instead of being filled with
+    // a made-up count, platform result or model claim.
+    const studioTimeOf = value => { const ms = Date.parse(value || ''); return Number.isFinite(ms) ? ms : 0; };
+    const studioRowKey = (owner, id) => String(owner || '') + ':' + String(id || '');
+    // A news sentence can contain “发布” without asking to publish: “flash 发布了
+    // 1214 版本” is a creation brief, while “把成片发到抖音” is a real handoff.
+    const studioPublishIntent = text => {
+      const value = String(text || '');
+      if (!value.trim()) return false;
+      return /(?:发到|发布到|投到|投稿|分发|发这条|发布这条|发布成片|发成片|准备发布|发出去|上传|投递|只发|都发|发抖音|发B站|发哔哩|发小红书|发快手|发视频号|发YouTube|发youtube)/u.test(value)
+        || /(?:把|将)[^。！？!?]{0,40}(?:发|投|上传)/u.test(value);
+    };
+    const studioCreationIntent = text => /(?:做一期|拍一期|出一期|来一期|剪一期|做条|拍条|做视频|拍视频|剪视频|需要做|想做|要做|创作|写稿|写一篇|一期视频)/u.test(String(text || ''));
+    const studioIntentOf = text => {
+      const value = String(text || '').trim();
+      if (/复盘|周报/u.test(value)) return 'review';
+      if (/选题|热点/u.test(value)) return 'signal';
+      if (studioPublishIntent(value)) return 'publish';
+      if (/开始测评|跑题|对比模型/u.test(value)) return 'experiment';
+      if (studioCreationIntent(value)) return 'create';
+      return 'idea';
+    };
+    const studioBriefTitle = text => String(text || '').replace(/\s+/gu, ' ').trim().slice(0, 160);
+    const studioHomeBriefing = ({ pending = 0, attention = [], running = 0, recent = null, ideas = 0, packs = 0, plan = null } = {}) => {
+      if (pending > 0) return `有 ${pending} 条交接还没核对，先确认它们是否已经完成。`;
+      if (attention.length) {
+        const first = attention[0];
+        return `有 ${attention.length} 件需要你决定，最近的是「${first.title}」${first.status ? `（${first.status}）` : ''}。`;
+      }
+      if (plan) return `后台计划「${plan.title}」停在${plan.step ? `「${plan.step}」` : '当前步骤'}，需要你决定是否继续。`;
+      if (running > 0) return `有 ${running} 件在后台推进${recent ? `，你可以先继续「${recent.title}」` : ''}。`;
+      if (recent) return `最近在继续「${recent.title}」，下一步：${recent.next || '打开继续'}。`;
+      if (ideas > 0) return `记着 ${ideas} 条灵感，挑一条加入待写稿就可以开始。`;
+      if (packs > 0) return '工作室已就绪：写一句想法，或从已有稿件开始。';
+      return '工作室已就绪：先记一条灵感；需要写稿时再启用创作工具。';
+    };
+    const studioStageOf = row => {
+      const type = row?.type;
+      if (type === 'idea') return '灵感';
+      if (type === 'script') return '稿件';
+      if (type === 'project') return /稿/u.test(row?.status || '') ? '写稿' : '项目';
+      if (type === 'running') return '进行中';
+      if (type === 'experiment') return '测评';
+      if (type === 'video') return '成片';
+      if (type === 'distribution') return '发布';
+      if (type === 'review') return '复盘';
+      if (type === 'schedule') return '计划';
+      return '内容';
+    };
+    const studioNextStep = (row, safeActions = []) => {
+      const type = row?.type;
+      const available = (Array.isArray(safeActions) ? safeActions : [])
+        .filter(action => Array.isArray(action.accepts) && action.accepts.includes(type));
+      // Only an explicit writing handoff may pull an idea forward. Falling back
+      // to “whatever accepts idea” would silently send a draft to production.
+      const writing = available.find(action => /写稿/u.test(action.label || ''));
+      if (writing) return { kind: 'handoff', label: writing.label || '继续', action: writing };
+      if (type === 'idea') return { kind: 'edit', label: '补充资料' };
+      const handoff = available[0];
+      if (handoff) return { kind: 'handoff', label: handoff.label || '继续', action: handoff };
+      if (type === 'script') return { kind: 'edit', label: '继续编辑稿件' };
+      if (type === 'project') return { kind: 'open', label: '继续制作' };
+      if (type === 'experiment') return { kind: 'open', label: '查看测评' };
+      if (type === 'running') return { kind: 'open', label: '查看进度' };
+      if (type === 'video') return { kind: 'open', label: '打开成片' };
+      if (type === 'distribution') return { kind: 'open', label: '查看回执' };
+      return { kind: 'open', label: '打开' };
+    };
+    // A saved local brief has to carry its own missing conditions once the
+    // guidance card is gone (refresh, a new page, or a pack switch). Only
+    // current facts are reported: an available writing action removes the
+    // tool reminder, and a recorded downstream row means the brief has moved
+    // on, so the row stays quiet instead of repeating old advice.
+    const studioBriefBlockers = (row, { links = [], hasWritingAction = false } = {}) => {
+      if (!row || row.from !== 'studio' || row.type !== 'idea' || row.archived) return null;
+      if ((Array.isArray(links) ? links : []).some(link => link && link.from === 'studio' && link.id === row.id)) return null;
+      const text = [row.title, row.note].filter(Boolean).join('\n');
+      const unverified = /版本|发布|v?\d+\.\d+/u.test(text);
+      const missingTool = !hasWritingAction;
+      if (!unverified && !missingTool) return null;
+      return { unverified, missingTool };
+    };
+    // Group by recorded handoffs, never by matching titles. The group timestamp
+    // is the latest row anywhere below it, which is what “最近继续” means when a
+    // brief has already moved into a project or a delivery.
+    const studioWorkGroups = (items = [], links = []) => {
+      const rows = Array.isArray(items) ? items : [];
+      const byKey = new Map();
+      for (const row of rows) if (row && row.from && row.id) byKey.set(studioRowKey(row.from, row.id), row);
+      const childKeys = new Map();
+      const descendants = new Set();
+      for (const link of Array.isArray(links) ? links : []) {
+        const parentKey = studioRowKey(link?.from, link?.id);
+        const childKey = studioRowKey(link?.to, link?.result?.id);
+        const parent = byKey.get(parentKey), child = byKey.get(childKey);
+        if (!parent || !child || parent.archived || parentKey === childKey) continue;
+        childKeys.set(parentKey, [...(childKeys.get(parentKey) || []), childKey]);
+        descendants.add(childKey);
+      }
+      const latestOf = root => {
+        let latest = root;
+        let max = studioTimeOf(root.updatedAt);
+        const seen = new Set([studioRowKey(root.from, root.id)]);
+        const stack = [root];
+        while (stack.length) {
+          const current = stack.pop();
+          for (const key of childKeys.get(studioRowKey(current.from, current.id)) || []) {
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const child = byKey.get(key);
+            if (!child) continue;
+            if (studioTimeOf(child.updatedAt) > max) { max = studioTimeOf(child.updatedAt); latest = child; }
+            stack.push(child);
+          }
+        }
+        return { row: latest, at: max };
+      };
+      return rows
+        .filter(row => !descendants.has(studioRowKey(row.from, row.id)))
+        .map(root => ({ root, latest: latestOf(root), children: childKeys.get(studioRowKey(root.from, root.id)) || [] }))
+        .sort((left, right) => right.latest.at - left.latest.at
+          || String(left.root.title || '').localeCompare(String(right.root.title || ''), 'zh-Hans-CN'));
+    };
+    // --- studio home helpers end ---------------------------------------------
+
+    const STUDIO_HISTORY_EXTENSIONS = ['.txt', '.md', '.markdown', '.text'];
+    const STUDIO_HISTORY_MAX_BYTES = 256 * 1024;
+    const STUDIO_HISTORY_MAX_FILES = 20;
+    const STUDIO_HISTORY_MAX_SOURCE_CHARS = 120000;
+    const STUDIO_HISTORY_MAX_TOTAL_CHARS = 400000;
+    const STUDIO_HISTORY_SENSITIVE = /(?:^|[\/._-])(?:secret|credential|credentials|password|passwd|token|private[-_]?key|id_rsa|id_ed25519)(?:[\/._-]|$)/iu;
+    const STUDIO_LIBRARY_KIND_LABELS = { style: '风格习惯', structure: '结构习惯', topic: '选题方向' };
+    const STUDIO_LIBRARY_STATUS_LABELS = { suggested: '待决定', adopted: '已采纳', ignored: '已忽略' };
+
+    // Mirrors the host limits so a large or sensitive local pick is explained
+    // before any text is read, let alone sent to the local studio process.
+    function studioHistoryFileCheck(file) {
+      const name = String(file?.name || '');
+      const path = String(file?.webkitRelativePath || name || '');
+      if (!path) return { ok: false, reason: '没有文件名' };
+      if (path.split(/[\\/]+/u).some(segment => segment.startsWith('.'))) return { ok: false, reason: '隐藏文件或目录' };
+      if (STUDIO_HISTORY_SENSITIVE.test(path)) return { ok: false, reason: '疑似敏感文件' };
+      const dot = name.lastIndexOf('.');
+      const extension = dot >= 0 ? name.slice(dot).toLowerCase() : '';
+      if (!STUDIO_HISTORY_EXTENSIONS.includes(extension)) return { ok: false, reason: '不是纯文本' };
+      const size = Number(file?.size) || 0;
+      if (!size) return { ok: false, reason: '空文件' };
+      if (size > STUDIO_HISTORY_MAX_BYTES) return { ok: false, reason: `超过 ${Math.round(STUDIO_HISTORY_MAX_BYTES / 1024)}KB` };
+      const type = String(file?.type || '').toLowerCase();
+      if (type && !type.startsWith('text/') && type !== 'application/octet-stream') return { ok: false, reason: '不是纯文本' };
+      return { ok: true };
+    }
+
+    function studioHistorySkipSummary(skipped) {
+      const counts = new Map();
+      for (const item of Array.isArray(skipped) ? skipped : []) {
+        const reason = item?.reason || '已跳过';
+        counts.set(reason, (counts.get(reason) || 0) + 1);
+      }
+      return [...counts.entries()].map(([reason, count]) => `${reason} ${count} 个`).join('、');
+    }
+
+    /**
+     * Compact, collapsible creator account switcher and history-learning panel.
+     * It only renders local preference state; the host owns validation and
+     * persistence, and no credentials are ever part of a creator.
+     */
+    function StudioLibrary({ data, mutate, open, change }) {
+      const creators = Array.isArray(data?.creators) ? data.creators : [];
+      const activeId = data?.activeCreatorId || '';
+      const active = creators.find(creator => creator.id === activeId) || null;
+      const library = data?.library && typeof data.library === 'object' ? data.library : {};
+      const allSuggestions = Array.isArray(library.suggestions) ? library.suggestions : [];
+      const suggestions = activeId ? allSuggestions.filter(item => item.creatorId === activeId) : [];
+      const visible = suggestions.filter(item => item.status !== 'ignored');
+      const ignored = suggestions.filter(item => item.status === 'ignored');
+      const imports = Array.isArray(library.imports) ? library.imports.filter(item => item.creatorId === activeId) : [];
+      const lastImport = imports[0] || null;
+      const [editor, setEditor] = React.useState(null);
+      const [reading, setReading] = React.useState(false);
+      const [preview, setPreview] = React.useState(null);
+      const [fileNotice, setFileNotice] = React.useState('');
+      const [notice, setNotice] = React.useState('');
+      const [actionId, setActionId] = React.useState('');
+      const busy = reading || Boolean(actionId);
+      const libBtn = (label, onClick, primary = false, props = {}) => h('button', {
+        type: 'button', className: primary ? 'lwb-primary-button' : 'lwb-plain-button', ...props, onClick,
+      }, label);
+      const channelText = creator => (creator.channels || []).map(channel =>
+        `${studioPlatformName(channel.platform)}${channel.expected ? '：' + channel.expected : ''}`).join(' · ') || '未关联平台';
+      const creatorLine = creator => [creator.audience ? `受众：${creator.audience}` : '未填写受众', creator.style ? `风格：${creator.style}` : '未填写风格'].join(' · ');
+      const openCreatorEditor = creator => {
+        setNotice('');
+        setEditor(creator ? {
+          id: creator.id, name: creator.name, audience: creator.audience, style: creator.style,
+          channels: (creator.channels || []).map(channel => ({ ...channel })),
+        } : { name: '', audience: '', style: '', channels: [] });
+      };
+      const updateChannel = (index, patch) => setEditor(prev => prev && ({
+        ...prev, channels: prev.channels.map((channel, i) => i === index ? { ...channel, ...patch } : channel),
+      }));
+      const saveCreator = async () => {
+        if (!editor) return;
+        if (!String(editor.name || '').trim()) { setNotice('请填写创作账号名称。'); return; }
+        const request = {
+          op: editor.id ? 'creator-update' : 'creator-create',
+          ...(editor.id ? { id: editor.id } : {}),
+          name: editor.name.trim(), audience: editor.audience, style: editor.style, channels: editor.channels,
+        };
+        const result = await mutate(request);
+        if (result) {
+          setEditor(null);
+          setNotice(editor.id ? '已更新创作账号。' : '已创建并切换到新创作账号；只保存在本机。');
+        }
+      };
+      const switchCreator = async creator => {
+        setPreview(null);
+        setFileNotice('');
+        const result = await mutate({ op: 'creator-switch', id: creator.id });
+        if (result) setNotice(`已切换到「${creator.name}」。历史稿学习与建议按账号隔离。`);
+      };
+      const removeCreator = async creator => {
+        const ask = typeof window !== 'undefined' && typeof window.confirm === 'function'
+          ? window.confirm(`删除创作账号「${creator.name}」及其历史稿建议？已绑定的旧作品不会改写，但不再带入这个账号的偏好。`)
+          : true;
+        if (!ask) return;
+        setPreview(null);
+        const result = await mutate({ op: 'creator-remove', id: creator.id });
+        if (result) setNotice('已删除创作账号及其历史稿建议；已绑定的旧作品保留原来的账号记录。');
+      };
+      const loadFiles = async fileList => {
+        const files = Array.isArray(fileList) ? fileList : [];
+        if (!files.length || reading) return;
+        setFileNotice(''); setNotice(''); setReading(true);
+        try {
+          const accepted = [];
+          const skipped = [];
+          let chars = 0;
+          for (const file of files) {
+            const check = studioHistoryFileCheck(file);
+            if (!check.ok) { skipped.push({ name: file?.name || '', reason: check.reason }); continue; }
+            if (accepted.length >= STUDIO_HISTORY_MAX_FILES) { skipped.push({ name: file?.name || '', reason: `最多 ${STUDIO_HISTORY_MAX_FILES} 篇` }); continue; }
+            let text = '';
+            try { text = String(await file.text() || '').replace(/\r\n?/gu, '\n').trim(); }
+            catch { skipped.push({ name: file?.name || '', reason: '读取失败' }); continue; }
+            if (!text) { skipped.push({ name: file?.name || '', reason: '空文件' }); continue; }
+            if (text.length < 20) { skipped.push({ name: file?.name || '', reason: '内容过短' }); continue; }
+            if (text.length > STUDIO_HISTORY_MAX_SOURCE_CHARS) { skipped.push({ name: file?.name || '', reason: '单篇过长' }); continue; }
+            if (chars + text.length > STUDIO_HISTORY_MAX_TOTAL_CHARS) { skipped.push({ name: file?.name || '', reason: '总字数超限' }); continue; }
+            chars += text.length;
+            accepted.push({ name: file.name, chars: text.length, text });
+          }
+          setPreview({ sources: accepted, skipped, chars });
+          if (accepted.length < 2) setFileNotice('至少需要两篇有效的纯文本历史稿；原文只在本机读取，没有外发。');
+        } finally {
+          setReading(false);
+        }
+      };
+      const pickFiles = event => {
+        const files = [...(event.target.files || [])];
+        event.target.value = '';
+        void loadFiles(files);
+      };
+      const submitHistory = async () => {
+        if (!activeId) { setFileNotice('请先创建或选择一个创作账号，再学习历史稿。'); return; }
+        if (!preview || preview.sources.length < 2) { setFileNotice('至少需要两篇有效的纯文本历史稿。'); return; }
+        setActionId('ingest');
+        try {
+          const result = await mutate({
+            op: 'library-ingest', creatorId: activeId,
+            sources: preview.sources.map(source => ({ text: source.text })),
+          });
+          if (result) {
+            setPreview(null);
+            setNotice(`已从 ${result.accepted} 篇文稿归纳出 ${result.suggestions} 条建议${result.skipped ? `，跳过 ${result.skipped} 个文件` : ''}。原文未保存、未外发，建议需逐条采纳。`);
+          }
+        } finally { setActionId(''); }
+      };
+      const runSuggestion = async (op, item) => {
+        setActionId(item.id);
+        try {
+          const result = await mutate({ op, id: item.id });
+          if (result) setNotice(op === 'library-adopt' ? '已采纳为当前账号风格；可随时撤销。'
+            : op === 'library-undo' ? '已撤销采纳，账号风格已恢复。'
+              : op === 'library-ignore' ? '已忽略这条建议。' : '已删除这条建议。');
+        } finally { setActionId(''); }
+      };
+      const suggestionRow = item => h('article', { className: 'studio-library-item', key: item.id, 'data-status': item.status },
+        h('div', { className: 'studio-head' },
+          h('div', null,
+            h('strong', null, item.title),
+            h('p', { className: 'studio-date' }, `${STUDIO_LIBRARY_KIND_LABELS[item.kind] || '习惯'} · ${item.sourceCount} 篇支持 · ${STUDIO_LIBRARY_STATUS_LABELS[item.status] || item.status}`)),
+          item.confidence === 'high' && h('span', { className: 'studio-date' }, '多篇一致')),
+        h('p', null, item.detail),
+        item.evidence?.length > 0 && h('p', { className: 'studio-cost-sub' }, item.evidence.map(entry => `${entry.label}：${entry.value}`).join(' · ')),
+        h('div', { className: 'studio-line' },
+          item.status === 'suggested' && libBtn('采纳为当前账号风格', () => void runSuggestion('library-adopt', item), true, { disabled: busy }),
+          item.status === 'adopted' && libBtn('撤销采纳', () => void runSuggestion('library-undo', item), false, { disabled: busy }),
+          item.status === 'suggested' && libBtn('忽略', () => void runSuggestion('library-ignore', item), false, { disabled: busy }),
+          item.status !== 'adopted' && libBtn('删除', () => void runSuggestion('library-delete', item), false, { disabled: busy, key: 'delete' })));
+      const channelEditor = editor && h('div', { className: 'studio-field' }, '平台预期账号（只记名称，不保存登录凭据）',
+        (editor.channels || []).map((channel, index) => h('div', { className: 'studio-line', key: index },
+          h('select', { className: 'lwb-select', value: channel.platform, onChange: event => updateChannel(index, { platform: event.target.value }) },
+            STUDIO_PREF_PLATFORMS.map(([id, label]) => h('option', { key: id, value: id }, label))),
+          h('input', { className: 'lwb-input', value: channel.expected || '', maxLength: 120, placeholder: '预期账号名称或昵称（不是密码）', onChange: event => updateChannel(index, { expected: event.target.value }) }),
+          libBtn('移除', () => setEditor(prev => prev && ({ ...prev, channels: prev.channels.filter((_, i) => i !== index) })), false, { disabled: busy }))),
+        editor.channels.length < 8 && libBtn('＋ 关联平台', () => setEditor(prev => prev && ({ ...prev, channels: [...prev.channels, { platform: 'douyin', expected: '' }] })), false, { disabled: busy }));
+      const creatorEditorView = editor && h('section', { className: 'studio-composer studio-creator-editor' },
+        h('h2', null, editor.id ? '编辑创作账号' : '新建创作账号'),
+        h('label', { className: 'studio-field' }, '账号名称',
+          h('input', { className: 'lwb-input', value: editor.name, maxLength: 60, placeholder: '例如：老傅', onChange: event => setEditor({ ...editor, name: event.target.value }) })),
+        h('label', { className: 'studio-field' }, '目标受众',
+          h('input', { className: 'lwb-input', value: editor.audience, maxLength: 300, placeholder: '这个账号写给谁看', onChange: event => setEditor({ ...editor, audience: event.target.value }) })),
+        h('label', { className: 'studio-field' }, '写作风格',
+          h('textarea', { className: 'lwb-input', value: editor.style, maxLength: 500, placeholder: '这个账号长期使用的风格；交接时带入创作', onChange: event => setEditor({ ...editor, style: event.target.value }) })),
+        channelEditor,
+        h('p', { className: 'studio-date' }, '仅保存本机偏好与预期账号名称，不保存密码、Cookie 或令牌，也不替代平台实际身份验证。'),
+        h('div', { className: 'studio-line' },
+          libBtn('保存', () => void saveCreator(), true, { disabled: busy }),
+          libBtn('取消', () => setEditor(null), false, { disabled: busy })));
+      return h('section', { className: 'studio-creators' },
+        h('details', { className: 'studio-creator-switcher' },
+          h('summary', null,
+            h('strong', null, '创作账号'),
+            h('span', null, active ? active.name : '未选择'),
+            h('span', { className: 'studio-date' }, `${creators.length} 个 · 本机偏好`)),
+          h('p', { className: 'studio-date studio-library-note' }, '一个账号保存名称、受众、风格和平台预期账号；切换只影响之后的新作品。仅存本机偏好，不保存登录凭据，也不代表已经通过平台身份验证。'),
+          h('div', { className: 'studio-creator-list' },
+            creators.length ? creators.map(creator => h('article', { className: 'studio-creator', key: creator.id, 'data-active': creator.id === activeId },
+              h('div', null,
+                h('strong', null, creator.name),
+                h('p', { className: 'studio-date' }, creatorLine(creator)),
+                h('p', { className: 'studio-cost-sub' }, channelText(creator))),
+              h('div', { className: 'studio-line' },
+                creator.id !== activeId && libBtn('切换', () => void switchCreator(creator), false, { disabled: busy }),
+                libBtn('编辑', () => openCreatorEditor(creator), false, { disabled: busy }),
+                libBtn('删除', () => void removeCreator(creator), false, { disabled: busy })))) :
+              h('p', { className: 'studio-date' }, '还没有创作账号。新建后，新内容会绑定到当前账号。')),
+          h('div', { className: 'studio-line' },
+            libBtn(editor ? '正在编辑…' : '＋ 新建创作账号', () => openCreatorEditor(null), true, { disabled: busy || Boolean(editor) }))),
+        creatorEditorView,
+        h('details', { className: 'studio-library' },
+          h('summary', null,
+            h('strong', null, '从历史稿学习'),
+            h('span', { className: 'studio-date' }, active ? `${active.name} · ${suggestions.length} 条建议` : '先选择创作账号')),
+          h('p', { className: 'studio-date studio-library-note' }, '只读取你主动选择的 .txt / .md；原文只在本机归纳，不外发、不保存。建议按账号隔离，采纳后可随时撤销。'),
+          h('details', { className: 'studio-fineprint' },
+            h('summary', null, '本地处理说明'),
+            h('p', null, '隐藏文件、疑似敏感文件和超大文件会跳过；不执行 Skill，也不读取服务器任意路径。来源篇数会先展示，供你判断依据是否足够。')),
+          active && h('div', { className: 'studio-line studio-library-picker' },
+            h('label', { className: 'studio-field' }, '选择文稿（可多选）',
+              h('input', { type: 'file', multiple: true, accept: '.txt,.md,.markdown,.text,text/plain,text/markdown', disabled: busy, onChange: pickFiles })),
+            h('label', { className: 'studio-field' }, '选择整个文件夹',
+              h('input', { type: 'file', multiple: true, webkitdirectory: '', directory: '', disabled: busy, onChange: pickFiles }))),
+          !active && h('p', { className: 'studio-cost-warn' }, '请先创建或选择一个创作账号，再学习历史稿。'),
+          reading && h('p', { className: 'studio-date' }, '正在本机读取并筛选所选文件…'),
+          preview && h('div', { className: 'studio-library-preview' },
+            h('p', null, `已选择 ${preview.sources.length} 篇有效文稿 · 共 ${preview.chars} 字 · 跳过 ${preview.skipped.length} 个文件`),
+            preview.skipped.length > 0 && h('p', { className: 'studio-date' }, '跳过原因：' + studioHistorySkipSummary(preview.skipped)),
+            preview.sources.length > 0 && h('details', null,
+              h('summary', null, `预览将参与归纳的 ${preview.sources.length} 个文件名`),
+              preview.sources.map((source, index) => h('p', { key: index }, `${source.name} · ${source.chars} 字`))),
+            h('p', { className: 'studio-date' }, '文件名只在本页预览；提交时只发送文本内容到本机工作台。'),
+            h('div', { className: 'studio-line' },
+              libBtn(actionId === 'ingest' ? '正在归纳…' : '提取风格、结构与选题建议', () => void submitHistory(), true, { disabled: busy || preview.sources.length < 2 }),
+              libBtn('清空选择', () => { setPreview(null); setFileNotice(''); }, false, { disabled: busy }))),
+          fileNotice && h('p', { className: 'studio-cost-warn', role: 'alert' }, fileNotice),
+          lastImport && h('p', { className: 'studio-date' }, `上次学习：${Number.isFinite(Date.parse(lastImport.at)) ? new Date(lastImport.at).toLocaleString('zh-CN') : '时间未知'} · 有效 ${lastImport.accepted} 篇 · 生成 ${lastImport.suggestions} 条建议`),
+          active && visible.length > 0 && h('div', { className: 'studio-library-list' }, visible.map(suggestionRow)),
+          active && visible.length === 0 && h('p', { className: 'studio-quiet' }, '还没有可采纳的历史习惯；选择至少两篇文稿后提取。'),
+          ignored.length > 0 && h('details', { className: 'studio-library-ignored' },
+            h('summary', null, `已忽略（${ignored.length}）`),
+            ignored.map(suggestionRow))),
+        notice && h('p', { role: 'status', className: 'studio-date' }, notice));
+    }
 
     function StudioHome() {
       const { packs, phase } = usePackCatalog();
@@ -2108,7 +2789,20 @@ window.__ModuleLoader__.load({
       const [planEditor, setPlanEditor] = React.useState(null);
       const [tickBusy, setTickBusy] = React.useState(false);
       const [planMessage, setPlanMessage] = React.useState('');
+      // A creation sentence is kept as a work from the first step. `flow` only
+      // holds the guidance card until the creator hands it to a writing pack or
+      // dismisses it; the brief itself is already saved on disk.
+      const [flow, setFlow] = React.useState(null);
+      // Steps are only marked done from observed facts: an explicit check by the
+      // creator, or a recorded handoff link.
+      const [flowChecked, setFlowChecked] = React.useState(false);
+      // A reveal request survives the filter changes needed to make the script
+      // row visible again (collapsed or filtered rows are not in the DOM).
+      const [scriptFocusId, setScriptFocusId] = React.useState(null);
       const ticket = React.useRef(0);
+      // React state updates are async, so rapid double clicks both see busy
+      // false. This ref closes the gap before a second mutation can start.
+      const pendingRef = React.useRef(false);
       const reload = React.useCallback(async () => {
         const n = ++ticket.current;
         try {
@@ -2123,6 +2817,18 @@ window.__ModuleLoader__.load({
         const timer = setInterval(() => { if (!document.hidden) void reload(); }, 7000);
         return () => clearInterval(timer);
       }, [hasRunning, reload]);
+      // “继续编辑稿件” first lifts any filter that hides the row, then opens the
+      // slot once the row is actually rendered. A collapsed or filtered
+      // details element is not in the document, so the old direct lookup did
+      // nothing.
+      React.useEffect(() => {
+        if (!scriptFocusId) return;
+        const node = typeof document !== 'undefined' ? document.getElementById('studio-script-row-' + scriptFocusId) : null;
+        if (!node) return;
+        node.open = true;
+        node.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+        setScriptFocusId(null);
+      }, [scriptFocusId, data, query, tab, limit]);
       const btn = (label, onClick, primary = false, props = {}) => button(primary ? 'lwb-primary-button' : 'lwb-plain-button', label, onClick, { disabled: busy, ...props });
       const open = (id, menu, item) => {
         if (!packs.some(pack => pack.id === id && pack.menus.some(entry => entry.id === menu))) {
@@ -2132,17 +2838,19 @@ window.__ModuleLoader__.load({
       };
       // Mutations that must not clear the prompt/suggestion (preferences, cost, plans).
       const mutate = async (request) => {
-        if (busy) return null;
+        if (busy || pendingRef.current) return null;
+        pendingRef.current = true;
         setBusy(true); setError('');
         try {
           const result = await packOperation('studioChange', { revision: data.revision, ...request });
           await reload();
           return result;
         } catch (e) { setError(e.message); return null; }
-        finally { setBusy(false); }
+        finally { pendingRef.current = false; setBusy(false); }
       };
       const change = async (request) => {
-        if (busy) return;
+        if (busy || pendingRef.current) return;
+        pendingRef.current = true;
         setBusy(true); setError('');
         try {
           const result = await packOperation('studioChange', { revision: data.revision, ...request });
@@ -2150,7 +2858,52 @@ window.__ModuleLoader__.load({
           if (request.op === 'handoff') open(request.to, result.menu, result.id);
           else await reload();
         } catch (e) { setError(e.message); }
-        finally { setBusy(false); }
+        finally { pendingRef.current = false; setBusy(false); }
+      };
+      // A creation sentence becomes a real work immediately, even with zero
+      // packs loaded. The next step is offered as a separate, explicit handoff
+      // once a writing pack exposes it; the brief stays editable either way.
+      const startCreation = async (text, savedNotice = '已记下这条创作要求；下一步可加入待写稿。') => {
+        if (busy || pendingRef.current) return;
+        const title = studioBriefTitle(text);
+        if (!title) return;
+        pendingRef.current = true;
+        setBusy(true); setError(''); setNotice('');
+        try {
+          const created = await packOperation('studioChange', {
+            revision: data.revision, op: 'brief', title,
+            note: text.length > title.length ? text : '',
+          });
+          setEditor(null); setSuggestion(null); setCost(null);
+          setPrompt(''); setQuery(''); setTab('全部');
+          await reload();
+          // Bind by the id the host just returned. Two works may share a
+          // title, so matching the guidance card by title can hand off the
+          // wrong record.
+          const brief = created?.brief;
+          if (brief?.id) {
+            setFlow({ id: brief.id, title: brief.title || title, text });
+            setFlowChecked(false);
+            setNotice(savedNotice);
+            return brief;
+          }
+          setNotice('已保存这条要求；请刷新后在作品行继续。');
+          return null;
+        } catch (e) { setError(e.message); return null; }
+        finally { pendingRef.current = false; setBusy(false); }
+      };
+      const advanceFlow = async (brief, action) => {
+        if (!brief?.id || !action) return;
+        const result = await mutate({
+          op: 'handoff', from: 'studio', id: brief.id, version: brief.version,
+          to: action.to, action: action.action || action.key, instruction: flow?.text || brief.note || '',
+        });
+        if (result) {
+          setFlow(null);
+          setFlowChecked(false);
+          setNotice('已加入待写稿。');
+          open(action.to, result.menu, result.id);
+        }
       };
       // --- M3 cost confirmation -------------------------------------------------
       const quoteCost = async (overrides = {}) => {
@@ -2289,8 +3042,12 @@ window.__ModuleLoader__.load({
       };
       if (!data) return h('div', { className: 'studio-info' }, error || '正在读取工作室…', error && btn('重试', reload));
       const actions = data.sources.flatMap(source => source.actions.map(action => ({ ...action, to: source.id })));
+      const creatorNameOf = id => (data.creators || []).find(creator => creator.id === id)?.name || '';
       const items = [
-        ...data.briefs.map(row => ({ ...row, from: 'studio', type: 'idea', name: row.series || '灵感', status: row.archived ? '已归档' : row.day ? '计划 ' + row.day : '待策划' })),
+        ...data.briefs.map(row => {
+          const type = typeof row.scriptText === 'string' && row.scriptText.trim() ? 'script' : 'idea';
+          return { ...row, from: 'studio', type, name: row.series || (type === 'script' ? '作品稿' : '灵感'), status: row.archived ? '已归档' : row.day ? '计划 ' + row.day : type === 'script' ? '已有稿件' : '待策划', creatorName: creatorNameOf(row.creatorId) };
+        }),
         ...data.sources.flatMap(source => source.rows.map(row => ({ ...row, from: source.id, name: source.name }))),
       ].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
       const safeActions = data.automation?.safeHandoffActions || [];
@@ -2299,7 +3056,7 @@ window.__ModuleLoader__.load({
       const plans = data.plans || [];
       const planRunner = data.planRunner || {};
       const prefView = data.preferenceView || { general: {}, platformLayers: [], seriesLayers: [] };
-      const tabs = { '全部': () => true, '待处理': row => row.attention, '进行中': row => row.type === 'running', '计划': row => row.day || row.type === 'schedule', '灵感与选题': row => row.type === 'idea', '制作': row => ['project','experiment','running'].includes(row.type), '成片': row => row.type === 'video', '发布': row => row.type === 'distribution', '归档': row => row.archived };
+      const tabs = { '全部': () => true, '待处理': row => row.attention, '进行中': row => row.type === 'running', '计划': row => row.day || row.type === 'schedule', '灵感与选题': row => row.type === 'idea', '稿件': row => row.type === 'script', '制作': row => ['project','experiment','running'].includes(row.type), '成片': row => row.type === 'video', '发布': row => row.type === 'distribution', '归档': row => row.archived };
       // Group by actual handoffs, never by matching titles. Independent
       // drafts can have identical names. Filters still expose each child.
       const identity = (owner, id) => owner + ':' + id;
@@ -2315,23 +3072,88 @@ window.__ModuleLoader__.load({
       }
       const filtered = items.filter(row => (tab !== '全部' || query || !descendants.has(identity(row.from, row.id))) && Boolean(row.archived) === (tab === '归档') && tabs[tab](row) &&
         [row.name, row.title, row.note].some(t => t?.toLowerCase().includes(query.trim().toLowerCase())));
-      const invoke = (row, action, instruction = '') => change({
-        op: 'handoff', from: row.from, id: row.id, version: row.version, to: action.to, action: action.key, instruction,
+      const workGroups = studioWorkGroups(items, data.links).filter(group => !group.root.archived);
+      const groupByKey = new Map(workGroups.map(group => [identity(group.root.from, group.root.id), group]));
+      const attentionRows = items
+        .filter(row => row.attention && !row.archived)
+        .sort((left, right) => studioTimeOf(right.updatedAt) - studioTimeOf(left.updatedAt));
+      const runningRows = items.filter(row => row.type === 'running' && !row.archived);
+      const opportunityRows = items.filter(row => row.type === 'idea' && row.from !== 'studio' && !row.archived);
+      const livePlans = plans.filter(plan => ['active', 'blocked', 'paused'].includes(plan.status));
+      const parkedPlan = livePlans.find(plan => plan.status === 'paused')
+        || livePlans.find(plan => ['blocked', 'failed'].includes(plan.status)) || null;
+      const parkedPlanStep = parkedPlan && parkedPlan.steps.find(step => !['done', 'cancelled', 'skipped'].includes(step.status));
+      const recentGroup = workGroups[0] || null;
+      // Never fall back to a non-writing action: an idea handed to “whatever
+      // accepts idea” can land in production instead of the writing queue.
+      const writingAction = safeActions.find(action => action.accepts.includes('idea') && /写稿/u.test(action.label || '')) || null;
+      // The guidance card follows the id the host returned, not the title.
+      const flowBrief = flow?.id ? data.briefs.find(row => row.id === flow.id && !row.archived) || null : null;
+      const flowCheckName = flowBrief ? creatorNameOf(flowBrief.creatorId) : '';
+      const flowHanded = Boolean(flowBrief && writingAction && data.links.some(link => link.from === 'studio' && link.id === flowBrief.id && link.to === writingAction.to));
+      const homeBriefing = studioHomeBriefing({
+        pending: data.pendingHandoffs?.length || 0,
+        attention: attentionRows,
+        running: runningRows.length + livePlans.filter(plan => plan.status === 'active').length,
+        recent: recentGroup ? {
+          title: recentGroup.root.title,
+          next: studioNextStep(recentGroup.latest.row, safeActions).label,
+        } : null,
+        ideas: data.briefs.filter(row => !row.archived && !(typeof row.scriptText === 'string' && row.scriptText.trim())).length,
+        packs: packs.length,
+        plan: parkedPlan ? { title: parkedPlan.title, step: parkedPlanStep?.title || '' } : null,
       });
+      const sourceName = id => data.sources.find(source => source.id === id)?.name || '工作区';
+      const revealDetails = (id) => {
+        const node = typeof document !== 'undefined' ? document.getElementById(id) : null;
+        if (!node) return;
+        node.open = true;
+        node.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+      };
+      const editBriefRow = row => setEditor({ op: 'brief', id: row.id, title: row.title, day: row.day, note: row.note, series: row.series });
+      // Make the row reachable before revealing it: clear the search, return to
+      // the unfiltered list and raise the visible limit.
+      const openScriptRow = row => {
+        if (!row?.id) return;
+        setQuery('');
+        setTab('全部');
+        setLimit(Math.max(items.length, 10));
+        setScriptFocusId(row.id);
+      };
+      const invoke = (row, action, instruction = '') => change({
+        op: 'handoff', from: row.from, id: row.id, version: row.version, to: action.to, action: action.key || action.action, instruction,
+      });
+      const followStep = (row, step, instruction = '') => {
+        // A local manuscript only leaves the studio through the editor, where
+        // “已定稿” is an explicit checkbox. A shortcut here would skip it.
+        if (step.kind === 'handoff' && step.action && row.from === 'studio' && row.type === 'script') return openScriptRow(row);
+        if (step.kind === 'handoff' && step.action) return invoke(row, step.action, instruction);
+        if (step.kind === 'edit' && row.type === 'script') return openScriptRow(row);
+        if (step.kind === 'edit' && row.from === 'studio') return editBriefRow(row);
+        return open(row.from, row.menu, row.id);
+      };
       const ask = () => {
         const text = prompt.trim();
         if (!text) return;
         setError(''); setNotice(''); setQuery(''); setTab('全部');
-        const route = (pattern) => {
+        // Save the sentence as a work before opening a tool, so returning to
+        // the studio still shows what was asked. Without the tool the same
+        // record is the only place the goal is kept.
+        const route = async (pattern, missingNotice) => {
           for (const pack of packs) {
             const menu = pack.menus.find(m => pattern.test(m.label));
-            if (menu) { open(pack.id, menu.id); return; }
+            if (!menu) continue;
+            const saved = await startCreation(text, `已保存这条要求；正在打开${menu.label}。`);
+            if (saved) open(pack.id, menu.id);
+            return true;
           }
-          setNotice('请先在能力包中加载对应的创作工具。');
+          await startCreation(text, missingNotice);
+          return false;
         };
-        if (/复盘|周报/u.test(text)) return route(/^复盘$/u);
-        if (/选题|热点/u.test(text)) return route(/^信号$/u);
-        if (/发到|发布|分发|投稿/u.test(text)) {
+        const intent = studioIntentOf(text);
+        if (intent === 'review') return route(/^复盘$/u, '已保存这条复盘要求；加载复盘工具后可从作品继续。');
+        if (intent === 'signal') return route(/^信号$/u, '已保存这条选题要求；加载对应创作工具后可从作品继续。');
+        if (intent === 'publish') {
           const videos = items.filter(row => row.type === 'video');
           let matches = videos.filter(row => text.includes(row.title));
           // “刚才那条 / 最新那条” may point at the most recently updated video,
@@ -2343,12 +3165,15 @@ window.__ModuleLoader__.load({
           }
           if (!matches.length && videos.length === 1) matches = videos;
           const action = actions.find(item => item.accepts.includes('video'));
-          if (!action) { setNotice('请先加载多平台自动发布。'); return; }
+          if (!action) { void startCreation(text, '已保存这条发布要求；加载多平台自动发布后可从作品继续。'); return; }
           if (matches.length === 1) return invoke(matches[0], action, text);
           if (!videos.length) return open(action.to, 'publish');
           setTab('成片'); setNotice(`有 ${videos.length} 条可用成片，需要你选一条。仅创建发布草稿，平台和时间会按本次指令填入。`); return;
         }
-        if (/开始测评|跑题|对比模型/u.test(text)) return route(/^开始测评$/u);
+        if (intent === 'experiment') return route(/^开始测评$/u, '已保存这条测评要求；加载测评工具后可从作品继续。');
+        // A news sentence such as “flash 发布了 1214 版本，我需要做一期视频”
+        // is a creation brief, not a distribution command.
+        if (intent === 'create') return void startCreation(text);
         setEditor({ op: 'brief', title: text.slice(0, 160), note: text.length > 160 ? text : '' });
       };
       const field = (key, label, max, multi = false) => h('label', { className: 'studio-field', key }, label,
@@ -2359,19 +3184,49 @@ window.__ModuleLoader__.load({
       const rowView = (row, depth = 0) => {
         const related = !query && tab === '全部' && depth < 4 ? children.get(identity(row.from, row.id)) : null;
         const local = row.from === 'studio';
-        const next = actions.filter(action => action.accepts.includes(row.type));
+        const localScript = local && row.type === 'script';
+        // A local manuscript must pass through the editor's explicit “已定稿”
+        // checkbox. Direct handoff shortcuts in this menu skipped it.
+        const next = localScript ? [] : actions.filter(action => action.accepts.includes(row.type));
         const linked = related ? [] : data.links.filter(link => link.from === row.from && link.id === row.id);
+        const group = depth === 0 ? groupByKey.get(identity(row.from, row.id)) : null;
+        const latest = group?.latest?.row || row;
+        const step = studioNextStep(latest, safeActions);
+        const stage = studioStageOf(latest);
+        const updated = latest.updatedAt || row.updatedAt;
+        const icon = ({ video: '▶', idea: '✦', script: '✎', distribution: '↗', experiment: '∑', running: '◴' })[row.type] || '▤';
+        // The guidance card only exists right after saving. The row keeps the
+        // missing conditions visible after a refresh and follows the latest
+        // actions and links without a reload of its own.
+        const blockers = studioBriefBlockers(row, { links: data.links, hasWritingAction: Boolean(writingAction) });
         return h('article', { className: 'studio-row', key: row.from + ':' + row.id },
-          h('span', { className: 'studio-mark', 'data-type': row.type }, ({ video: '▶', idea: '✦', distribution: '↗', experiment: '∑', running: '◴' })[row.type] || '▤'),
+          h('span', { className: 'studio-mark', 'data-type': row.type }, icon),
           h('div', { className: 'studio-detail' },
-            h('strong', null, depth ? row.name : row.title), h('span', null, [depth ? row.title : row.name, row.status, row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('zh-CN') : ''].join('  ·  ')),
-            (row.note || linked.length > 0) && h('details', null, h('summary', null, '查看资料与去向'),
+            h('div', { className: 'studio-row-title' },
+              h('strong', null, depth ? row.name : row.title),
+              h('span', { className: 'studio-stage', 'data-type': latest.type }, stage)),
+            h('span', null, [depth ? row.title : row.name, row.creatorName ? `账号：${row.creatorName}` : '', row.status, updated ? new Date(updated).toLocaleDateString('zh-CN') : ''].filter(Boolean).join('  ·  ')),
+            blockers && h('div', { className: 'studio-flow-note studio-row-blockers' },
+              blockers.unverified && h('p', null, '原话里的版本或发布时间还没有核实；写稿前请对照来源确认。'),
+              blockers.missingTool && h('p', null, '口播写作工具尚未加载：这条要求已经保存，启用后可在作品行里继续。'),
+              blockers.missingTool && h('div', { className: 'studio-line' }, btn('启用创作工具', () => navTo('packs'), false, { key: 'enable-writing' }))),
+            latest !== row && h('span', { className: 'studio-focus-meta' }, `最新：${latest.title} · ${latest.status || ''}`),
+            (row.note || linked.length > 0) && h('details', { className: 'studio-row-more' }, h('summary', null, '资料与去向'),
               row.note && h('p', null, row.note),
-              linked.map(link => btn(link.label + ' · ' + link.result.title, () => open(link.to, link.result.menu, link.result.id), false, { key: link.key })))),
-          h('div', { className: 'studio-line' },
-            local ? btn('编辑', () => setEditor({ op: 'brief', id: row.id, title: row.title, day: row.day, note: row.note, series: row.series })) :
-              btn('打开', () => open(row.from, row.menu, row.id)),
-            !row.archived && next.map(action => btn(action.label, () => invoke(row, action, row.type === 'video' ? prompt : ''), false, { key: action.to + action.key }))),
+              linked.map(link => btn(link.label + ' · ' + link.result.title, () => open(link.to, link.result.menu, link.result.id), false, { key: link.key }))),
+            depth === 0 && local && !row.archived && h('details', { className: 'studio-script-slot', id: 'studio-script-row-' + row.id },
+              h('summary', null, '导入或编辑已有稿件'),
+              h('div', { className: 'studio-secondary-body' }, h(StudioScriptEntry,{row,data,mutate,open})))),
+          h('div', { className: 'studio-line studio-row-next' },
+            !row.archived && btn(`下一步：${step.label}`, () => followStep(latest, step, latest.type === 'video' ? prompt : ''), true),
+            local ? btn('编辑', () => editBriefRow(row)) : btn('打开', () => open(row.from, row.menu, row.id)),
+            h('details', { className: 'studio-row-more' },
+              h('summary', null, '更多操作'),
+              h('div', { className: 'studio-line' },
+                localScript && !row.archived && h('p', { className: 'studio-date' }, '作品稿需要先勾选「已定稿」，才能交给口播配音。'),
+                localScript && !row.archived && btn('继续编辑稿件', () => openScriptRow(row), false, { key: 'edit-script' }),
+                !row.archived && next.map(action => btn(action.label, () => invoke(row, action, row.type === 'video' ? prompt : ''), false, { key: action.to + action.key })),
+                local && btn(tab === '归档' ? '恢复内容' : '归档', () => change({ op: 'archive', id: row.id }))))),
           related && h('div', { className: 'studio-related' }, related.map(child => rowView(child, depth + 1))));
       };
       // --- M3 render fragments --------------------------------------------------
@@ -2555,39 +3410,258 @@ window.__ModuleLoader__.load({
           h('strong', null, '还没有后台计划'),
           h('p', null, '用「一周计划」安排检查与提醒，或用「跨阶段计划」把一条灵感交接到口播、制片或发布草稿。后台只在工作台运行时检查；重启后暂停，等你确认。')),
         data.automation?.note && h('p', { className: 'studio-date' }, data.automation.note));
-      return h('div', { className: 'studio-root' },
-        h('div', { className: 'studio-head' },
-          h('div', null, h('div', { className: 'studio-date' }, heading),
-            h('h1', null, data.profile.name ? data.profile.name + '，今天想做什么？' : '今天想做什么？')),
-          h('div', { className: 'studio-line' }, btn('创作偏好', () => setEditor({ ...data.profile, op: 'profile' })), btn('＋ 新建内容', () => setEditor({ op: 'brief' }), true))),
+      // --- today's studio -----------------------------------------------------
+      const focusChildRows = group => (group.children || [])
+        .map(item => typeof item === 'string' ? indexed.get(item) : item)
+        .filter(Boolean);
+      const rowGroup = row => ({
+        root: row,
+        latest: { row, at: studioTimeOf(row.updatedAt) },
+        children: children.get(identity(row.from, row.id)) || [],
+      });
+      const focusItem = (group, key) => {
+        const latest = group.latest?.row || group.root;
+        const step = studioNextStep(latest, safeActions);
+        const when = group.latest?.at || studioTimeOf(latest.updatedAt);
+        const records = focusChildRows(group);
+        return h('article', { className: 'studio-focus-item', key },
+          h('div', { className: 'studio-focus-actions' },
+            h('span', { className: 'studio-stage', 'data-type': latest.type }, studioStageOf(latest)),
+            when > 0 && h('span', { className: 'studio-focus-meta' }, new Date(when).toLocaleDateString('zh-CN'))),
+          h('h3', null, group.root.title),
+          h('p', { className: 'studio-focus-meta' }, [
+            group.root.creatorName ? `账号：${group.root.creatorName}` : '',
+            latest !== group.root ? `最新：${latest.title}` : '',
+            latest.status || '',
+            latest.type === 'running' ? '后台推进中' : '',
+          ].filter(Boolean).join(' · ')),
+          h('div', { className: 'studio-focus-actions' },
+            btn(`下一步：${step.label}`, () => followStep(latest, step, latest.type === 'video' ? prompt : ''), true),
+            group.root.from === 'studio' ? btn('资料', () => editBriefRow(group.root)) : btn('打开', () => open(group.root.from, group.root.menu, group.root.id))),
+          records.length > 0 && h('details', { className: 'studio-focus-more' },
+            h('summary', null, `关联记录（${records.length}）`),
+            records.map(record => h('div', { className: 'studio-focus-actions', key: identity(record.from, record.id) },
+              h('span', null, `${record.title} · ${record.status || ''}`),
+              btn('打开', () => open(record.from, record.menu, record.id), false, { disabled: busy || !record.menu })))));
+      };
+      const pendingView = item => h('article', { className: 'studio-focus-item', key: 'handoff:' + (item.handoffId || item.key) },
+        h('div', { className: 'studio-focus-actions' },
+          h('span', { className: 'studio-stage', 'data-type': 'distribution' }, '交接待核对')),
+        h('h3', null, `${item.label || item.action || '交接'} · ${item.to || '目标工作区'}`),
+        h('p', { className: 'studio-focus-meta' }, [
+          '上次交接可能已完成，先去目标核对，再清除这条提醒。',
+          item.updatedAt ? new Date(item.updatedAt).toLocaleString('zh-CN') : '',
+          item.lastError ? `上次失败：${item.lastError}` : '',
+        ].filter(Boolean).join(' · ')),
+        h('div', { className: 'studio-focus-actions' },
+          item.to && packs.some(pack => pack.id === item.to && pack.menus[0]) && btn('打开目标', () => {
+            const target = packs.find(pack => pack.id === item.to);
+            if (target?.menus[0]) open(item.to, target.menus[0].id);
+          }),
+          btn('已核对，清除', () => change({ op: 'handoff-dismiss', key: item.key }))));
+      const parkedResumable = parkedPlan?.status === 'paused' && parkedPlanStep && !['failed', 'interrupted'].includes(parkedPlanStep.status);
+      const parkedPlanView = parkedPlan && h('article', { className: 'studio-focus-item' },
+        h('div', { className: 'studio-focus-actions' },
+          h('span', { className: 'studio-stage', 'data-type': 'schedule' }, '计划待决定')),
+        h('h3', null, parkedPlan.title),
+        h('p', { className: 'studio-focus-meta' }, [
+          STUDIO_PLAN_STATUS[parkedPlan.status] || parkedPlan.status,
+          parkedPlanStep?.title || '',
+        ].filter(Boolean).join(' · ')),
+        h('div', { className: 'studio-focus-actions' },
+          parkedResumable
+            ? btn('继续计划', () => void planAction('plan-resume', parkedPlan), true)
+            : btn('查看计划', () => revealDetails('studio-plans'), true),
+          btn('打开计划设置', () => revealDetails('studio-plans'))));
+      const decisionCount = (data.pendingHandoffs?.length || 0) + attentionRows.length + (parkedPlan ? 1 : 0);
+      const decisionPanel = h('section', { className: 'studio-panel', 'aria-labelledby': 'studio-decision-head' },
+        h('div', { className: 'studio-panel-head' },
+          h('div', null, h('h2', { id: 'studio-decision-head' }, '待你决定'), h('span', null, decisionCount > 0 ? `${decisionCount} 件` : '暂无')),
+          attentionRows.length > 0 && btn('查看全部待处理', () => { setQuery(''); setTab('待处理'); })),
+        (data.pendingHandoffs || []).map(pendingView),
+        attentionRows.slice(0, 3).map(row => focusItem(rowGroup(row), 'attention:' + identity(row.from, row.id))),
+        parkedPlanView,
+        decisionCount === 0 && h('p', { className: 'studio-quiet' }, '目前没有必须由你决定的事项。可以从最近作品接着做。'));
+      const recentPanel = h('section', { className: 'studio-panel', 'aria-labelledby': 'studio-recent-head' },
+        h('div', { className: 'studio-panel-head' },
+          h('div', null, h('h2', { id: 'studio-recent-head' }, '最近继续'), h('span', null, workGroups.length > 0 ? `${workGroups.length} 件作品 · 按最新记录排序` : '按最新记录排序'))),
+        recentGroup
+          ? workGroups.slice(0, 4).map((group, index) => focusItem(group, 'recent:' + index))
+          : h('p', { className: 'studio-quiet' }, '还没有作品。先记一条灵感，或从下方导入已有稿件。'));
+      const opportunityPanel = opportunityRows.length > 0
+        ? h('section', { className: 'studio-panel', 'aria-labelledby': 'studio-opportunity-head' },
+          h('div', { className: 'studio-panel-head' },
+            h('div', null, h('h2', { id: 'studio-opportunity-head' }, '复盘选题机会'), h('span', null, `${opportunityRows.length} 条`)),
+            h('p', { className: 'studio-focus-meta' }, '来自已有复盘；证据和日期在资料里。')),
+          opportunityRows.slice(0, 3).map(row => {
+            const step = studioNextStep(row, safeActions);
+            return h('article', { className: 'studio-focus-item', key: identity(row.from, row.id) },
+              h('div', { className: 'studio-focus-actions' },
+                h('span', { className: 'studio-stage', 'data-type': 'idea' }, '选题机会'),
+                h('span', { className: 'studio-focus-meta' }, sourceName(row.from))),
+              h('h3', null, row.title),
+              h('p', { className: 'studio-focus-meta' }, [row.status, row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('zh-CN') : ''].filter(Boolean).join(' · ')),
+              h('div', { className: 'studio-focus-actions' },
+                step.kind === 'handoff'
+                  ? btn(step.label, () => invoke(row, step.action, ''), true)
+                  : btn('打开复盘', () => open(row.from, row.menu, row.id), true),
+                step.kind === 'handoff' && btn('查看证据', () => open(row.from, row.menu, row.id))));
+          }))
+        : null;
+      const progressPanel = h('section', { className: `studio-panel${runningRows.length > 0 || livePlans.length > 0 ? '' : ' studio-panel-quiet'}`, 'aria-labelledby': 'studio-progress-head' },
+        h('div', { className: 'studio-panel-head' },
+          h('div', null, h('h2', { id: 'studio-progress-head' }, '后台进度'), h('span', null, runningRows.length > 0 ? `${runningRows.length} 件进行中` : '暂无进行中'))),
+        runningRows.length > 0
+          ? runningRows.slice(0, 4).map(row => h('article', { className: 'studio-focus-item', key: identity(row.from, row.id) },
+            h('div', { className: 'studio-focus-actions' },
+              h('span', { className: 'studio-stage', 'data-type': 'running' }, '进行中'),
+              h('span', { className: 'studio-focus-meta' }, sourceName(row.from))),
+            h('h3', null, row.title),
+            h('p', { className: 'studio-focus-meta' }, row.status || ''),
+            h('div', { className: 'studio-focus-actions' }, btn('查看进度', () => open(row.from, row.menu, row.id), true))))
+          : null,
+        livePlans.length > 0 && h('div', { className: 'studio-focus-item' },
+          h('span', { className: 'studio-stage', 'data-type': 'schedule' }, '后台计划'),
+          h('p', { className: 'studio-focus-meta' }, livePlans.slice(0, 3).map(plan => `${plan.title} · ${STUDIO_PLAN_STATUS[plan.status] || plan.status}`).join('；')),
+          h('div', { className: 'studio-focus-actions' }, btn('查看计划', () => revealDetails('studio-plans')))));
+      const flowView = flow && h('section', { className: 'studio-flow', 'aria-labelledby': 'studio-flow-head' },
+        h('div', { className: 'studio-flow-head' },
+          h('div', null,
+            h('p', { className: 'studio-kicker' }, '创作流程'),
+            h('h2', { id: 'studio-flow-head' }, '这条想法已保存为作品'),
+            h('p', { className: 'studio-quiet' }, `「${flowBrief?.title || flow.title}」${flowCheckName ? ` · 账号：${flowCheckName}` : ''}`)),
+          btn('稍后处理', () => setFlow(null))),
+        // Only facts mark a step complete: the brief exists because the host
+        // returned it, the check is this creator's own confirmation, and the
+        // writing step needs a recorded handoff link.
+        h('ol', { className: 'studio-flow-steps' },
+          h('li', { 'data-done': flowBrief ? 'true' : 'false' }, '灵感已保存到本机'),
+          h('li', { 'data-done': flowChecked ? 'true' : 'false' }, '核对版本、时间或事实信息'),
+          h('li', { 'data-done': flowHanded ? 'true' : 'false' }, writingAction ? `${writingAction.label}，进入创作工作区` : '加载口播创作后加入待写稿'),
+          h('li', null, '写稿、制作、质检；发布前另行确认')),
+        h('label', { className: 'studio-line' },
+          h('input', { type: 'checkbox', checked: flowChecked, onChange: event => setFlowChecked(event.target.checked) }),
+          '我已对照来源核对版本、时间和事实信息'),
+        /版本|发布|v?\d+\.\d+/u.test(flow.text) && h('p', { className: 'studio-flow-note' }, '原话里的版本或发布时间还没有核实；写稿前请对照来源确认。'),
+        h('div', { className: 'studio-line' },
+          writingAction && flowBrief ? btn(writingAction.label, () => void advanceFlow(flowBrief, writingAction), true) : null,
+          !writingAction && btn('启用创作工具', () => navTo('packs'), true),
+          flowBrief ? btn('继续本地编辑', () => editBriefRow(flowBrief)) : btn('刷新作品', () => void reload()),
+          h('span', { className: 'studio-quiet' }, writingAction ? '只建立本地草稿，不会发布或产生费用。' : '没有能力包也能先保存；启用后再继续。')),
+        !writingAction && h('p', { className: 'studio-flow-note' }, '口播写作工具尚未加载：这条要求已经保存，启用后可在作品行里继续，或先在本机补充资料。'));
+      const scriptEntryPanel = h('details', { className: 'studio-secondary studio-script-entry-home', id: 'studio-script-entry' },
+        h('summary', null, '已有稿件', h('span', null, '导入 .txt / .md，定稿后再进入口播')),
+        h('div', { className: 'studio-secondary-body' }, h(StudioScriptEntry,{row:null,data,mutate,open})));
+      const libraryEntry = h(StudioLibrary,{data,mutate,open,change});
+      // Existing videos enter through whichever loaded pack accepts a video.
+      // The pack and menu are discovered from the catalog, never named here.
+      const videoAction = actions.find(action => Array.isArray(action.accepts) && action.accepts.includes('video')) || null;
+      const videoPack = videoAction ? packs.find(pack => pack.id === videoAction.to) || null : null;
+      const videoMenu = videoPack
+        ? videoPack.menus.find(menu => /发布|导入|成片/u.test(menu.label || '')) || videoPack.menus[0] || null
+        : null;
+      const videoEntryPanel = h('details', { className: 'studio-secondary studio-video-entry-home' },
+        h('summary', null, '已有成片', h('span', null, videoPack ? '导入视频，准备发布' : '发布工具未加载')),
+        h('div', { className: 'studio-secondary-body' },
+          videoPack && videoMenu
+            ? h(React.Fragment, null,
+              h('p', { className: 'studio-date' }, `在「${videoPack.name}」里导入本地视频并准备平台稿；只有你确认提交时才会发布。`),
+              btn('打开导入', () => open(videoPack.id, videoMenu.id), true))
+            : h(React.Fragment, null,
+              h('p', { className: 'studio-date' }, '还没有加载发布工具。启用后可从本机导入已有视频，准备平台稿。'),
+              btn('启用发布工具', () => navTo('packs'), true))));
+      const showDecision = decisionCount > 0;
+      const showRecent = Boolean(recentGroup);
+      const showProgress = runningRows.length > 0 || livePlans.length > 0;
+      const emptyHome = items.length === 0 && !showDecision && !showProgress;
+      const focusSection = (showDecision || showRecent) && h('div', { className: `studio-focus${showDecision && showRecent ? '' : ' studio-focus-single'}` },
+        showDecision && decisionPanel,
+        showRecent && recentPanel);
+      const quietStatus = !showDecision && !showRecent && !showProgress
+        ? h('p', { className: 'studio-quiet studio-home-quiet' }, '暂无待办或后台任务。')
+        : null;
+      const composerView = editor ? h('section', { className: 'studio-composer' },
+        h('h2', null, profile ? '创作偏好' : editor.id ? '编辑内容' : '记下一个想法'),
+        profile ? [field('name', '怎么称呼你', 60), field('audience', '目标观众', 300), field('style', '写稿偏好 · 加入待写稿时带入', 500, true)] :
+          [field('title', '内容标题', 160), field('series', '系列（可选）', 80), field('day', '计划创作日期（可选）', 10), field('note', '想法、参考资料或制作要求', 4000, true)],
+        h('div', { className: 'studio-line' }, btn('保存', () => change(editor), true), btn('取消', () => setEditor(null)),
+          editor.id && btn(tab === '归档' ? '恢复内容' : '归档', () => change({ op: 'archive', id: editor.id })))) :
+        h('section', { className: 'studio-composer studio-quick-input' },
+          h('textarea', { value: prompt, maxLength: 500, placeholder: '用一句话说清想做什么，或输入「找选题」「开始测评」「复盘」「把成片发到抖音」',
+            'aria-label': '工作室指令', onChange: e => setPrompt(e.target.value),
+            onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); ask(); } } }),
+          h('div', { className: 'studio-input-foot' },
+            h('span', { className: 'studio-quiet' }, busy ? '处理中…' : '回车继续；发布类指令只准备草稿'),
+            h('div', { className: 'studio-line' },
+              btn('AI 策划', () => void quoteCost(), false, { disabled: busy || !prompt.trim() }),
+              btn('继续  ↗', ask, true, { disabled: busy || !prompt.trim() }))),
+          h('details', { className: 'studio-context' },
+            h('summary', null, '本次范围（可选）：系列、平台与只本次生效的偏好'),
+            h('div', { className: 'studio-context-grid' },
+              h('label', { className: 'studio-field' }, '系列',
+                h('select', { className: 'lwb-select', value: costContext.series, disabled: busy, onChange: e => updateContext({ series: e.target.value }) },
+                  h('option', { value: '' }, '不指定'),
+                  [...new Set([...(data.preferenceView?.seriesLayers || []).map(item => item.key), ...data.briefs.map(row => row.series).filter(Boolean)])].map(name => h('option', { key: name, value: name }, name)))),
+              h('label', { className: 'studio-field' }, '平台',
+                h('select', { className: 'lwb-select', value: costContext.platform, disabled: busy, onChange: e => updateContext({ platform: e.target.value }) },
+                  h('option', { value: '' }, '不指定'), STUDIO_PREF_PLATFORMS.map(([id, label]) => h('option', { key: id, value: id }, label)))),
+              h('label', { className: 'studio-field' }, '本次语气（不保存）',
+                h('input', { className: 'lwb-input', value: costContext.onceTone, maxLength: 200, placeholder: '只影响这一次', onChange: e => updateContext({ onceTone: e.target.value }) })),
+              h('label', { className: 'studio-field' }, '本次避免（不保存）',
+                h('input', { className: 'lwb-input', value: costContext.onceAvoid, maxLength: 300, placeholder: '如：不要标题党', onChange: e => updateContext({ onceAvoid: e.target.value }) }))),
+            h('p', { className: 'studio-date' }, '这里填写的只本次生效，不写入长期偏好。AI 策划会先确认范围与模拟费用，不连接支付。')));
+      const allWorksPanel = h('section', { className: 'studio-panel studio-all-works' },
+        h('div', { className: 'studio-panel-head' },
+          h('div', null, h('h2', null, '全部作品'), h('span', null, '按真实交接归组；搜索和筛选只影响这里')),
+          h('input', { className: 'lwb-input', type: 'search', value: query, placeholder: '搜索标题、系列或资料', 'aria-label': '搜索内容', onChange: e => setQuery(e.target.value) })),
+        h('div', { className: 'studio-tabs' }, Object.keys(tabs).map(key => h('button', { type: 'button', className: 'studio-tab', key, 'aria-pressed': tab === key, onClick: () => { setTab(key); setLimit(10); } }, key))),
+        filtered.length ? h('div', { className: 'studio-list' }, filtered.slice(0, limit).map(row => rowView(row))) : h('div', { className: 'studio-empty' },
+          h('strong', null, '暂时没有匹配的内容'),
+          h('p', null, '切换分类，或换个关键词试试。'),
+          btn('查看全部', () => { setTab('全部'); setQuery(''); })),
+        filtered.length > limit && btn('查看更多', () => setLimit(limit + 20)));
+      const preferencesDetails = h('details', { className: 'studio-secondary' },
+        h('summary', null, '偏好', h('span', null, '受众、风格、平台与系列')),
+        h('div', { className: 'studio-secondary-body' }, preferenceSection));
+      const plansDetails = h('details', { className: 'studio-secondary', id: 'studio-plans' },
+        h('summary', null, '后台计划', h('span', null, '检查、提醒与本地准备交接')),
+        h('div', { className: 'studio-secondary-body' }, planSection));
+      const toolsDetails = h('details', { className: 'studio-secondary' },
+        h('summary', null, '工具', h('span', null, '创作工具与工作区刷新')),
+        h('div', { className: 'studio-secondary-body' },
+          h('div', { className: 'studio-head' }, h('h2', null, '常用工具'), btn('管理', () => navTo('packs'))),
+          !packs.length && h('div', { className: 'studio-empty' }, h('strong', null, '按需添加创作工具'), h('p', null, '从口播、测评、制片、发布或复盘中选择。'), btn('浏览能力包', () => navTo('packs'))),
+          packs.map(pack => h('details', { className: 'studio-tool', key: pack.id },
+            h('summary', null, pack.name), h('div', { className: 'studio-line' }, pack.menus.map(menu => btn(menu.label, () => open(pack.id, menu.id), false, { key: menu.id }))))),
+          data.sources.map(source => source.error ? h('div', { className: 'studio-info', key: source.id }, source.name + ' · ' + source.error) : null),
+          btn('刷新工作室', reload)));
+      const suggestionNeedsFinalization = Boolean(suggestion?.choice
+        && (suggestion.choice.requiresFinalization === true
+          || (suggestion.choice.from === 'studio' && data.briefs.some(row => row.id === suggestion.choice.id
+            && typeof row.scriptText === 'string' && row.scriptText.trim()))));
+      return h('div', { className: 'studio-root studio-home' },
+        h('header', { className: 'studio-hero' },
+          h('div', { className: 'studio-hero-copy' },
+            h('p', { className: 'studio-kicker' }, `今日工作室 · ${heading}`),
+            h('h1', null, emptyHome ? '今天想做什么？' : data.profile.name ? `${data.profile.name}，今天接着做` : '今天接着做'),
+            h('p', { className: 'studio-briefing' }, emptyHome ? '说一句话，或导入已有稿件和成片；需要时再启用相应工具。' : homeBriefing),
+            h('div', { className: 'studio-pulse' },
+              (data.pendingHandoffs?.length || 0) > 0 && h('span', null, `${data.pendingHandoffs.length} 条交接待核对`),
+              attentionRows.length > 0 && h('span', null, `${attentionRows.length} 件待决定`),
+              runningRows.length > 0 && h('span', null, `${runningRows.length} 件后台进行中`),
+              opportunityRows.length > 0 && h('span', null, `${opportunityRows.length} 个选题机会`),
+              workGroups.length > 0 && h('span', null, `${workGroups.length} 件作品`))),
+          h('div', { className: 'studio-hero-actions' },
+            btn('打开 DSH 对话', () => showConversation()),
+            btn('创作偏好', () => setEditor({ ...data.profile, op: 'profile' })),
+            btn('＋ 新建内容', () => setEditor({ op: 'brief' }), true))),
         error && h('div', { role: 'alert', className: 'studio-info' }, error, btn('刷新', reload)),
-        editor ? h('section', { className: 'studio-composer' },
-          h('h2', null, profile ? '创作偏好' : editor.id ? '编辑内容' : '记下一个想法'),
-          profile ? [field('name', '怎么称呼你', 60), field('audience', '目标观众', 300), field('style', '写稿偏好 · 加入待写稿时带入', 500, true)] :
-            [field('title', '内容标题', 160), field('series', '系列（可选）', 80), field('day', '计划创作日期（可选）', 10), field('note', '想法、参考资料或制作要求', 4000, true)],
-          h('div', { className: 'studio-line' }, btn('保存', () => change(editor), true), btn('取消', () => setEditor(null)),
-            editor.id && btn(tab === '归档' ? '恢复内容' : '归档', () => change({ op: 'archive', id: editor.id })))) :
-          h('section', { className: 'studio-composer' },
-            h('textarea', { value: prompt, maxLength: 500, placeholder: '记下一个想法，或者输入「找选题」「开始测评」「复盘」「把成片发到抖音」',
-              'aria-label': '工作室指令', onChange: e => setPrompt(e.target.value),
-              onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); ask(); } } }),
-            h('details', { className: 'studio-context' },
-              h('summary', null, '本次范围（可选）：系列、平台与只本次生效的偏好'),
-              h('div', { className: 'studio-context-grid' },
-                h('label', { className: 'studio-field' }, '系列',
-                  h('select', { className: 'lwb-select', value: costContext.series, disabled: busy, onChange: e => updateContext({ series: e.target.value }) },
-                    h('option', { value: '' }, '不指定'),
-                    [...new Set([...(data.preferenceView?.seriesLayers || []).map(item => item.key), ...data.briefs.map(row => row.series).filter(Boolean)])].map(name => h('option', { key: name, value: name }, name)))),
-                h('label', { className: 'studio-field' }, '平台',
-                  h('select', { className: 'lwb-select', value: costContext.platform, disabled: busy, onChange: e => updateContext({ platform: e.target.value }) },
-                    h('option', { value: '' }, '不指定'), STUDIO_PREF_PLATFORMS.map(([id, label]) => h('option', { key: id, value: id }, label)))),
-                h('label', { className: 'studio-field' }, '本次语气（不保存）',
-                  h('input', { className: 'lwb-input', value: costContext.onceTone, maxLength: 200, placeholder: '只影响这一次', onChange: e => updateContext({ onceTone: e.target.value }) })),
-                h('label', { className: 'studio-field' }, '本次避免（不保存）',
-                  h('input', { className: 'lwb-input', value: costContext.onceAvoid, maxLength: 300, placeholder: '如：不要标题党', onChange: e => updateContext({ onceAvoid: e.target.value }) }))),
-              h('p', { className: 'studio-date' }, '优先级：本次指令 > 已确认平台稿 > 系列设置 > 平台设置 > 通用偏好。这里填写的只本次生效，不写入长期偏好。')),
-            h('div', { className: 'studio-head' }, h('span', { className: 'studio-date' }, '本地快捷指令 · 只准备草稿，发布前另行确认'),
-              h('div', { className: 'studio-line' }, btn('AI 策划', () => void quoteCost(), false, { disabled: busy || !prompt.trim() }), btn('继续  ↗', ask, true, { disabled: busy || !prompt.trim() })))) ,
+        notice && h('div', { role: 'status', className: 'studio-info' }, notice),
+        emptyHome ? null : focusSection,
+        composerView,
+        h('div', { className: 'studio-entry-row' }, scriptEntryPanel, videoEntryPanel, libraryEntry),
+        quietStatus,
+        flowView,
         costView,
         suggestion && h('section', { className: 'studio-composer' },
           h('h2', null, 'AI 建议'),
@@ -2595,39 +3669,18 @@ window.__ModuleLoader__.load({
           suggestion.cost && h('p', { className: 'studio-cost-sub' },
             `本次 AI 策划：${suggestion.cost.settled ? `按估算上限记录 ${suggestion.cost.simulatedSpend} 模拟点（模拟）` : '未记录模拟消耗'}；未真实扣费。` +
             (Number.isFinite(suggestion.cost.balanceAfter) ? ` 模拟余额 ${suggestion.cost.balanceAfter}。` : '')),
-          suggestion.choice && btn(suggestion.choice.label + ' · ' + suggestion.choice.title, () => change({ ...suggestion.choice, op: 'handoff', instruction: suggestion.instruction }), true),
+          suggestion.choice && btn(suggestion.choice.label + ' · ' + suggestion.choice.title,
+            () => suggestionNeedsFinalization
+              ? openScriptRow(data.briefs.find(row => row.id === suggestion.choice.id))
+              : change({ ...suggestion.choice, op: 'handoff', instruction: suggestion.instruction }), true),
+          suggestionNeedsFinalization
+            && h('p', { className: 'studio-date' }, '这篇作品稿需要先在编辑器里勾选「已定稿」，才能交给口播配音。'),
           suggestion.ideas.map((idea, index) => h('article', { key: index, className: 'studio-detail' },
             h('strong', null, [idea.day, idea.title].filter(Boolean).join(' · ')), h('p', null, idea.note))),
           h('div', { className: 'studio-line' }, suggestion.ideas.length > 0 && btn('保存为创作计划', () => change({ op: 'plan', ideas: suggestion.ideas }), true), btn('关闭', () => setSuggestion(null)))),
-        notice && h('div', { role: 'status', className: 'studio-info' }, notice),
-        Array.isArray(data.pendingHandoffs) && data.pendingHandoffs.length > 0 && h('div', { role: 'status', className: 'studio-info' },
-          h('strong', null, `有 ${data.pendingHandoffs.length} 条待确认的交接`),
-          h('p', null, '上次交接可能已创建目标但还没有写入去向记录。请先到目标核对：确认已完成可清除此记录；未完成可回来源重新发起（同一 key 不会重复创建）。'),
-          data.pendingHandoffs.map(item => h('div', { key: item.handoffId || item.key, className: 'studio-line' },
-            h('span', null, `${item.label || item.action || '交接'} · ${item.to || ''}${item.updatedAt ? ' · ' + new Date(item.updatedAt).toLocaleString('zh-CN') : ''}${item.lastError ? ' · 上次失败：' + item.lastError : ''}`),
-            btn('已核对，清除', () => change({ op: 'handoff-dismiss', key: item.key }))))),
-        preferenceSection,
-        planSection,
-        items.some(row => row.attention || row.type === 'running') && h('div', { className: 'studio-info' },
-          h('strong', null, '工作进度'),
-          btn(items.filter(row => row.attention).length + ' 项待处理', () => { setQuery(''); setTab('待处理'); }),
-          btn(items.filter(row => row.type === 'running').length + ' 项进行中', () => { setQuery(''); setTab('进行中'); })),
-        h('div', { className: 'studio-layout' },
-          h('section', { className: 'studio-stack' },
-            h('div', { className: 'studio-head' }, h('h2', null, '内容与任务'), h('input', { className: 'lwb-input', type: 'search', value: query, placeholder: '搜索标题、系列或资料', 'aria-label': '搜索内容', onChange: e => setQuery(e.target.value) })),
-            h('div', { className: 'studio-line' }, Object.keys(tabs).map(key => h('button', { type: 'button', className: 'studio-tab', key, 'aria-pressed': tab === key, onClick: () => { setTab(key); setLimit(10); } }, key))),
-            filtered.length ? filtered.slice(0, limit).map(row => rowView(row)) : h('div', { className: 'studio-empty' },
-              h('strong', null, items.length ? '暂时没有匹配的内容' : '从你的第一条内容开始'),
-              h('p', null, items.length ? '切换分类，或换个关键词试试。' : '先把灵感记在这里。加载创作工具后，选题、测评和成片会自动汇集到这里。'),
-              btn(items.length ? '查看全部' : '记下灵感', () => { if (items.length) { setTab('全部'); setQuery(''); } else setEditor({ op: 'brief' }); })),
-            filtered.length > limit && btn('查看更多', () => setLimit(limit + 20))),
-          h('aside', { className: 'studio-stack' },
-            h('div', { className: 'studio-head' }, h('h2', null, '常用工具'), btn('管理', () => navTo('packs'))),
-            !packs.length && h('div', { className: 'studio-empty' }, h('strong', null, '按需添加创作工具'), h('p', null, '从口播、测评、制片、发布或复盘中选择。'), btn('浏览能力包', () => navTo('packs'))),
-            packs.map(pack => h('details', { className: 'studio-tool', key: pack.id },
-              h('summary', null, pack.name), h('div', { className: 'studio-line' }, pack.menus.map(m => btn(m.label, () => open(pack.id, m.id), false, { key: m.id }))))),
-            data.sources.map(source => source.error ? h('div', { className: 'studio-info', key: source.id }, source.name + ' · ' + source.error) : null),
-            btn('刷新工作室', reload))));
+        emptyHome ? null : h('div', { className: 'studio-overview-grid' }, opportunityPanel, progressPanel),
+        emptyHome ? null : allWorksPanel,
+        h('div', { className: 'studio-secondary-grid' }, preferencesDetails, plansDetails, toolsDetails));
     }
 
     function PacksPage() {
@@ -3624,7 +4677,154 @@ window.__ModuleLoader__.load({
       return card('▦', copy.noCapability, copy.noCapabilityCopy);
     }
 
-    function CapabilityPage({ renderConversation, focusSession }) {
+    /**
+     * Host-wide continuation strip for one selected work.
+     *
+     * Professional pages pass the item they have selected (source pack id, its
+     * own record id and the exact version they are looking at). The strip reads
+     * the studio overview, offers whatever loaded target actions accept that
+     * item type, and calls the same idempotent `studioChange` handoff the studio
+     * home uses. No pack ids are named here: the source is what the page passed,
+     * the target is whatever the studio reports as available.
+     */
+    let studioNextOverview = null;
+    let studioNextOverviewAt = 0;
+    let studioNextOverviewPending = null;
+    const STUDIO_NEXT_CACHE_MS = 2000;
+
+    function readStudioNextOverview(force = false) {
+      const now = Date.now();
+      if (!force && studioNextOverview && now - studioNextOverviewAt < STUDIO_NEXT_CACHE_MS) {
+        return Promise.resolve(studioNextOverview);
+      }
+      if (studioNextOverviewPending) return studioNextOverviewPending;
+      studioNextOverviewPending = packOperation('studio')
+        .then((value) => {
+          studioNextOverview = value;
+          studioNextOverviewAt = Date.now();
+          return value;
+        })
+        .finally(() => { studioNextOverviewPending = null; });
+      return studioNextOverviewPending;
+    }
+
+    function studioNextTargets(overview, item) {
+      if (!item || typeof item.type !== 'string' || !item.type) return [];
+      const order = Array.isArray(item.prefer) ? item.prefer : [];
+      const rank = (key) => {
+        const index = order.indexOf(key);
+        return index < 0 ? 1e9 : index;
+      };
+      const rows = [];
+      for (const source of overview?.sources || []) {
+        for (const action of source.actions || []) {
+          if (!Array.isArray(action.accepts) || !action.accepts.includes(item.type)) continue;
+          rows.push({ to: source.id, packName: source.name || source.id, action });
+        }
+      }
+      return rows.sort((left, right) => rank(left.action.key) - rank(right.action.key));
+    }
+
+    /** Why this exact version cannot be continued, or '' when it can. */
+    function studioNextProblem(overview, item) {
+      if (!item || typeof item !== 'object') return '没有指定要接续的作品。';
+      if (!item.from || !item.id || item.version === undefined || item.version === null || !item.type) {
+        return '缺少来源、版本或类型，无法接续。';
+      }
+      if (!overview) return '';
+      const source = (overview.sources || []).find(entry => entry.id === item.from);
+      if (source?.error) return `来源能力读取失败：${source.error}`;
+      const row = (source?.rows || []).find(entry => entry.id === item.id);
+      if (!row) return '这条记录不在来源能力中，或来源能力尚未加载。请刷新后重试。';
+      if (String(row.version) !== String(item.version)) return '这条记录已有更新，请刷新后在最新版本上继续。';
+      if (row.type !== item.type) return `这条记录当前类型是「${row.type}」，不能按「${item.type}」接续。`;
+      return '';
+    }
+
+    function StudioNext({ item, label = '接下来', description, openPacks, compact = false }) {
+      const [overview, setOverview] = React.useState(null);
+      const [loading, setLoading] = React.useState(true);
+      const [error, setError] = React.useState('');
+      const [notice, setNotice] = React.useState('');
+      const [busy, setBusy] = React.useState('');
+      const [ticket, setTicket] = React.useState(0);
+      React.useEffect(() => {
+        let live = true;
+        setLoading(true);
+        readStudioNextOverview()
+          .then((value) => { if (live) { setOverview(value); setError(''); } })
+          .catch((cause) => { if (live) setError(cause.message); })
+          .finally(() => { if (live) setLoading(false); });
+        return () => { live = false; };
+      }, [item?.from, item?.id, item?.version, item?.type, ticket]);
+      const problem = overview ? studioNextProblem(overview, item) : '';
+      const targets = studioNextTargets(overview, item);
+      const retry = () => { setError(''); setTicket(value => value + 1); };
+      const handoff = async (target) => {
+        if (busy) return;
+        setBusy(target.action.key); setError(''); setNotice('');
+        try {
+          // The displayed overview may be a moment old; the click re-reads it
+          // and refuses if the selected version moved underneath the user.
+          const fresh = await readStudioNextOverview(true);
+          setOverview(fresh);
+          const stale = studioNextProblem(fresh, item);
+          if (stale) throw new Error(stale);
+          const available = studioNextTargets(fresh, item)
+            .some(row => row.to === target.to && row.action.key === target.action.key);
+          if (!available) throw new Error('目标能力已卸载或这个接续动作已不可用，请刷新后重试。');
+          const result = await packOperation('studioChange', {
+            revision: fresh.revision, op: 'handoff',
+            from: item.from, id: item.id, version: item.version,
+            to: target.to, action: target.action.key,
+            ...(item.instruction ? { instruction: item.instruction } : {}),
+          });
+          studioNextOverview = null;
+          if (!result?.menu) {
+            setNotice('已交接完成。请打开目标能力包核对新建的本地草稿。');
+            return;
+          }
+          setNotice(`已交给${target.packName}${result.title ? `：${result.title}` : ''}，正在打开。`);
+          navTo('capability', capabilityRoute(target.to, result.menu), result.id ?? null);
+        } catch (cause) {
+          setError(cause.message);
+        } finally {
+          setBusy('');
+        }
+      };
+      const muted = { fontSize: '12px', color: 'var(--lwb-muted)', margin: 0 };
+      return h('section', {
+        className: 'studio-next',
+        'data-compact': compact ? 'true' : 'false',
+        style: { display: 'grid', gap: '8px', padding: compact ? '10px 12px' : '12px 14px', border: '1px solid var(--lwb-line)', borderRadius: '10px', background: 'var(--lwb-surface)' },
+      },
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'baseline' } },
+          h('strong', { style: { fontSize: '14px' } }, label),
+          item?.title ? h('span', { style: muted }, `基于「${item.title}」`) : null),
+        description ? h('p', { style: muted }, description) : null,
+        loading ? h('p', { style: muted, role: 'status' }, '正在读取可接续的能力…') : null,
+        !loading && error ? h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+          h('p', { className: 'lwb-pack-feedback', role: 'alert', 'data-tone': 'error', style: { margin: 0 } }, error),
+          button('lwb-plain-button', '重试', retry)) : null,
+        !loading && !error && problem ? h('p', { className: 'lwb-pack-feedback', role: 'status', style: { margin: 0 } }, problem) : null,
+        !loading && !error && !problem && !targets.length
+          ? h(React.Fragment, null,
+            h('p', { style: muted }, '还没有已加载的能力包能接续这类内容。先加载目标能力包，再回来继续。'),
+            h('div', { className: 'lwb-row-actions' }, button('lwb-plain-button', '管理能力包', openPacks || (() => navTo('packs')))))
+          : null,
+        !loading && !error && !problem && targets.length
+          ? h('div', { className: 'lwb-row-actions' },
+            targets.map(target => button('lwb-primary-button',
+              `${item.labels?.[target.action.key] || target.action.label} · ${target.packName}`,
+              () => void handoff(target),
+              { key: `${target.to}:${target.action.key}`, disabled: Boolean(busy) })))
+          : null,
+        notice ? h('p', { className: 'lwb-pack-feedback', role: 'status', 'data-tone': 'success', style: { margin: 0 } }, notice) : null,
+        targets.length ? h('p', { style: muted }, '只创建本地草稿或项目；不会上传、提交或调用发布。') : null,
+      );
+    }
+
+    function CapabilityPage({ renderConversation, focusSession, onWorkItemChange }) {
       const state = useProduct();
       const copy = useLwbCopy();
       const catalog = usePackCatalog();
@@ -3641,6 +4841,9 @@ window.__ModuleLoader__.load({
         menu,
         packId: pack.id,
         studioItem: state.studioItem,
+        onWorkItemChange,
+        StudioNext,
+        openStudio: () => navTo('studio'),
         lwbAccount: lwbAccountFacade,
         renderConversation,
         focusSession,
@@ -3679,12 +4882,521 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * Persistent work-side AI assistant for professional pages.
+     *
+     * The work page and this assistant are siblings in one flex row: collapsing
+     * the assistant hides the aside and never unmounts the page. The chat itself
+     * is an ordinary retained DSH Session rendered through the official
+     * `conversation.content` factory. There is no second chat implementation,
+     * no automatic model call, and no read of the user's other conversations:
+     * only the rows the user checks are written to the draft.
+     *
+     * Association is deliberately local and explicit. A work key names the
+     * current Workspace and capability-page work item; the chosen Session id is
+     * remembered under that key so reopening the same work resumes the same
+     * independent Session. A new Session is created only after the user clicks.
+     */
+    const SIDE_CHAT_WIDE_MIN_WIDTH = 1080;
+    const SIDE_CHAT_STORAGE_KEY = 'lwb.studio.sidechat.v1';
+    const SIDE_CHAT_SELECTION_LIMIT = 4000;
+    const SIDE_CHAT_REGISTRY_LIMIT = 64;
+    const SIDE_CHAT_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u;
+
+    function sideChatItemKey(item) {
+      if (item === null || item === undefined) return '';
+      if (typeof item === 'string' || typeof item === 'number') return String(item).slice(0, 160);
+      if (typeof item !== 'object') return '';
+      for (const key of ['id', 'itemId', 'key', 'title', 'name']) {
+        const value = item[key];
+        if ((typeof value === 'string' || typeof value === 'number') && String(value).trim()) return String(value).slice(0, 160);
+      }
+      return '';
+    }
+
+    function sideChatItemLabel(item) {
+      if (item === null || item === undefined) return '';
+      // A bare id or title-shaped string is a key, not a work title. Callers
+      // render the label as the work's name, so an internal id must never leak
+      // into it.
+      if (typeof item !== 'object') return '';
+      for (const key of ['title', 'name', 'label']) {
+        const value = item[key];
+        if (typeof value === 'string' && value.trim()) return value.trim().slice(0, 160);
+      }
+      return '';
+    }
+
+    function sideChatItemStatus(item) {
+      if (item === null || typeof item !== 'object') return '';
+      const value = item.status;
+      if (typeof value !== 'string' && typeof value !== 'number') return '';
+      return String(value).trim().slice(0, 80);
+    }
+
+    /**
+     * The stable shape a professional page reports for its selected work.
+     *
+     * `id` scopes the independent assistant Session; `title` is what the user
+     * recognises and is deliberately empty when the page only knows an internal
+     * id; `status` is display-only and never changes the Session key.
+     */
+    function sideChatWorkItem(item) {
+      const id = sideChatItemKey(item);
+      if (!id) return null;
+      return { id, title: sideChatItemLabel(item), status: sideChatItemStatus(item) };
+    }
+
+    function sideChatSameWorkItem(left, right) {
+      if (left === right) return true;
+      if (!left || !right) return false;
+      return left.id === right.id && left.title === right.title && left.status === right.status;
+    }
+
+    /**
+     * Only a report from the current capability route may name a work item.
+     *
+     * The shell deliberately does not fall back to `state.studioItem`: that is
+     * an id a page was opened with, not proof that the page selected a work.
+     * Until the page reports one, the assistant stays at tool scope rather than
+     * pretending a specific item.
+     */
+    function sideChatResolvedWorkItem(reported, route) {
+      if (reported && typeof reported === 'object' && reported.route === route) return reported.item || null;
+      return null;
+    }
+
+    function sideChatWorkIdentity(packId, item) {
+      const pack = typeof packId === 'string' && packId ? packId.slice(0, 120) : 'unknown';
+      const itemKey = sideChatItemKey(item);
+      return `${pack}${itemKey ? `::${itemKey}` : ''}`;
+    }
+
+    function sideChatWorkKey(workspaceId, packId, item) {
+      const workspace = typeof workspaceId === 'string' && workspaceId ? workspaceId.slice(0, 120) : 'none';
+      return `${workspace}::${sideChatWorkIdentity(packId, item)}`;
+    }
+
+    function sideChatPathIn(cwd, root) {
+      if (typeof cwd !== 'string' || cwd === '' || typeof root !== 'string' || root === '') return false;
+      let end = root.length;
+      while (end > 0 && (root[end - 1] === '/' || root[end - 1] === '\\')) end -= 1;
+      const base = root.slice(0, end);
+      return base !== '' && (cwd === base || cwd.startsWith(`${base}/`) || cwd.startsWith(`${base}\\`));
+    }
+
+    function sideChatWorkspaceFor(workspaceSnapshot, sessionSnapshot, currentSessionId) {
+      const items = Array.isArray(workspaceSnapshot?.items) ? workspaceSnapshot.items : [];
+      if (items.length === 0 || typeof currentSessionId !== 'string' || currentSessionId === '') return undefined;
+      const member = items.find(workspace => Array.isArray(workspace?.sessionIds) && workspace.sessionIds.includes(currentSessionId));
+      if (member) return member;
+      const cwd = sessionSnapshot?.byId?.[currentSessionId]?.cwd;
+      if (typeof cwd !== 'string' || cwd === '') return undefined;
+      return items.find(workspace => sideChatPathIn(cwd, workspace?.path));
+    }
+
+    function sideChatWorkspaceLabel(workspace) {
+      if (typeof workspace?.title === 'string' && workspace.title.trim()) return workspace.title.trim();
+      if (typeof workspace?.path === 'string' && workspace.path.trim()) {
+        const parts = workspace.path.replace(/[\\/]+$/u, '').split(/[\\/]/u);
+        return parts[parts.length - 1] || workspace.path;
+      }
+      return '';
+    }
+
+    function sideChatDefaultOpen(width) {
+      return !Number.isFinite(width) || width >= SIDE_CHAT_WIDE_MIN_WIDTH;
+    }
+
+    function sideChatClip(value, limit = 80) {
+      const text = typeof value === 'string' ? value : '';
+      return text.length > limit ? `${text.slice(0, limit)}…` : text;
+    }
+
+    /**
+     * The text selection, only when both ends live inside the work page.
+     * Selecting text in the assistant or another column must not be imported.
+     */
+    function sideChatSelectionText(selection, root, limit = SIDE_CHAT_SELECTION_LIMIT) {
+      if (!selection || !root || typeof selection.toString !== 'function') return '';
+      const anchor = selection.anchorNode;
+      const focus = selection.focusNode;
+      if (!anchor || !focus || typeof root.contains !== 'function') return '';
+      if (!root.contains(anchor) || !root.contains(focus)) return '';
+      const text = selection.toString().trim();
+      return text ? text.slice(0, limit) : '';
+    }
+
+    function sideChatContextRows({ pack, menu, item, selectionText }) {
+      const rows = [];
+      const title = typeof pack?.name === 'string' ? pack.name.trim() : '';
+      const stage = typeof menu?.label === 'string' ? menu.label.trim() : '';
+      const work = sideChatWorkItem(item);
+      const itemLabel = work?.title || '';
+      const itemStatus = work?.status || '';
+      const selection = typeof selectionText === 'string' ? selectionText.trim() : '';
+      if (title) rows.push({ id: 'title', label: '页面标题', value: title });
+      if (stage) rows.push({ id: 'stage', label: '阶段', value: stage });
+      if (itemLabel) rows.push({ id: 'item', label: '已选内容', value: itemLabel });
+      if (itemStatus) rows.push({ id: 'status', label: '状态', value: itemStatus });
+      if (selection) rows.push({ id: 'selection', label: '页面选中文字', value: selection });
+      return rows;
+    }
+
+    function sideChatContextText(rows) {
+      const lines = [];
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row || row.checked !== true) continue;
+        const value = typeof row.value === 'string' ? row.value.trim() : '';
+        if (!value) continue;
+        lines.push(value.includes('\n') ? `${row.label}：\n${value}` : `${row.label}：${value}`);
+      }
+      return lines.length === 0 ? '' : `【当前作品页】\n${lines.join('\n')}`;
+    }
+
+    function sideChatStorage() {
+      try {
+        return typeof globalThis === 'undefined' ? undefined : globalThis.localStorage;
+      } catch (_) {
+        return undefined;
+      }
+    }
+
+    function sideChatReadAssociations(storage) {
+      try {
+        const raw = storage?.getItem?.(SIDE_CHAT_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        const source = parsed && parsed.v === 1 && parsed.byKey && typeof parsed.byKey === 'object' ? parsed.byKey : {};
+        const byKey = Object.create(null);
+        for (const [key, row] of Object.entries(source)) {
+          if (typeof key !== 'string' || key === '' || key.length > 360 || key === '__proto__') continue;
+          const sessionId = typeof row?.sessionId === 'string' ? row.sessionId : '';
+          if (!SIDE_CHAT_SESSION_ID.test(sessionId)) continue;
+          byKey[key] = { sessionId, at: Number.isFinite(row?.at) ? row.at : 0 };
+        }
+        return { v: 1, byKey };
+      } catch (_) {
+        return { v: 1, byKey: {} };
+      }
+    }
+
+    function sideChatStoredSession(storage, key) {
+      if (typeof key !== 'string' || key === '') return null;
+      return sideChatReadAssociations(storage).byKey[key]?.sessionId || null;
+    }
+
+    function sideChatRemember(storage, key, sessionId) {
+      if (typeof key !== 'string' || key === '' || !SIDE_CHAT_SESSION_ID.test(String(sessionId || ''))) return;
+      const registry = sideChatReadAssociations(storage);
+      registry.byKey[key] = { sessionId, at: Date.now() };
+      const kept = Object.entries(registry.byKey)
+        .sort((left, right) => (right[1]?.at || 0) - (left[1]?.at || 0))
+        .slice(0, SIDE_CHAT_REGISTRY_LIMIT);
+      registry.byKey = Object.fromEntries(kept);
+      try { storage?.setItem?.(SIDE_CHAT_STORAGE_KEY, JSON.stringify(registry)); } catch (_) { /* storage may be absent */ }
+    }
+
+    function sideChatForget(storage, key) {
+      const registry = sideChatReadAssociations(storage);
+      if (!Object.prototype.hasOwnProperty.call(registry.byKey, key)) return;
+      delete registry.byKey[key];
+      try { storage?.setItem?.(SIDE_CHAT_STORAGE_KEY, JSON.stringify(registry)); } catch (_) { /* storage may be absent */ }
+    }
+
+    /**
+     * Create the independent Session through `cwd`, not `workspaceId`.
+     *
+     * A blank attached to the Workspace is exactly what DSH's New Session
+     * control reuses. Attaching this one would let the side Session be adopted
+     * as the user's next ordinary conversation. The same directory still gives
+     * the Session the Workspace's file scope and the user's normal permissions.
+     * Nothing is sent here: creation does not call a model.
+     */
+    async function createSideChatSession(servicesArg, cwd) {
+      if (typeof servicesArg?.sessions?.create !== 'function') throw new Error('DSH 会话服务暂不可用。');
+      const request = typeof cwd === 'string' && cwd.trim() ? { cwd } : {};
+      return servicesArg.sessions.create(request);
+    }
+
+    /**
+     * Write checked context into the retained Session's draft.
+     *
+     * `requestDraftInitialization` is the official draft seam: it appends
+     * without submitting, preserving text the user already typed. There is no
+     * `conversation.send` path here, so opening the panel or inserting context
+     * can never call a model by itself.
+     */
+    function insertSideChatContext(servicesArg, sessionId, text) {
+      const prompt = typeof text === 'string' ? text.trim() : '';
+      if (!prompt) return 'empty';
+      const binding = servicesArg?.sessions?.binding?.(sessionId);
+      const input = servicesArg?.conversation?.input;
+      if (!binding || typeof input?.requestDraftInitialization !== 'function') return 'unavailable';
+      try {
+        return input.requestDraftInitialization(binding, { prompt, whenDraftExists: 'append' }) || 'unavailable';
+      } catch (_) {
+        return 'unavailable';
+      }
+    }
+
+    function SideChatPanel({ pack, menu, workItem, workRef, renderSlot, renderFactorySlot, SessionProvider }) {
+      const sessions = useObservable(services?.sessions?.list, undefined);
+      const workspaces = useObservable(services?.workspaces?.list, undefined);
+      const openSession = useObservable(services?.uiSession?.adapter?.current, undefined);
+      const currentSessionId = typeof openSession?.key === 'string' ? openSession.key : undefined;
+      const workspace = sideChatWorkspaceFor(workspaces, sessions, currentSessionId);
+      const workspaceLabel = sideChatWorkspaceLabel(workspace);
+      const currentCwd = workspace?.path || (typeof sessions?.byId?.[currentSessionId]?.cwd === 'string'
+        ? sessions.byId[currentSessionId].cwd : undefined);
+      const activeWork = sideChatWorkItem(workItem);
+      const workIdentity = sideChatWorkIdentity(pack?.id, activeWork);
+      const workKey = sideChatWorkKey(workspace?.workspaceId, pack?.id, activeWork);
+      // DSH may resolve the Workspace after this page mounts, and focusing a
+      // pack card can change the current Session. Neither is a different piece
+      // of work, so an already-started side Session keeps the association key
+      // it was created with instead of being unmounted under the user.
+      const activeKeyRef = React.useRef(null);
+      const activeIdentityRef = React.useRef(null);
+      const workspacePending = Boolean(workspaces) && workspaces.phase !== 'ready';
+      const [open, setOpen] = React.useState(() => sideChatDefaultOpen(typeof window === 'undefined' ? undefined : window.innerWidth));
+      const [resumeId, setResumeId] = React.useState(null);
+      const [sessionId, setSessionId] = React.useState(null);
+      const [creating, setCreating] = React.useState(false);
+      const [error, setError] = React.useState('');
+      const [notice, setNotice] = React.useState(null);
+      const [selectionText, setSelectionText] = React.useState('');
+      const [picked, setPicked] = React.useState({ title: true, stage: true, item: false, status: false, selection: false });
+      const creatingRef = React.useRef(false);
+      const keyEpoch = React.useRef(0);
+
+      React.useEffect(() => {
+        if (activeKeyRef.current !== null && activeIdentityRef.current === workIdentity) return;
+        keyEpoch.current += 1;
+        activeKeyRef.current = null;
+        activeIdentityRef.current = workIdentity;
+        creatingRef.current = false;
+        setResumeId(sideChatStoredSession(sideChatStorage(), workKey));
+        setSessionId(null);
+        setCreating(false);
+        setError('');
+        setNotice(null);
+        setSelectionText('');
+        setPicked({ title: true, stage: true, item: false, status: false, selection: false });
+      }, [workIdentity, workKey]);
+
+      const begin = async () => {
+        if (creatingRef.current || workspacePending) return;
+        creatingRef.current = true;
+        const epoch = keyEpoch.current;
+        setCreating(true);
+        setError('');
+        setNotice(null);
+        try {
+          const created = await createSideChatSession(services, currentCwd);
+          if (epoch !== keyEpoch.current) return;
+          if (typeof created !== 'string' || !SIDE_CHAT_SESSION_ID.test(created)) throw new Error('DSH 没有返回可用的会话标识。');
+          sideChatRemember(sideChatStorage(), workKey, created);
+          activeKeyRef.current = workKey;
+          activeIdentityRef.current = workIdentity;
+          setSessionId(created);
+          setResumeId(null);
+        } catch (failure) {
+          if (epoch === keyEpoch.current) setError(failure?.message || '无法创建创作会话。');
+        } finally {
+          if (epoch === keyEpoch.current) {
+            creatingRef.current = false;
+            setCreating(false);
+          }
+        }
+      };
+
+      const resume = () => {
+        if (!resumeId) return;
+        activeKeyRef.current = workKey;
+        activeIdentityRef.current = workIdentity;
+        setSessionId(resumeId);
+        setResumeId(null);
+        setError('');
+        setNotice(null);
+      };
+
+      const captureSelection = () => {
+        const text = sideChatSelectionText(typeof window === 'undefined' ? undefined : window.getSelection?.(), workRef?.current);
+        if (!text) {
+          setNotice({ tone: 'warn', text: '请先在当前作品页选中文字，再读取。' });
+          return;
+        }
+        setSelectionText(text);
+        setPicked(current => ({ ...current, selection: true }));
+        setNotice({ tone: 'status', text: `已读取 ${Array.from(text).length} 字；勾选后才会写入输入框。` });
+      };
+
+      const insertContext = () => {
+        const rows = sideChatContextRows({ pack, menu, item: activeWork, selectionText })
+          .map(row => ({ ...row, checked: picked[row.id] === true }));
+        const text = sideChatContextText(rows);
+        if (!text) {
+          setNotice({ tone: 'warn', text: '先勾选至少一项上下文。' });
+          return;
+        }
+        const result = insertSideChatContext(services, sessionId, text);
+        if (result === 'applied') setNotice({ tone: 'status', text: '已插入输入框，尚未发送。' });
+        else if (result === 'blocked') setNotice({ tone: 'warn', text: '会话正在提交或编辑器不可编辑，稍后再试。' });
+        else if (result === 'preserved') setNotice({ tone: 'warn', text: '输入框未被修改，请检查会话状态后再试。' });
+        else if (result === 'empty') setNotice({ tone: 'warn', text: '没有可插入的上下文。' });
+        else setNotice({ tone: 'warn', text: '会话尚未加载完成，稍后再试。' });
+      };
+
+      const resumeMissing = Boolean(resumeId) && sessions?.phase === 'ready' && !sessions?.byId?.[resumeId];
+      const canEmbed = Boolean(SessionProvider && renderFactorySlot && services?.sessions?.retain);
+      const contextRows = sideChatContextRows({ pack, menu, item: activeWork, selectionText })
+        .map(row => ({ ...row, preview: sideChatClip(row.value, row.id === 'selection' ? 120 : 80) }));
+
+      const header = h('header', { className: 'lwb-sidechat-head' },
+        h('div', { className: 'lwb-sidechat-head-copy' },
+          h('strong', null, 'AI 创作助理'),
+          h('small', null, '独立 DSH 创作会话'),
+        ),
+        h('div', { className: 'lwb-sidechat-head-actions' },
+          h('button', {
+            type: 'button', className: 'lwb-sidechat-icon', title: '关闭助理，返回工作页', 'aria-label': '关闭助理，返回工作页',
+            onClick: () => setOpen(false),
+          }, '×'),
+        ),
+      );
+
+      const start = h('div', { className: 'lwb-sidechat-start' },
+        h('p', null, '在当前专业页旁边开一个独立会话。它不读取普通对话、私人记忆或页面内容；只有你勾选并插入的上下文会写入输入框。'),
+        h('dl', { className: 'lwb-sidechat-meta' },
+          h('div', null, h('dt', null, '当前工作区'), h('dd', { title: workspaceLabel }, workspaceLabel || (workspacePending ? '正在读取工作区…' : '未关联工作区'))),
+          h('div', null, h('dt', null, '作品页'), h('dd', { title: pack?.name || '' }, pack?.name || '—')),
+          h('div', null, h('dt', null, '当前作品'), h('dd', { title: activeWork?.title || '' }, activeWork
+            ? (activeWork.title || '已选内容（页面未提供标题）')
+            : '整个工具页')),
+          activeWork?.status ? h('div', null, h('dt', null, '状态'), h('dd', { title: activeWork.status }, activeWork.status)) : null,
+          h('div', null, h('dt', null, '阶段'), h('dd', { title: menu?.label || '' }, menu?.label || '—')),
+        ),
+        h('p', null, '会话使用 DSH 当前的模型、权限与工具设置。只有你发送消息时才会调用模型。'),
+        workspacePending && h('p', { className: 'lwb-sidechat-notice', 'data-tone': 'status' }, '正在读取工作区；完成后再开始，才能把这次创作可靠地关联到当前作品。'),
+        resumeId && !resumeMissing && h('button', {
+          type: 'button', className: 'lwb-sidechat-primary', disabled: creating,
+          onClick: resume,
+        }, '继续上次创作会话'),
+        resumeMissing && h('p', { className: 'lwb-sidechat-notice', 'data-tone': 'warn' }, '上次关联的会话已不在 DSH 中，请重新开始。'),
+        resumeId && !resumeMissing && h('button', {
+          type: 'button', className: 'lwb-sidechat-secondary', disabled: creating || workspacePending,
+          onClick: begin,
+        }, creating ? '正在创建…' : '开始新的独立会话'),
+        (!resumeId || resumeMissing) && h('button', {
+          type: 'button', className: 'lwb-sidechat-primary', disabled: creating || workspacePending,
+          onClick: begin,
+        }, creating ? '正在创建…' : '开始独立创作会话'),
+        error && h('p', { className: 'lwb-sidechat-notice', role: 'alert', 'data-tone': 'error' }, error),
+      );
+
+      const session = h('div', { className: 'lwb-sidechat-content' },
+        canEmbed && h('section', { className: 'lwb-sidechat-context' },
+          h('details', null,
+            h('summary', null, '插入当前上下文（只写入输入框，不发送）'),
+            h('div', { className: 'lwb-sidechat-context-body' },
+              contextRows.length === 0
+                ? h('p', null, '当前页没有可插入的标题或阶段。')
+                : contextRows.map(row => h('label', { key: row.id, className: 'lwb-sidechat-check' },
+                  h('input', {
+                    type: 'checkbox', checked: picked[row.id] === true,
+                    onChange: event => setPicked(current => ({ ...current, [row.id]: event.target.checked })),
+                  }),
+                  h('span', null, `${row.label}：`, h('code', null, row.preview)),
+                )),
+              h('div', { className: 'lwb-sidechat-context-actions' },
+                h('button', {
+                  type: 'button', className: 'lwb-sidechat-secondary',
+                  onMouseDown: event => { event.preventDefault(); captureSelection(); },
+                  onClick: captureSelection,
+                }, '读取页面选中文字'),
+                h('button', {
+                  type: 'button', className: 'lwb-sidechat-primary',
+                  onClick: insertContext,
+                }, '插入所选上下文'),
+              ),
+              selectionText && h('pre', { className: 'lwb-sidechat-selection' }, selectionText),
+            ),
+          ),
+          notice && h('p', { className: 'lwb-sidechat-notice', role: 'status', 'data-tone': notice.tone || 'status' }, notice.text),
+        ),
+        error && h('p', { className: 'lwb-sidechat-notice', role: 'alert', 'data-tone': 'error' }, error),
+        canEmbed
+          ? h('div', { className: 'lwb-sidechat-conversation' },
+            h(EmbeddedConversationHost, { sessionId, SessionProvider, renderFactorySlot, renderSlot }))
+          : h('div', { className: 'lwb-sidechat-start' },
+            h('p', null, '当前环境无法在侧栏嵌入 DSH 会话。'),
+            h('p', null, '你仍可打开这个独立会话，在普通对话中继续；工作页仍在导航中，随时可以回来。这个环境不提供草稿插入，避免显示并未发生的插入。'),
+            h('button', {
+              type: 'button', className: 'lwb-sidechat-primary',
+              onClick: () => showConversation(sessionId),
+            }, '在 DSH 对话中打开'),
+          ),
+      );
+
+      return h(React.Fragment, null,
+        !open && h('button', {
+          type: 'button', className: 'lwb-sidechat-handle', title: '打开AI创作助理',
+          'aria-label': '打开AI创作助理', 'aria-expanded': 'false',
+          onClick: () => setOpen(true),
+        }, 'AI 助理'),
+        open && h('button', {
+          type: 'button', className: 'lwb-sidechat-backdrop', 'aria-label': '关闭AI创作助理',
+          onClick: () => setOpen(false),
+        }),
+        h('aside', {
+          className: 'lwb-sidechat-panel', 'data-open': open ? 'true' : 'false',
+          'aria-label': 'AI 创作助理', 'aria-hidden': open ? undefined : 'true',
+        },
+          header,
+          sessionId ? session : start,
+          sessionId && h('footer', { className: 'lwb-sidechat-foot' },
+            h('span', null, '独立会话，不读取其他对话'),
+            h('button', {
+              type: 'button', className: 'lwb-sidechat-secondary', disabled: creating || workspacePending,
+              onClick: begin,
+            }, creating ? '正在创建…' : '新建会话'),
+          ),
+        ),
+      );
+    }
+
+    function SideChatWorkspace({ children, pack, menu, workItem, workRef, renderSlot, renderFactorySlot, SessionProvider }) {
+      return h('div', { className: 'lwb-sidechat-layout' },
+        h('div', { className: 'lwb-sidechat-work', ref: workRef }, children),
+        h(SideChatPanel, { pack, menu, workItem, workRef, renderSlot, renderFactorySlot, SessionProvider }),
+      );
+    }
+
     function WorkbenchOverlay({ renderSlot, renderFactorySlot, SessionProvider, useSessions, useWorkspaces }) {
       const state = useProduct();
       const copy = useLwbCopy();
       const catalog = usePackCatalog();
       const selected = state.page === 'capability' ? capabilityAtRoute(catalog.packs, state.capabilityPage) : undefined;
       const chrome = pageChrome(state.page, selected, copy);
+      // The work-page reference exists on every overlay page so hook order can
+      // never differ between the conversation and professional routes.
+      const workRef = React.useRef(null);
+      // Business pages own what a selected item is; the shell only keeps the
+      // stable identity they report for the current capability route. The
+      // route rides along so a report from the previous menu can never leak
+      // into the next one. Until a page reports, the assistant stays at tool
+      // scope instead of guessing from a bare handoff id.
+      const [reportedWorkItem, setReportedWorkItem] = React.useState(null);
+      const capabilityRouteRef = React.useRef(state.capabilityPage);
+      capabilityRouteRef.current = state.capabilityPage;
+      const reportWorkItem = React.useCallback((value) => {
+        const next = { route: capabilityRouteRef.current, item: sideChatWorkItem(value) };
+        setReportedWorkItem(current => current
+          && current.route === next.route
+          && sideChatSameWorkItem(current.item, next.item)
+          ? current : next);
+      }, []);
+      const workItem = sideChatResolvedWorkItem(reportedWorkItem, state.capabilityPage);
       if (state.page === 'conversation') return h(React.Fragment, null, h(MobileNavToggle), h(ConversationOverlay, { renderSlot, useSessions, useWorkspaces }));
       // Pack pages live inside this overlay, so a Session shown there is rendered
       // by the pack page itself. Focusing one of those Sessions is what makes the
@@ -3696,18 +5408,30 @@ window.__ModuleLoader__.load({
       // says a run's process is read-only and where to change it.
       const renderConversation = ({ sessionId, readOnly = false, notice }) => h(EmbeddedConversationHost, { sessionId, readOnly, readOnlyNotice: notice, SessionProvider, renderFactorySlot, renderSlot });
       const body = h(React.Fragment, null,
-        (state.page === 'capability' || (state.page === 'settings' && state.accountReturnRoute)) && h('div', { key: 'capability', hidden: state.page !== 'capability', style: state.page !== 'capability' ? { display: 'none' } : undefined }, h(CapabilityPage, { renderConversation, focusSession })),
+        (state.page === 'capability' || (state.page === 'settings' && state.accountReturnRoute)) && h('div', { key: 'capability', hidden: state.page !== 'capability', style: state.page !== 'capability' ? { display: 'none' } : undefined }, h(CapabilityPage, { renderConversation, focusSession, onWorkItemChange: reportWorkItem })),
         state.page === 'studio' ? h(StudioHome, { key: 'studio' }) : state.page === 'packs' ? h(PacksPage, { key: 'packs' }) : state.page === 'settings' ? h(SettingsPage, { key: 'settings', renderSlot }) : null);
+      // The professional page is built once and handed to the side-assistant
+      // wrapper as its child. Collapsing the assistant only hides the aside;
+      // this page element, its pack component, and its state stay mounted.
+      const page = h('div', { className: state.page === 'capability' ? 'lwb-page lwb-page-capability' : 'lwb-page' },
+        h('div', { className: 'lwb-page-intro' }, h('div', null, h('div', { className: 'lwb-eyebrow' }, chrome.eyebrow), h('h1', null, chrome.title), h('p', null, chrome.intro)),
+          null,
+        ), body,
+      );
+      const sideChat = state.page === 'capability' && Boolean(selected);
       return h(React.Fragment, null, h(MobileNavToggle), h('section', { className: 'lwb-overlay', 'aria-label': chrome.ariaLabel },
         // This surface covers the frame's columns, so its head is the chrome row
         // that owns the window drag over them; its own controls subtract
         // themselves through base.css.
         h('header', { className: 'lwb-overlay-head', 'data-window-drag': '' }, h('div', { className: 'lwb-overlay-title' }, h('b', null, chrome.title), h('span', null, chrome.hint)), button('lwb-plain-button', `← ${copy.conversation}`, () => showConversation())),
-        h('main', { className: 'lwb-overlay-body' }, h('div', { className: state.page === 'capability' ? 'lwb-page lwb-page-capability' : 'lwb-page' },
-          h('div', { className: 'lwb-page-intro' }, h('div', null, h('div', { className: 'lwb-eyebrow' }, chrome.eyebrow), h('h1', null, chrome.title), h('p', null, chrome.intro)),
-            null,
-          ), body,
-        )),
+        h('main', { className: sideChat ? 'lwb-overlay-body lwb-sidechat-body' : 'lwb-overlay-body' },
+          sideChat
+            ? h(SideChatWorkspace, {
+              pack: selected.pack, menu: selected.menu, workItem,
+              workRef, renderSlot, renderFactorySlot, SessionProvider,
+            }, page)
+            : page,
+        ),
       ));
     }
 
@@ -3759,6 +5483,12 @@ window.__ModuleLoader__.load({
         // loses its right-Sidebar control when the composition lacks them.
         sidebarRight: ctx.get('sidebarRight'), shortcuts: ctx.get('shortcuts'),
         uiSession: ctx.get('uiSession'),
+        // The side assistant writes checked context through the official draft
+        // seam (`conversation.input.requestDraftInitialization`). A getter keeps
+        // one boot order: ui-conversation may provide the service after this
+        // bundle applies, and a composition without it simply reports that
+        // insertion is unavailable.
+        get conversation() { return ctx.get('conversation'); },
         composerBlocks: () => ctx.get('conversation')?.blocks,
       };
       installStyle();

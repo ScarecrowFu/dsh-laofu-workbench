@@ -1,9 +1,10 @@
 /** Product entry point; official files stay intact, with an in-memory entry policy. */
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, session } from 'electron'
 import { cp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { installLwbEntryPolicy } from './lwb-entry-policy.mjs'
+import { NATIVE_PICKER_PRELOAD_ID, installNativePickerForApp } from './lwb-native-picker.mjs'
 import { migrateRuntimePackRegistry } from './registry-migration.mjs'
 
 const payload = join(process.resourcesPath, 'lwb-product')
@@ -68,6 +69,46 @@ function announceWhenVisible() {
   })
 }
 
+/**
+ * Give the local application renderer two narrow selection calls.
+ *
+ * This must not await `app.whenReady()`. The official entry registers its
+ * privileged `dsh-app` scheme at module top level, and Electron requires that
+ * before ready, so the entry has to be imported right after this call. The
+ * picker's IPC is installed synchronously; its preload is queued on ready
+ * before the official entry's own ready callback, so it is in place before the
+ * entry creates the first window. Sender checks and the refusal to expose the
+ * API to remote or embedded documents live in `native-picker.mjs` and its
+ * preload; this function only supplies the owning window and host policy.
+ */
+function installNativeSelection() {
+  installNativePickerForApp({
+    app,
+    ipcMain,
+    dialog,
+    windowFor(event) {
+      const window = event?.sender ? BrowserWindow.fromWebContents(event.sender) : undefined
+      return window && !window.isDestroyed() ? window : undefined
+    },
+    activate() {
+      // macOS and Linux only. Raising the window alone leaves the chooser
+      // behind whatever application the user was actually using.
+      if (process.platform !== 'win32' && typeof app.focus === 'function') app.focus({ steal: true })
+    },
+    registerPreload() {
+      session.defaultSession.registerPreloadScript({
+        id: NATIVE_PICKER_PRELOAD_ID,
+        type: 'frame',
+        filePath: fileURLToPath(new URL('./lwb-native-picker-preload.cjs', import.meta.url)),
+      })
+    },
+    onError(error) {
+      console.error('lwb desktop: the native picker preload could not be registered.', error)
+      dialog.showErrorBox('本机选择器不可用', '桌面无法注册本机文件选择器，请重启应用；若问题持续，请重新安装。')
+    },
+  })
+}
+
 /** Ship this build, migrate the data root, then hand control to the official Desktop entry. */
 async function boot() {
   if (!configuredProductHome && defaultProductHome.endsWith('LaofuWorkbench')
@@ -111,6 +152,11 @@ async function boot() {
   announceWhenVisible()
   const { prepareLwbProfile } = await import(pathToFileURL(join(runtime, 'lwb', 'profile-setup.mjs')))
   await prepareLwbProfile()
+  // Queue the picker's ready work before the official entry is imported: its
+  // own ready callback creates the first window, and this callback must run
+  // first. The import itself stays non-blocking so the entry's top-level
+  // privileged-scheme registration still happens before ready.
+  installNativeSelection()
   installLwbEntryPolicy(new URL('./lib/main.js', import.meta.url))
   await import('./lib/main.js')
 }

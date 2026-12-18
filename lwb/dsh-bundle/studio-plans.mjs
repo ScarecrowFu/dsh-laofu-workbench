@@ -75,6 +75,9 @@ export function safeHandoffActions(providers) {
     for (const action of allowed) {
       const definition = entry.provider?.actions?.[action]
       if (!definition || definition.handoffIdempotent !== true) continue
+      // Manuscript bodies are never handed to the background runner: the
+      // creator must confirm the final text before it can leave the studio.
+      if (Array.isArray(definition.accepts) && definition.accepts.includes('script')) continue
       out.push({
         to: entry.id,
         packName: entry.name || entry.id,

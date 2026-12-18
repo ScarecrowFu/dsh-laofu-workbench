@@ -40,6 +40,83 @@ window.__ModuleLoader__.load({
     function textToTags(value) { return String(value || '').split(/[,，、\n]+/u).map((s) => s.trim()).filter(Boolean); }
     function textToHashtags(value) { return String(value || '').split(/[\s,，]+/u).map((s) => s.trim()).filter(Boolean).map((s) => (s.startsWith('#') ? s : `#${s}`)); }
 
+    /** The last path segment, for a name shown in the UI without its directory. */
+    function baseName(path) {
+      return String(path || '').split(/[\\/]/u).filter(Boolean).pop() || '';
+    }
+
+    /**
+     * The desktop's directory chooser, or `null` in a plain web preview.
+     *
+     * `lwbNativePicker` is the LWB preload's narrow bridge; the DSH picker is
+     * the older official bridge already present in the desktop app. Either one
+     * only returns a path the user picked. The pack never reads the directory.
+     */
+    function nativeDirectoryPicker() {
+      if (typeof window === 'undefined') return null;
+      const bridge = window.lwbNativePicker;
+      if (bridge && typeof bridge.pickDirectory === 'function') return () => bridge.pickDirectory();
+      const legacy = window.__DSH_DIRECTORY_PICKER__;
+      if (legacy && typeof legacy.pick === 'function') return () => legacy.pick();
+      return null;
+    }
+
+    /** The desktop's file chooser for the two kinds this page accepts, or `null`. */
+    function nativeFilePicker() {
+      if (typeof window === 'undefined') return null;
+      const bridge = window.lwbNativePicker;
+      if (bridge && typeof bridge.pickFile === 'function') return kind => bridge.pickFile(kind);
+      return null;
+    }
+
+    /**
+     * A small poster frame from a selected video.
+     *
+     * The file is read only through the browser's own object URL and drawn to a
+     * canvas; failure just leaves the card without an image, which is why this
+     * resolves `''` instead of rejecting.
+     */
+    function videoPoster(file) {
+      return new Promise((resolve) => {
+        let settled = false;
+        const url = URL.createObjectURL(file);
+        const video = document.createElement('video');
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          video.removeAttribute('src');
+          video.load?.();
+          URL.revokeObjectURL(url);
+          resolve(value);
+        };
+        const draw = () => {
+          try {
+            if (!video.videoWidth || !video.videoHeight) { finish(''); return; }
+            const width = 320;
+            const height = Math.max(1, Math.round(width * video.videoHeight / video.videoWidth));
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            canvas.getContext('2d').drawImage(video, 0, 0, width, height);
+            finish(canvas.toDataURL('image/jpeg', 0.72));
+          } catch { finish(''); }
+        };
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = 'metadata';
+        video.onloadedmetadata = () => {
+          try {
+            const duration = Number(video.duration);
+            video.currentTime = Number.isFinite(duration) && duration > 0 ? Math.min(0.5, duration * 0.1) : 0;
+          } catch { draw(); }
+        };
+        video.onseeked = draw;
+        video.onerror = () => finish('');
+        setTimeout(() => finish(''), 4000);
+        video.src = url;
+      });
+    }
+
     const css = `
       .lwb-page-capability:has(.ap-root) > .lwb-page-intro { display:none; }
       .ap-root { display:grid; gap:22px; width:100%; max-width:none; margin:0; padding:0 0 40px; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
@@ -83,6 +160,32 @@ window.__ModuleLoader__.load({
       .ap-empty-glyph { display:grid; width:44px; height:44px; place-items:center; border-radius:var(--lwb-radius-sm); color:var(--lwb-blue); background:var(--lwb-blue-soft); font-size:20px; }
       .ap-empty b { color:var(--lwb-ink); font-size:var(--lwb-text-md,15px); font-weight:650; }
       .ap-empty p { max-width:46ch; margin:0; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.65; }
+
+      /* selected media: a glance at what will be published, not a path form */
+      .ap-media { display:flex; flex-wrap:wrap; align-items:center; gap:14px; padding:12px; border:1px dashed var(--lwb-line-strong); border-radius:var(--lwb-radius-md); background:var(--lwb-surface); }
+      .ap-media[data-drag="true"] { border-color:var(--lwb-blue); background:var(--lwb-blue-soft); }
+      .ap-media-thumb { display:grid; width:132px; height:74px; flex:none; place-items:center; overflow:hidden; border-radius:var(--lwb-radius-sm); color:var(--lwb-faint); background:var(--lwb-sunken); font-size:20px; }
+      .ap-media-thumb img, .ap-media-thumb video { width:100%; height:100%; object-fit:cover; }
+      .ap-media-body { display:grid; min-width:0; flex:1 1 240px; gap:3px; }
+      .ap-media-body b { overflow:hidden; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); font-weight:650; text-overflow:ellipsis; white-space:nowrap; }
+      .ap-media-body span { color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.55; overflow-wrap:anywhere; }
+
+      .ap-cover-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+      .ap-cover { display:grid; gap:6px; padding:8px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-sm); background:var(--lwb-surface); }
+      .ap-cover-thumb { display:grid; place-items:center; overflow:hidden; border-radius:6px; color:var(--lwb-faint); background:var(--lwb-sunken); font-size:var(--lwb-text-xs,12px); }
+      .ap-cover-thumb img { width:100%; height:100%; object-fit:cover; }
+      .ap-cover-meta { display:flex; min-width:0; align-items:baseline; justify-content:space-between; gap:8px; }
+      .ap-cover-meta strong { font-size:var(--lwb-text-sm,13px); font-weight:650; }
+      .ap-cover-meta span { overflow:hidden; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); text-overflow:ellipsis; white-space:nowrap; }
+
+      .ap-picker { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:12px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-sm); background:var(--lwb-page); }
+      .ap-picker-body { display:grid; min-width:0; flex:1 1 260px; gap:2px; }
+      .ap-picker-body b { color:var(--lwb-ink); font-size:var(--lwb-text-sm,13px); font-weight:650; }
+      .ap-picker-body span { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); line-height:1.5; overflow-wrap:anywhere; }
+
+      .ap-advanced { display:grid; gap:8px; padding:10px 12px; border:1px dashed var(--lwb-line-strong); border-radius:var(--lwb-radius-sm); background:var(--lwb-page); }
+      .ap-advanced summary { cursor:pointer; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); font-weight:600; }
+      .ap-advanced[open] summary { margin-bottom:2px; }
 
       .ap-error { margin:0; padding:10px 12px; border:1px solid var(--lwb-red-line); border-radius:var(--lwb-radius-sm); color:var(--lwb-red); background:var(--lwb-red-soft); font-size:var(--lwb-text-sm,13px); line-height:1.55; }
       .ap-note { margin:0; padding:10px 12px; border:1px solid var(--lwb-blue-line); border-radius:var(--lwb-radius-sm); color:var(--lwb-blue); background:var(--lwb-blue-soft); font-size:var(--lwb-text-sm,13px); line-height:1.55; }
@@ -231,7 +334,7 @@ window.__ModuleLoader__.load({
 
     /* ---------------------------------------------------------------- Publish */
 
-    function PublishPage({ openPackMenu, studioItem }) {
+    function PublishPage({ openPackMenu, studioItem, onWorkItemChange }) {
       const overview = useQuery('overview', undefined, '');
       const [openId, setOpenId] = React.useState(studioItem || null);
       const [busy, setBusy] = React.useState(false);
@@ -239,6 +342,21 @@ window.__ModuleLoader__.load({
 
       const data = overview.value;
       const tasks = data?.tasks || [];
+      const openTask = openId ? tasks.find(task => task.id === openId) || null : null;
+      const openTaskRuns = openTask ? (data?.runs || []).filter(run => run.taskId === openTask.id) : [];
+      const openTaskLive = openTaskRuns.find(run => ACTIVE.has(run.status));
+      const openTaskFailed = openTaskRuns.some(run => ['failed', 'unverified'].includes(run.status));
+      const openTaskTitle = openTask ? (openTask.copy?.title || openTask.video?.name || '') : '';
+      const openTaskStatus = !openTask ? '' : !openTaskRuns.length ? '还没发'
+        : openTaskLive ? (STATUS[openTaskLive.status]?.label || '正在发')
+          : openTaskFailed ? '需要处理'
+            : [...new Set(openTaskRuns.map(run => STATUS[run.status]?.label).filter(Boolean))].join(' / ') || '已提交';
+      // The assistant is scoped to the task this page has open. The title is
+      // optional until the user names it; the raw task id is never shown as one.
+      React.useEffect(() => {
+        if (typeof onWorkItemChange !== 'function') return;
+        onWorkItemChange(openId ? { id: openId, title: openTaskTitle, status: openTaskStatus } : null);
+      }, [onWorkItemChange, openId, openTaskTitle, openTaskStatus]);
 
       React.useEffect(() => {
         // Follow a running task without making the page feel alive for no reason.
@@ -406,15 +524,68 @@ window.__ModuleLoader__.load({
       const [confirm, setConfirm] = React.useState(false);
       const [folder, setFolder] = React.useState('');
       const [showFolder, setShowFolder] = React.useState(false);
+      const [folderPicking, setFolderPicking] = React.useState(false);
       const [viewRun, setViewRun] = React.useState(null);
       const [recheckingPending, setRecheckingPending] = React.useState(false);
       const coverInput = React.useRef(null);
       const videoInput = React.useRef(null);
       const [editingCover, setEditingCover] = React.useState(null);
       const [movie, setMovie] = React.useState(null);
+      const [poster, setPoster] = React.useState('');
+      const [coverPreviews, setCoverPreviews] = React.useState({});
+      const [dragVideo, setDragVideo] = React.useState(false);
       const [progress, setProgress] = React.useState('');
-      React.useEffect(() => () => { if (movie) URL.revokeObjectURL(movie); }, [movie]);
+      const previewUrls = React.useRef(new Set());
+      const movieUrl = React.useRef(null);
+      const coverPreviewUrls = React.useRef({});
+      React.useEffect(() => () => {
+        for (const url of previewUrls.current) URL.revokeObjectURL(url);
+        previewUrls.current.clear();
+        coverPreviewUrls.current = {};
+        movieUrl.current = null;
+      }, []);
       React.useEffect(() => () => editingCover?.close(), [editingCover]);
+      /* Object URLs live for the page, not for a render: replacing one revokes
+         just that preview, and unmount revokes whatever is left. */
+      const rememberPreview = (file) => {
+        const url = URL.createObjectURL(file);
+        previewUrls.current.add(url);
+        return url;
+      };
+      const forgetPreview = (url) => {
+        if (!url) return;
+        if (previewUrls.current.delete(url)) URL.revokeObjectURL(url);
+      };
+      const setVideoPreview = (file) => {
+        forgetPreview(movieUrl.current);
+        const url = rememberPreview(file);
+        movieUrl.current = url;
+        setMovie(url);
+        setPoster('');
+        setDragVideo(false);
+        void videoPoster(file).then(setPoster).catch(() => {});
+      };
+      const clearVideoPreview = () => {
+        forgetPreview(movieUrl.current);
+        movieUrl.current = null;
+        setMovie(null);
+        setPoster('');
+      };
+      const setCoverPreview = (ratio, file) => {
+        forgetPreview(coverPreviewUrls.current[ratio]);
+        const url = rememberPreview(file);
+        coverPreviewUrls.current[ratio] = url;
+        setCoverPreviews((current) => ({ ...current, [ratio]: url }));
+      };
+      const clearCoverPreview = (ratio) => {
+        forgetPreview(coverPreviewUrls.current[ratio]);
+        delete coverPreviewUrls.current[ratio];
+        setCoverPreviews((current) => {
+          const next = { ...current };
+          delete next[ratio];
+          return next;
+        });
+      };
       const chooseCover = async file => {
         if (!file) return;
         try { setEditingCover(await createImageBitmap(file)); } catch { setError('无法读取图片，请换一张封面。'); }
@@ -426,9 +597,12 @@ window.__ModuleLoader__.load({
           for (const [kind, file] of Object.entries(files)) {
             const path = await importFile(file, value => setProgress('导入 ' + file.name + ' · ' + value + '%'));
             if (kind === 'video') {
-              setMovie(URL.createObjectURL(file));
+              setVideoPreview(file);
               patch({ video: { name: file.name, path, bytes: file.size } });
-            } else covers[kind] = path;
+            } else {
+              covers[kind] = path;
+              setCoverPreview(kind, file);
+            }
           }
           if (!files.video) patch({ covers });
           setNote('已导入本机工作区，原件未改动。');
@@ -532,6 +706,39 @@ window.__ModuleLoader__.load({
         setSaving('');
       };
 
+      const pickFolder = async () => {
+        const pick = nativeDirectoryPicker();
+        if (!pick) { setError('当前是网页版，不能打开本机文件夹选择器；请在下方填写文件夹绝对路径。'); return; }
+        setFolderPicking(true); setError('');
+        try {
+          const path = await pick();
+          if (path) setFolder(String(path));
+        } catch (cause) { setError(errorText(cause)); }
+        finally { setFolderPicking(false); }
+      };
+
+      const pickVideoPath = async () => {
+        const pick = nativeFilePicker();
+        if (!pick) return;
+        try {
+          const path = await pick('video');
+          if (!path) return;
+          clearVideoPreview();
+          patch({ video: { name: baseName(path), path: String(path), bytes: 0 } });
+        } catch (cause) { setError(errorText(cause)); }
+      };
+
+      const pickCoverPath = async (ratio) => {
+        const pick = nativeFilePicker();
+        if (!pick) return;
+        try {
+          const path = await pick('image');
+          if (!path) return;
+          clearCoverPreview(ratio);
+          patch({ covers: { ...draft.covers, [ratio]: String(path) } });
+        } catch (cause) { setError(errorText(cause)); }
+      };
+
       const preview = async mode => {
         setSaving('preview'); setError('');
         try {
@@ -604,42 +811,105 @@ window.__ModuleLoader__.load({
           h('span', null, cfg.schedule ? cfg.schedule.time : '立即')));
       };
 
+      const folderPicker = nativeDirectoryPicker();
+      const filePicker = nativeFilePicker();
+      const folderPathField = h('div', { className: 'ap-field' },
+        h('label', null, h('span', null, '文件夹绝对路径')),
+        h('input', {
+          className: 'ap-input', value: folder,
+          placeholder: '/Users/…/本期素材', onChange: (event) => setFolder(event.target.value),
+        }));
+
       const folderBlock = showFolder
-        ? h('div', { className: 'ap-fields', key: 'folder' },
-          h('div', { className: 'ap-field wide' },
-            h('label', null, h('span', null, '文件夹路径（里面有成片、封面和 发布资料.md）')),
+        ? h('div', { className: 'ap-fields', key: 'folder', style: { display: 'grid', gap: 8 } },
+          h('div', { className: 'ap-picker' },
+            h('div', { className: 'ap-picker-body' },
+              h('b', null, folder ? baseName(folder) : '选择本期文件夹'),
+              h('span', null, folder || '里面有成片、封面和 发布资料.md；只读取这些内容，不改原文件夹。')),
             h('div', { className: 'ap-row' },
-              h('input', {
-                className: 'ap-input', style: { flex: '1 1 320px' }, value: folder,
-                placeholder: '/Users/…/本期素材', onChange: (event) => setFolder(event.target.value),
-              }),
-              h('button', { type: 'button', className: 'lwb-plain-button', disabled: saving === 'folder', onClick: () => void fillFolder() }, saving === 'folder' ? '正在读…' : '读取并填充'))))
+              folderPicker ? h('button', {
+                type: 'button', className: 'lwb-primary-button', disabled: folderPicking,
+                onClick: () => void pickFolder(),
+              }, folderPicking ? '正在打开…' : folder ? '更换文件夹' : '选择文件夹') : null,
+              h('button', {
+                type: 'button', className: 'lwb-plain-button',
+                disabled: saving === 'folder' || !folder.trim(),
+                onClick: () => void fillFolder(),
+              }, saving === 'folder' ? '正在读…' : '读取并填充'))),
+          folderPicker
+            ? h('details', { className: 'ap-advanced' },
+              h('summary', null, '高级：填写文件夹路径'),
+              folderPathField)
+            : h(React.Fragment, null,
+              h('p', { className: 'ap-faint' }, '当前是网页版，不能打开本机文件夹选择器；请在下方填写文件夹绝对路径。'),
+              folderPathField))
         : null;
 
+      const videoName = draft.video?.name || baseName(draft.video?.path);
       const stepVideo = h(Step, {
-        key: 'video', index: '1', title: '视频', hint: '本机文件路径，发布时从这里读',
+        key: 'video', index: '1', title: '视频', hint: videoName ? '已选本机成片' : '拖入或选择一段成片',
         action: h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => setShowFolder((value) => !value) }, showFolder ? '收起' : '从已有文件夹填充'),
       },
       folderBlock,
       h('input', { type: 'file', hidden: true, ref: videoInput, accept: '.mp4,.mov,.webm,.mkv,.m4v', onChange: e => {
         const file = e.target.files[0]; if (file) void applyFiles({ video: file }); e.target.value = '';
       } }),
-      h('button', { type: 'button', className: 'ap-empty', style: { cursor: 'pointer', color: 'inherit', padding: '26px' },
-        onDragOver: e => e.preventDefault(), onDrop: e => {
-          e.preventDefault(); const file = e.dataTransfer.files[0]; if (!live && !saving && file) void applyFiles({ video: file });
-        }, onClick: () => videoInput.current.click() }, h('b', null, '选择或拖入视频'), '复制到本机工作区，已有大文件也可直接填写路径'),
-      movie && h('video', { controls: true, src: movie, style: { width: '100%', maxHeight: 300 } }),
-      h('div', { className: 'ap-fields' },
-        h('div', { className: 'ap-field wide' },
-          h('label', null, h('span', null, '视频文件')),
-          h('input', {
-            className: 'ap-input', value: draft.video?.path || '', placeholder: '/Users/你/Movies/这期视频.mp4',
-            onChange: (event) => {
-              setMovie(null); const path = event.target.value;
-              patch({ video: { ...draft.video, path, name: path.split('/').pop() || '' } });
-            },
-          }),
-          h('span', { className: 'ap-faint' }, '支持 mp4 / mov / m4v / mkv / webm。发布时按这个路径上传。'))));
+      h('div', {
+        className: 'ap-media', 'data-drag': dragVideo ? 'true' : 'false',
+        role: 'button', tabIndex: 0,
+        onKeyDown: e => { if ((e.key === 'Enter' || e.key === ' ') && !live && !saving) { e.preventDefault(); videoInput.current?.click(); } },
+        onDragEnter: e => { e.preventDefault(); if (!live && !saving) setDragVideo(true); },
+        onDragOver: e => e.preventDefault(),
+        onDragLeave: () => setDragVideo(false),
+        onDrop: e => {
+          e.preventDefault(); setDragVideo(false);
+          const file = e.dataTransfer.files?.[0];
+          if (!live && !saving && file) void applyFiles({ video: file });
+        },
+        onClick: () => { if (!live && !saving) videoInput.current?.click(); },
+      },
+      h('div', { className: 'ap-media-thumb' },
+        poster ? h('img', { src: poster, alt: '视频缩略图' })
+          : movie ? h('video', { src: movie, muted: true, playsInline: true, preload: 'metadata' })
+            : h('span', null, '▶')),
+      h('div', { className: 'ap-media-body' },
+        h('b', null, videoName || '选择或拖入视频'),
+        h('span', null, videoName
+          ? `${draft.video?.bytes ? mb(draft.video.bytes) + ' · ' : ''}发布时从这个文件读取，原件不改。`
+          : '拖到这里，或点一下打开本机文件选择器；会复制到本机工作区。')),
+      h('div', { className: 'ap-row' },
+        h('button', {
+          type: 'button', className: 'lwb-plain-button', disabled: Boolean(live || saving),
+          onClick: e => { e.stopPropagation(); videoInput.current?.click(); },
+        }, videoName ? '更换视频' : '选择视频'),
+        draft.video?.path ? h('button', {
+          type: 'button', className: 'lwb-plain-button', disabled: Boolean(live || saving),
+          onClick: e => {
+            e.stopPropagation();
+            clearVideoPreview();
+            patch({ video: { name: '', path: '', bytes: 0 } });
+          },
+        }, '移除') : null)),
+      movie ? h('video', { controls: true, src: movie, style: { width: '100%', maxHeight: 280 } }) : null,
+      h('details', { className: 'ap-advanced' },
+        h('summary', null, '高级：直接填写本机路径'),
+        h('div', { className: 'ap-field' },
+          h('label', null, h('span', null, '视频文件路径')),
+          h('div', { className: 'ap-row' },
+            h('input', {
+              className: 'ap-input', style: { flex: '1 1 320px' }, value: draft.video?.path || '',
+              placeholder: '/Users/你/Movies/这期视频.mp4',
+              onChange: (event) => {
+                clearVideoPreview();
+                const path = event.target.value;
+                patch({ video: { ...draft.video, path, name: baseName(path) } });
+              },
+            }),
+            filePicker ? h('button', {
+              type: 'button', className: 'lwb-plain-button', disabled: Boolean(live || saving),
+              onClick: () => void pickVideoPath(),
+            }, '从本机选择') : null),
+          h('span', { className: 'ap-faint' }, '支持 mp4 / mov / m4v / mkv / webm。手动填写路径时不会先复制，保存发布方案时再读取。'))));
 
       const stepCopy = h(Step, { key: 'copy', index: '2', title: '文案', hint: '写一次，六个平台各自适配' },
         h('div', { className: 'ap-fields' },
@@ -664,18 +934,53 @@ window.__ModuleLoader__.load({
             h('label', null, '话题（空格分隔）'),
             h(TokenInput, { hashtags: true, value: draft.copy.hashtags, placeholder: '#AI #科技', onChange: hashtags => patch({ copy: { ...draft.copy, hashtags } }) }))));
 
-      const stepCovers = h(Step, { key: 'covers', index: '3', title: '封面', hint: '选一张图片调整三种画幅，或分别指定',
-        action: h('button', { className: 'lwb-plain-button', type: 'button', onClick: () => coverInput.current.click() }, '选择图片并裁切') },
+      const coverRatios = ['16:9', '4:3', '3:4'];
+      const stepCovers = h(Step, { key: 'covers', index: '3', title: '封面', hint: '选一张图片调整三种画幅',
+        action: h('button', { className: 'lwb-plain-button', type: 'button', onClick: () => coverInput.current?.click() }, '选择图片并裁切') },
         h('input', { hidden: true, type: 'file', accept: 'image/png,image/jpeg,image/webp', ref: coverInput,
           onChange: e => { void chooseCover(e.target.files[0]); e.target.value = ''; } }),
-        h('div', { className: 'ap-fields' }, ['16:9', '4:3', '3:4'].map((ratio) => h('div', { key: ratio, className: 'ap-field' },
-          h('label', null, h('span', null, ratio), h('span', { className: 'ap-count' }, draft.covers?.[ratio] ? '已选' : '缺')),
-          h('input', {
-            className: 'ap-input', value: draft.covers?.[ratio] || '', placeholder: `/Users/…/封面-${ratio.replace(':', '比')}.png`,
-            onChange: (event) => patch({ covers: { ...draft.covers, [ratio]: event.target.value } }),
-          }),
-          draft.coversDerived?.[ratio] ? h('span', { className: 'ap-faint' },
-            `派生自 ${draft.coversDerived[ratio].sourceRatio} 封面 · 源 SHA-256 ${String(draft.coversDerived[ratio].sourceSha256 || '').slice(0, 12)}…`) : null))));
+        h('div', { className: 'ap-cover-grid' }, coverRatios.map((ratio) => {
+          const path = draft.covers?.[ratio] || '';
+          const derived = draft.coversDerived?.[ratio];
+          return h('div', { key: ratio, className: 'ap-cover' },
+            h('div', { className: 'ap-cover-thumb', style: { aspectRatio: ratio.replace(':', ' / ') } },
+              coverPreviews[ratio] ? h('img', { src: coverPreviews[ratio], alt: `${ratio} 封面` })
+                : h('span', null, path ? '已选' : '缺')),
+            h('div', { className: 'ap-cover-meta' },
+              h('strong', null, ratio),
+              h('span', null, path ? baseName(path) : '还没有封面')),
+            path ? h('button', {
+              type: 'button', className: 'lwb-plain-button', disabled: Boolean(saving),
+              onClick: () => {
+                clearCoverPreview(ratio);
+                patch({ covers: { ...draft.covers, [ratio]: '' } });
+              },
+            }, '移除') : null,
+            derived ? h('span', { className: 'ap-faint' },
+              `派生自 ${derived.sourceRatio} 封面 · 源 SHA-256 ${String(derived.sourceSha256 || '').slice(0, 12)}…`) : null);
+        })),
+        h('details', { className: 'ap-advanced' },
+          h('summary', null, '高级：分别指定封面路径'),
+          h('div', { className: 'ap-fields' }, coverRatios.map((ratio) => {
+            const derived = draft.coversDerived?.[ratio];
+            return h('div', { key: ratio, className: 'ap-field' },
+              h('label', null, h('span', null, ratio)),
+              h('div', { className: 'ap-row' },
+                h('input', {
+                  className: 'ap-input', style: { flex: '1 1 220px' }, value: draft.covers?.[ratio] || '',
+                  placeholder: `/Users/…/封面-${ratio.replace(':', '比')}.png`,
+                  onChange: (event) => {
+                    clearCoverPreview(ratio);
+                    patch({ covers: { ...draft.covers, [ratio]: event.target.value } });
+                  },
+                }),
+                filePicker ? h('button', {
+                  type: 'button', className: 'lwb-plain-button', disabled: Boolean(saving),
+                  onClick: () => void pickCoverPath(ratio),
+                }, '从本机选择') : null),
+              derived ? h('span', { className: 'ap-faint' },
+                `派生自 ${derived.sourceRatio} 封面 · 源 SHA-256 ${String(derived.sourceSha256 || '').slice(0, 12)}…`) : null);
+          }))));
 
       const stepPlatforms = h(Step, {
         key: 'platforms', index: '4', title: '平台与时间', hint: `${enabled.length} 个平台`,

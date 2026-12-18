@@ -43,6 +43,13 @@ window.__ModuleLoader__.load({
       .ar-report { display:grid; gap:10px; }
       .ar-report-frame { width:100%; height:min(72vh,860px); border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-md,10px); background:#fff; }
       .ar-form { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+      .ar-picker { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-sm,8px); background:var(--lwb-page); }
+      .ar-picker-body { display:grid; min-width:0; flex:1 1 240px; gap:2px; }
+      .ar-picker-body b { color:var(--lwb-ink); font-size:var(--lwb-text-sm,13px); font-weight:650; }
+      .ar-picker-body span { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); line-height:1.5; overflow-wrap:anywhere; }
+      .ar-advanced { display:grid; gap:8px; padding:10px 12px; border:1px dashed var(--lwb-line-strong); border-radius:var(--lwb-radius-sm,8px); background:var(--lwb-page); }
+      .ar-advanced summary { cursor:pointer; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); font-weight:600; }
+      .ar-advanced[open] summary { margin-bottom:2px; }
       .ar-input { height:36px; flex:1 1 320px; padding:0 10px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-sm,8px); background:var(--lwb-surface); color:var(--lwb-ink); font:inherit; }
       .ar-check { display:inline-flex; gap:6px; align-items:center; color:var(--lwb-muted); }
       .ar-button { padding:8px 14px; border:1px solid var(--lwb-line); border-radius:var(--lwb-radius-sm,8px); background:var(--lwb-surface); color:var(--lwb-ink); font:inherit; cursor:pointer; }
@@ -64,6 +71,25 @@ window.__ModuleLoader__.load({
 
     function useApi() {
       return React.useMemo(() => ui.api('accountReview'), []);
+    }
+
+    /** The last path segment, for naming a chosen folder without showing a path form. */
+    function baseName(path) {
+      return String(path || '').split(/[\\/]/u).filter(Boolean).pop() || '';
+    }
+
+    /**
+     * The desktop's directory chooser, or `null` in a plain web preview.
+     * The bridge only returns a path the user picked; migration still needs an
+     * explicit click and the pack reads the directory only then.
+     */
+    function nativeDirectoryPicker() {
+      if (typeof window === 'undefined') return null;
+      const bridge = window.lwbNativePicker;
+      if (bridge && typeof bridge.pickDirectory === 'function') return () => bridge.pickDirectory();
+      const legacy = window.__DSH_DIRECTORY_PICKER__;
+      if (legacy && typeof legacy.pick === 'function') return () => legacy.pick();
+      return null;
     }
 
     function useAsync(load, deps) {
@@ -642,6 +668,7 @@ window.__ModuleLoader__.load({
       const api = useApi();
       const data = useAsync(() => api('status'), []);
       const [sourcePath, setSourcePath] = React.useState('');
+      const [pickingLegacy, setPickingLegacy] = React.useState(false);
       const [replace, setReplace] = React.useState(false);
       const [busy, setBusy] = React.useState(false);
       const [notice, setNotice] = React.useState('');
@@ -705,6 +732,30 @@ window.__ModuleLoader__.load({
       if (data.loading && !data.value) return h(Frame, { kicker: '数据', title: '数据' }, h(Loading, { label: '正在读取数据状态…' }));
       if (data.error) return h(Frame, { kicker: '数据', title: '数据' }, h(ErrorBox, { message: data.error, onRetry: data.reload }));
       const status = data.value;
+      const directoryPicker = nativeDirectoryPicker();
+
+      const chooseLegacyDirectory = async () => {
+        if (!directoryPicker) {
+          setError('当前是网页版，不能打开本机文件夹选择器；请在下方填写旧项目目录的绝对路径。');
+          return;
+        }
+        setPickingLegacy(true); setError(''); setNotice('');
+        try {
+          const path = await directoryPicker();
+          if (path) setSourcePath(String(path));
+        } catch (cause) {
+          setError(cause?.message || '打开文件夹选择器失败。');
+        } finally {
+          setPickingLegacy(false);
+        }
+      };
+
+      const legacyPathInput = h('input', {
+        className: 'ar-input',
+        value: sourcePath,
+        placeholder: '旧版复盘项目目录',
+        onChange: (event) => setSourcePath(event.target.value),
+      });
 
       const doImport = async () => {
         const path = sourcePath.trim();
@@ -819,13 +870,23 @@ window.__ModuleLoader__.load({
         h('details', { className: 'ar-card' },
           h('summary', null, '从旧版复盘项目迁移（高级）'),
           h('p', { className: 'ar-muted', style: { marginTop: 10 } }, '只有你之前用过旧版复盘目录时才需要。它会把配置、数据、脚本和报告复制到本能力包，不删除原目录。'),
-          h('div', { className: 'ar-form', style: { marginTop: 12 } },
-            h('input', {
-              className: 'ar-input',
-              value: sourcePath,
-              placeholder: '旧版复盘项目目录',
-              onChange: (event) => setSourcePath(event.target.value),
-            }),
+          h('div', { className: 'ar-picker', style: { marginTop: 12 } },
+            h('div', { className: 'ar-picker-body' },
+              h('b', null, sourcePath ? baseName(sourcePath) : '选择旧版复盘项目目录'),
+              h('span', null, sourcePath || '选中目录后还要点「迁移」；原目录不会被删除。')),
+            h('div', { className: 'ar-actions' },
+              directoryPicker ? h('button', {
+                type: 'button', className: 'ar-button', disabled: busy || pickingLegacy,
+                onClick: () => void chooseLegacyDirectory(),
+              }, pickingLegacy ? '正在打开…' : sourcePath ? '更换目录' : '选择目录') : null)),
+          directoryPicker
+            ? h('details', { className: 'ar-advanced', style: { marginTop: 8 } },
+              h('summary', null, '高级：填写目录路径'),
+              legacyPathInput)
+            : h(React.Fragment, null,
+              h('p', { className: 'ar-muted', style: { marginTop: 8 } }, '当前是网页版，不能打开本机文件夹选择器；请在下方填写旧项目目录的绝对路径。'),
+              legacyPathInput),
+          h('div', { className: 'ar-form', style: { marginTop: 10 } },
             h('label', { className: 'ar-check' },
               h('input', { type: 'checkbox', checked: replace, onChange: (event) => setReplace(event.target.checked) }),
               '替换现有数据'),
@@ -1015,7 +1076,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'ar-muted', style: { maxWidth: '52%', textAlign: 'right' } }, item.files.join('、')))))) : null);
     }
 
-    function Topics({ openPackMenu }) {
+    function Topics({ openPackMenu, StudioNext, openStudio, openPacks }) {
       const api = useApi();
       const data = useAsync(() => api('topics').catch((error) => {
         if (/还没有导出/u.test(error?.message || '')) return null;
@@ -1064,6 +1125,7 @@ window.__ModuleLoader__.load({
         title: '选题',
         subtitle: `${dataValue.note} 完整选题与内容设计见「对标选题报告」。`,
         actions: h(React.Fragment, null,
+          openStudio ? h('button', { type: 'button', className: 'ar-button', onClick: openStudio }, '← 工作室') : null,
           h('button', { type: 'button', className: 'ar-button primary', onClick: handoff }, '下载 handoff JSON'),
           h('button', { type: 'button', className: 'ar-button', onClick: () => openPackMenu('reports') }, '看完整选题报告')),
       },
@@ -1093,7 +1155,18 @@ window.__ModuleLoader__.load({
                     h('b', null, item.作者 || '—'),
                     h('span', { className: 'ar-muted' }, ` · ${item.标题}`)),
                   h('span', { className: 'ar-muted', style: { whiteSpace: 'nowrap' } }, `${item.指标} ${numberText(item.值)}`)))))
-              : null)));
+              : null,
+            StudioNext ? h(StudioNext, {
+              key: `studio-${index}`,
+              item: {
+                from: 'account-review', id: `${currentKey}-${index}`, version: dataValue.generatedAt, type: 'idea',
+                title: gap.题材, prefer: ['write'], labels: { produce: '用这个缺口制片' },
+              },
+              label: '用这个缺口继续',
+              description: '加入口播待写稿，或创建测评制片项目；只建本地草稿，不上传、不提交。',
+              openPacks,
+              compact: true,
+            }) : null)));
     }
 
     function Settings() {

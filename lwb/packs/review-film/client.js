@@ -16,6 +16,25 @@ window.__ModuleLoader__.load({
 
     const STAGE_LABEL = { script: '稿件', evidence: '证据', storyboard: '分镜', voice: '声音', cut: '成片' };
 
+    /** The last path segment, for showing a folder by name without a path form. */
+    function baseName(path) {
+      return String(path || '').split(/[\\/]/u).filter(Boolean).pop() || '';
+    }
+
+    /**
+     * The desktop's directory chooser, or `null` in a plain web preview.
+     * Both bridges only return a path the user picked; the pack never lists or
+     * reads the directory until the user starts the import.
+     */
+    function nativeDirectoryPicker() {
+      if (typeof window === 'undefined') return null;
+      const bridge = window.lwbNativePicker;
+      if (bridge && typeof bridge.pickDirectory === 'function') return () => bridge.pickDirectory();
+      const legacy = window.__DSH_DIRECTORY_PICKER__;
+      if (legacy && typeof legacy.pick === 'function') return () => legacy.pick();
+      return null;
+    }
+
     const css = `
       .rf-page { display:grid; gap:16px; width:100%; max-width:none; margin:0; color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
       .rf-page * { box-sizing:border-box; }
@@ -35,6 +54,13 @@ window.__ModuleLoader__.load({
       .rf-input:focus, .rf-textarea:focus, .rf-select:focus { border-color:var(--lwb-blue); outline:0; box-shadow:0 0 0 2px var(--lwb-blue-soft); }
       .rf-card { display:grid; gap:10px; padding:15px; border:1px solid var(--lwb-line); border-radius:10px; background:var(--lwb-surface); }
       .rf-card h2, .rf-card h3 { margin:0; font-size:var(--lwb-text-md,15px); }
+      .rf-picker { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:12px; border:1px solid var(--lwb-line); border-radius:8px; background:var(--lwb-page); }
+      .rf-picker-body { display:grid; min-width:0; flex:1 1 260px; gap:3px; }
+      .rf-picker-body b { color:var(--lwb-ink); font-size:var(--lwb-text-sm,13px); font-weight:650; }
+      .rf-picker-body span { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); line-height:1.55; overflow-wrap:anywhere; }
+      .rf-advanced { display:grid; gap:8px; padding:10px 12px; border:1px dashed var(--lwb-line-strong); border-radius:8px; background:var(--lwb-page); }
+      .rf-advanced summary { cursor:pointer; color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); font-weight:600; }
+      .rf-advanced[open] summary { margin-bottom:2px; }
       .rf-muted { margin:0; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.65; }
       .rf-error { margin:0; padding:10px 12px; border:1px solid var(--lwb-red-line); border-radius:7px; color:var(--lwb-red); background:var(--lwb-red-soft); font-size:var(--lwb-text-sm,13px); line-height:1.55; }
       .rf-notice { margin:0; padding:10px 12px; border:1px solid var(--lwb-green-line, var(--lwb-line)); border-radius:7px; color:var(--lwb-green); background:var(--lwb-green-soft); font-size:var(--lwb-text-sm,13px); }
@@ -991,6 +1017,9 @@ window.__ModuleLoader__.load({
           .then((rows) => {
             lastEpisodes = rows;
             setEpisodes(rows);
+            if (props.studioItem && !rows.some((row) => row.id === props.studioItem)) {
+              setError('没有找到这次交接的制片项目，可能已被删除或不在当前工作区。');
+            }
             if (!episodeId && rows.length) setEpisodeId(rows[0].id);
           })
           .catch((cause) => setError(cause.message));
@@ -1032,6 +1061,28 @@ window.__ModuleLoader__.load({
           .finally(() => { if (alive) setBusy(false); });
         return () => { alive = false; };
       }, [episodeId, load]);
+
+      // The assistant follows the episode selected in this page. Switching the
+      // dropdown or the studio handoff reports the new episode; only its title
+      // is used as a label, never the internal id.
+      const reportedEpisode = episodeId
+        ? (episodes || []).find((row) => row.id === episodeId)
+          || (detail?.episode?.id === episodeId ? detail.episode : null)
+        : null;
+      const reportedEpisodeSummary = reportedEpisode?.summary || null;
+      const reportedEpisodeTitle = typeof reportedEpisode?.title === 'string' ? reportedEpisode.title.trim() : '';
+      const reportedEpisodeStatus = reportedEpisode
+        ? (reportedEpisodeSummary?.issues > 0 ? `${reportedEpisodeSummary.issues} 个问题`
+          : reportedEpisodeSummary?.ready ? '可出片'
+            : STAGE_LABEL[reportedEpisodeSummary?.stage] || '制作中')
+        : '';
+      React.useEffect(() => {
+        if (typeof props.onWorkItemChange !== 'function') return;
+        if (episodeId && !reportedEpisode) return;
+        props.onWorkItemChange(reportedEpisode && reportedEpisodeTitle
+          ? { id: episodeId, title: reportedEpisodeTitle, status: reportedEpisodeStatus }
+          : null);
+      }, [props.onWorkItemChange, episodeId, Boolean(reportedEpisode), reportedEpisodeTitle, reportedEpisodeStatus]);
 
       const loadMedia = React.useCallback(async () => {
         if (!episodeId) return;
@@ -1452,6 +1503,9 @@ window.__ModuleLoader__.load({
       });
       const next = stages.find((item) => item.state !== 'ready') || stages[stages.length - 1];
       const allReady = stages.every((item) => item.state === 'ready');
+      // The provider only exports a cut whose delivery is the current revision;
+      // the strip must make the same promise before offering the next step.
+      const deliverable = Boolean(detail.delivery?.pass) && Number(detail.delivery.revision) === Number(detail.episode.revision);
       const errors = plan.diagnostics.filter((item) => item.level === 'error');
       const running = run && ['queued', 'running', 'cancelling'].includes(run.status);
       const storyboardPending = proposal && proposal.status !== 'approved';
@@ -1559,6 +1613,7 @@ window.__ModuleLoader__.load({
             h('h1', { style: { marginTop: 8 } }, `${detail.episode.title}`),
             h('p', null, `${plan.summary.chapters} 章 · ${plan.summary.lines} 句 · ${plan.summary.shots} 镜 · 最近保存 ${ago(detail.episode.updatedAt)}`)),
           h('div', { className: 'rf-actions' },
+            props.openStudio ? h('button', { className: 'rf-button', type: 'button', onClick: props.openStudio }, '← 工作室') : null,
             running ? h(Chip, { tone: 'orange' }, `任务：${run.phase}`) : null,
             primary ? h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: running || busy, onClick: primary.action }, primary.label) : null,
             h(Chip, { tone: errors.length ? 'red' : allReady ? 'green' : 'blue' }, errors.length ? `${errors.length} 个问题` : allReady ? '可交付' : `下一步：${next.label}`),
@@ -1577,6 +1632,16 @@ window.__ModuleLoader__.load({
             h('button', { className: 'rf-button', type: 'button', onClick: () => setShowMeta((value) => !value) }, '设置'))),
         error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
         notice ? h('p', { className: 'rf-notice' }, notice) : null,
+        deliverable && props.StudioNext ? h(props.StudioNext, {
+          item: {
+            from: 'review-film', id: detail.episode.id, version: detail.episode.revision, type: 'video',
+            title: detail.episode.title, labels: { prepare: '准备多平台发布' },
+          },
+          label: '这版成片已验收',
+          description: '交给多平台自动发布创建本地草稿；冻结当前版本，不上传、不提交。',
+          openPacks: props.openPacks,
+          compact: true,
+        }) : null,
         showEnv ? h(EnvPanel, { api, onClose: () => setShowEnv(false) }) : null,
         showMeta ? h(MetaPanel, { detail, busy, onSave: (form) => save('Episode', form, 'patch'), onClose: () => setShowMeta(false) }) : null,
         !hasStoryboard && !storyboardPending
@@ -1617,9 +1682,11 @@ window.__ModuleLoader__.load({
       const api = useApi();
       const [state, setState] = React.useState({ loading: true, data: null, error: '' });
       const [source, setSource] = React.useState('');
+      const [picking, setPicking] = React.useState(false);
       const [run, setRun] = React.useState(null);
       const [report, setReport] = React.useState(null);
       const [error, setError] = React.useState('');
+      const directoryPicker = nativeDirectoryPicker();
 
       const load = React.useCallback(() => {
         setState((current) => ({ ...current, loading: true }));
@@ -1645,6 +1712,22 @@ window.__ModuleLoader__.load({
         }, 1500);
         return () => clearInterval(timer);
       }, [run, api, load]);
+
+      const chooseDirectory = async () => {
+        if (!directoryPicker) {
+          setError('当前是网页版，不能打开本机文件夹选择器；请在下方填写素材库目录的绝对路径。');
+          return;
+        }
+        setPicking(true); setError(''); setReport(null);
+        try {
+          const path = await directoryPicker();
+          if (path) setSource(String(path));
+        } catch (cause) {
+          setError(cause?.message || '打开文件夹选择器失败。');
+        } finally {
+          setPicking(false);
+        }
+      };
 
       const startImport = async () => {
         if (!source.trim()) return;
@@ -1679,16 +1762,35 @@ window.__ModuleLoader__.load({
         error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
         h('div', { className: 'rf-card' },
           h('h3', null, '导入现有素材库'),
-          h('p', { className: 'rf-muted' }, '填现有素材库目录的绝对路径（含 catalog.json、原件、关键帧）。导入会逐条校验 sha256，重复内容只保留一份。'),
-          h('div', { className: 'rf-actions' },
-            h('input', {
-              className: 'rf-input',
-              style: { flex: 1 },
-              value: source,
-              placeholder: '/Users/…/00-公共素材库',
-              onChange: (event) => setSource(event.target.value),
-            }),
-            h('button', { className: 'rf-button', type: 'button', 'data-primary': 'true', disabled: importing || !source.trim(), onClick: startImport }, importing ? '导入中…' : '开始导入')),
+          h('p', { className: 'rf-muted' }, '选一个已有素材库的文件夹（含 catalog.json、原件、关键帧）。导入会逐条校验 sha256，重复内容只保留一份。'),
+          h('div', { className: 'rf-picker' },
+            h('div', { className: 'rf-picker-body' },
+              h('b', null, source ? baseName(source) : '选择现有素材库目录'),
+              h('span', null, source || '你选中的路径会填在下方高级选项里，导入前仍可核对。')),
+            h('div', { className: 'rf-actions' },
+              directoryPicker ? h('button', {
+                className: 'rf-button', type: 'button', disabled: importing || picking,
+                onClick: () => void chooseDirectory(),
+              }, picking ? '正在打开…' : source ? '更换文件夹' : '选择文件夹') : null,
+              h('button', {
+                className: 'rf-button', type: 'button', 'data-primary': 'true',
+                disabled: importing || !source.trim(), onClick: startImport,
+              }, importing ? '导入中…' : '开始导入'))),
+          directoryPicker
+            ? h('details', { className: 'rf-advanced' },
+              h('summary', null, '高级：填写目录绝对路径'),
+              h('input', {
+                className: 'rf-input', value: source,
+                placeholder: '/Users/…/00-公共素材库',
+                onChange: (event) => setSource(event.target.value),
+              }))
+            : h(React.Fragment, null,
+              h('p', { className: 'rf-muted' }, '当前是网页版，不能打开本机文件夹选择器；请在下方填写素材库目录的绝对路径。'),
+              h('input', {
+                className: 'rf-input', value: source,
+                placeholder: '/Users/…/00-公共素材库',
+                onChange: (event) => setSource(event.target.value),
+              })),
           importing ? h('p', { className: 'rf-muted' }, `${run.phase} · ${JSON.stringify((run.progress || []).slice(-1)[0] || {})}`) : null,
           run && run.status === 'failed' ? h('p', { className: 'rf-error' }, run.error) : null,
           report && report.imported !== undefined

@@ -1779,7 +1779,7 @@ ${closed}
         h('iframe', { className: 'mr-report-frame', title: '测评报告', src: report.url }));
     }
 
-    function History({ renderConversation, focusSession }) {
+    function History({ renderConversation, focusSession, studioItem, StudioNext, openStudio, openPacks, onWorkItemChange }) {
       const [tick, setTick] = React.useState(0);
       const data = useAsync(() => api('tasks'), [tick]);
       const [query, setQuery] = React.useState('');
@@ -1794,6 +1794,26 @@ ${closed}
       const [compare, setCompare] = React.useState(false);
       const [notice, setNotice] = React.useState('');
       const all = data.value || [];
+      // A studio handoff opens this page with the task it just selected. The
+      // ref clears once applied, so refreshing the list does not reopen a card
+      // the user has since left.
+      const incomingTask = React.useRef(null);
+      const handledStudioItem = React.useRef(null);
+      React.useEffect(() => {
+        if (!studioItem) { handledStudioItem.current = null; return; }
+        if (handledStudioItem.current === studioItem) return;
+        handledStudioItem.current = studioItem;
+        incomingTask.current = studioItem;
+      }, [studioItem]);
+      React.useEffect(() => {
+        if (!incomingTask.current || data.busy) return;
+        const tasks = data.value || [];
+        if (!tasks.length) return;
+        const id = incomingTask.current;
+        incomingTask.current = null;
+        if (tasks.some(task => task.id === id)) { setSelectedId(id); setNotice(''); }
+        else setNotice('没有找到这条历史测评，可能已被删除或不在当前工作区。');
+      }, [data.value, data.busy]);
       const questions = [...new Map(all.filter(task => task.question?.id).map(task => [task.question.id, task.question.title])).entries()]
         .map(([id, title]) => ({ id, title }));
       const since = range === 'all' ? 0 : Date.now() - (range === '7' ? 7 : 30) * 86400000;
@@ -1808,6 +1828,19 @@ ${closed}
         (!since || new Date(task.createdAt).getTime() >= since) &&
         (!query.trim() || [task.question?.title, ...runModels(task)].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
         .sort(sorters[sort] || sorters.newest);
+      // The side assistant follows the task the user actually selected, not the
+      // bare handoff id the shell was opened with. Only a title from the task is
+      // reported: an internal id is never used as a label.
+      const selectedTask = selectedId && filtered.some(task => task.id === selectedId)
+        ? all.find(task => task.id === selectedId) || null : null;
+      const selectedTaskTitle = selectedTask?.question?.title || '';
+      const selectedTaskStatus = selectedTask ? statusText(selectedTask.status) : '';
+      React.useEffect(() => {
+        if (typeof onWorkItemChange !== 'function' || data.busy) return;
+        onWorkItemChange(selectedTask
+          ? { id: selectedTask.id, title: selectedTaskTitle, status: selectedTaskStatus }
+          : null);
+      }, [onWorkItemChange, data.busy, selectedTask?.id, selectedTaskTitle, selectedTaskStatus]);
       /**
        * Which settled tasks the next report covers.
        *
@@ -2057,6 +2090,16 @@ ${closed}
             noticeLine,
             detail.artifactsUnavailable ? h('p', { className: 'mr-notice' }, '该任务创建于独立工作目录引入之前，产物无法归属到具体模型；对话仍可回看。') : null,
             h(Notice, { error: detailError }),
+            settledTask(detail) && StudioNext ? h(StudioNext, {
+              item: {
+                from: 'model-review', id: detail.id, version: detail.updatedAt, type: 'experiment',
+                title: detail.question?.title || '这次测评', labels: { produce: '用本次结果制片' },
+              },
+              label: '用这次测评继续',
+              description: '交给测评制片创建一条本地项目；不会上传，也不会提交发布。',
+              openPacks,
+              compact: true,
+            }) : null,
             h(RunSummaryBar, { task: detail, onCompare: () => setCompare(true) }),
             h('p', { className: 'mr-muted' }, '点任意一张卡片即在其中继续对话；官方右侧栏（产物、文件、终端等）跟随你正在操作的那张卡片。'),
             h(RunGrid, { task: detail, renderConversation, focusSession, autoFocusRunId }))),
@@ -2064,7 +2107,9 @@ ${closed}
       return h(Frame, { tone: 'cyan', kicker: '测评档案 · 模型博主测评', title: '历史任务',
         subtitle: '回看每次测评的模型、耗时与各自产出，或勾选任务生成事实报告',
         rootRef: pageRef,
-        actions: h('button', { className: 'mr-button', onClick: () => { setTick(value => value + 1); setDetailTick(value => value + 1); } }, '刷新') },
+        actions: h(React.Fragment, null,
+          openStudio ? h('button', { className: 'mr-button', onClick: openStudio }, '← 工作室') : null,
+          h('button', { className: 'mr-button', onClick: () => { setTick(value => value + 1); setDetailTick(value => value + 1); } }, '刷新')) },
         currentId && detail?.id === currentId ? detailPanel : h(React.Fragment, null, statBar, listPanel, noticeLine),
         reportView ? h(ReportOverlay, { report: reportView, onClose: closeReportView }) : null);
     }

@@ -1,6 +1,9 @@
 import { Studio } from './studio.mjs'
+import { suggest } from './studio-assistant.mjs'
 import { LWB_RUNTIME as studioRuntime } from './runtime-config.mjs'
 import { randomUUID } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { packCredentialRef } from './pack-workspaces.mjs'
 import { PackTaskScope } from './pack-task-scope.mjs'
@@ -235,6 +238,10 @@ export class LwbPackServices {
           return { state: 'unknown', detail: `无法确认 LWB 登录状态：${error?.message || '服务不可用'}` }
         }
       },
+      // No pack is required to plan: a configured scene model runs in the
+      // host's own restricted Session. Cost confirmation and authorization
+      // still run in `Studio.suggest` before this callback is reached.
+      planner: (ctx, request, choices, profile, preferences) => this.studioSuggest(ctx, request, choices, profile, preferences),
     })
     this.sessionPolicies = new WeakMap(); this.packPresets = new Map()
     /**
@@ -551,6 +558,76 @@ export class LwbPackServices {
       if (options.policy) this.installSessionPolicy(handle.agent, selection, this.sessionPolicy(options.policy))
       return await operation(handle.agent)
     } finally { await handle.dispose() }
+  }
+
+  /**
+   * Plan with the scene model when no capability pack is loaded.
+   *
+   * The studio used to require a pack's planner even though it already owns a
+   * scene route and a cost confirmation. This runs the same prompt through the
+   * host's restricted preset instead: no tools, no workspace reads, no upload.
+   * `Studio.suggest` still claims the single-use authorization first, so this
+   * is never reached without the existing confirmation.
+   * @param ctx - host context for the Session event listener.
+   * @param request - prompt and scope already bound by the cost plan.
+   * @param choices - host-provided candidates; the model may only pick one.
+   * @param profile - studio profile values.
+   * @param preferences - layered preferences resolved for this request.
+   */
+  async studioSuggest(ctx, request, choices, profile, preferences) {
+    return suggest(ctx, {
+      signal: new AbortController().signal,
+      withAgent: (operation, signal, options) => this.withStudioAgent(operation, signal, options),
+    }, request, choices, profile, preferences)
+  }
+
+  /**
+   * Run one operation on a restricted scene Session owned by the studio.
+   *
+   * Mirrors `withAgent`'s composition (restricted preset, scene default route,
+   * session policy, final dispose) without pretending a pack is mounted. The
+   * Session lives in its own directory under the product data root and is never
+   * registered as a pack session. A missing model is reported as a settings
+   * problem before any Session is created.
+   * @param operation - receives the restricted Agent.
+   * @param signal - cancellation for the planning call.
+   * @param options - optional `policy` in the shape `withAgent` accepts.
+   */
+  async withStudioAgent(operation, signal, options = {}) {
+    signal = signal ?? new AbortController().signal
+    signal.throwIfAborted()
+    const selection = this.defaultSelection()
+    if (!selection) throw new Error('尚未选择场景任务模型，请在“设置 → 场景任务默认模型”中完成配置。')
+    let presetId
+    try {
+      presetId = await this.restrictedPreset()
+    } catch (error) {
+      // A broken preset registry is not a pack problem; say where to fix it.
+      throw new Error(`无法创建 AI 策划会话：${error?.message || '会话预设不可用'}。请检查 DSH 会话设置后重试。`)
+    }
+    const preset = await this.ctx.agentPresets.resolve(presetId)
+    const cwd = await this.studioAssistantDirectory()
+    const sessionId = `lwb-studio-${randomUUID()}`
+    const handle = await this.ctx.agents.create({
+      sessionId, meta: { cwd, agentPreset: preset.id },
+      agentOptions: selection, signal,
+      setup: async (agentCtx) => {
+        await this.ctx.agentPresets.mount(agentCtx, preset.id)
+      },
+    })
+    try {
+      signal.throwIfAborted()
+      this.ctx.permissionPresets.set(handle.agent.session, 'workspace-write')
+      if (options.policy) this.installSessionPolicy(handle.agent, selection, this.sessionPolicy(options.policy))
+      return await operation(handle.agent)
+    } finally { await handle.dispose() }
+  }
+
+  /** The isolated directory a studio-only planning Session runs in. */
+  async studioAssistantDirectory() {
+    const directory = join(studioRuntime.productHome, 'studio', 'assistant')
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    return directory
   }
 
   /**

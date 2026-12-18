@@ -16,9 +16,23 @@ import {
   validateNewPlan, safeHandoffActions, recoverPlanState, currentStep, addPlanEvent,
   requirementLabel, isSafeHandoffAction, TERMINAL_STEP_STATUSES,
 } from './studio-plans.mjs'
+import {
+  CREATOR_MAX, LIBRARY_IMPORT_MAX, normalizeCreators, normalizeActiveCreatorId,
+  makeCreator, updateCreator, normalizeLibrary, prepareHistorySources, analyzeHistory,
+  composeCreatorStyle, mergeCreatorSuggestions, LIBRARY_SUGGESTION_MAX,
+} from './studio-library.mjs'
 
 function clean(value, size = 160) {
   return typeof value === 'string' ? value.trim().slice(0, size) : ''
+}
+
+/**
+ * A studio record with a non-empty manuscript body is a script, not an idea.
+ * Keeping this in one place stops planning, plan validation and handoff from
+ * disagreeing about the same stored row.
+ */
+function workType(row) {
+  return typeof row?.scriptText === 'string' && row.scriptText.trim() ? 'script' : 'idea'
 }
 
 function iso(ms) {
@@ -46,6 +60,14 @@ export class Studio {
     this.routeProvider = typeof options.route === 'function'
       ? options.route
       : async () => ({ provider: null, model: null, state: 'unselected', reason: '尚未接入模型路由信息。' })
+    /*
+     * AI planning used to require at least one loaded capability pack. The
+     * studio has its own scene model and a restricted, tool-less Session, so a
+     * host can supply that route here and the entry works before any pack is
+     * loaded. The callback owns the Session lifecycle; the studio still owns
+     * the cost confirmation that runs before it.
+     */
+    this.hostPlanner = typeof options.planner === 'function' ? options.planner : null
     this.loginCheck = typeof options.login === 'function'
       ? options.login
       : async () => ({ state: 'unknown', detail: '尚未接入 LWB 登录检查。' })
@@ -74,14 +96,19 @@ export class Studio {
       if (e.code !== 'ENOENT') throw e
       state = { schema: 1, revision: 0, briefs: [], profile: {}, links: [] }
     }
-    // Older studio files have no pending log / preferences / cost / plans; keep
-    // the shape stable without rewriting until the next real change.
+    // Older studio files have no pending log / preferences / cost / plans /
+    // creator accounts / history learning; keep the shape stable without
+    // rewriting until the next real change.
+    const creators = normalizeCreators(state.creators)
     return {
       ...state,
       pendingHandoffs: Array.isArray(state.pendingHandoffs) ? state.pendingHandoffs : [],
       preferences: normalizePreferences(state.preferences),
       cost: normalizeCostState(state.cost),
       plans: Array.isArray(state.plans) ? state.plans : [],
+      creators,
+      activeCreatorId: normalizeActiveCreatorId(state.activeCreatorId, creators),
+      library: normalizeLibrary(state.library, creators),
     }
   }
 
@@ -153,7 +180,12 @@ export class Studio {
 
   async suggest(ctx, input = {}) {
     const provider = [...this.providers.values()].find(item => item.provider.planner)
-    if (!provider) throw new Error('请先加载口播创作或测评制片以使用 AI 策划。')
+    // A loaded planner keeps its own workspace, tools and model route. With no
+    // pack loaded, the host's tool-less scene Session is the whole composition
+    // - so a configured scene model can still plan locally.
+    if (!provider && !this.hostPlanner) {
+      throw new Error('请先加载口播创作或测评制片，或在“设置 → 场景任务默认模型”中完成配置后使用 AI 策划。')
+    }
     await this.ensureRecovered()
 
     // Claim the single-use authorization before reading the prompt payload or
@@ -167,17 +199,24 @@ export class Studio {
     try {
       const state = await this.overview()
       const records = [
-        ...state.briefs.filter(row => !row.archived).map(row => ({ ...row, type: 'idea', from: 'studio' })),
+        ...state.briefs.filter(row => !row.archived).map(row => ({ ...row, type: workType(row), from: 'studio' })),
         ...state.sources.flatMap(source => source.rows.map(row => ({ ...row, from: source.id }))),
       ].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
       const choices = claim.includeTitles ? records.slice(0, 12).flatMap(row =>
         state.sources.flatMap(target => target.actions.filter(action => action.accepts.includes(row.type)).map(action =>
           ({ title: row.title, status: row.status, id: row.id, version: row.version, from: row.from,
+            // An imported manuscript must pass the editor's explicit “已定稿”
+            // step. The client turns this candidate into that editor instead
+            // of a direct handoff.
+            requiresFinalization: row.from === 'studio' && row.type === 'script',
             to: target.id, action: action.key, label: action.label })))) : []
-      result = await provider.request(() => suggest(ctx, provider.scope, {
+      const request = {
         prompt: claim.prompt, includeTitles: claim.includeTitles, series: claim.context.series,
         platform: claim.context.platform, once: claim.context.once,
-      }, choices, state.profile, claim.resolved))
+      }
+      result = provider
+        ? await provider.request(() => suggest(ctx, provider.scope, request, choices, state.profile, claim.resolved))
+        : await this.hostPlanner(ctx, request, choices, state.profile, claim.resolved)
     } catch (error) {
       // A failed model call does not consume the single-use authorization and
       // records no spend. The same confirmation may be retried until it expires.
@@ -399,7 +438,10 @@ export class Studio {
         const row = state.briefs.find(item => item.id === input.id && !item.archived)
         if (!row) throw new Error(`步骤「${step.title}」的来源内容不存在或已归档。`)
         if (row.version !== input.version) throw new Error(`步骤「${step.title}」的来源版本已变更，请重新选择。`)
-        if (!action.accepts.includes('idea')) throw new Error(`步骤「${step.title}」的目标动作不接受灵感型内容。`)
+        const type = workType(row)
+        if (!action.accepts.includes(type)) {
+          throw new Error(`步骤「${step.title}」的目标动作不接受${type === 'script' ? '稿件' : '灵感'}型内容。`)
+        }
       } else {
         const source = this.providers.get(input.from)
         if (!source?.provider?.export) throw new Error(`步骤「${step.title}」的来源能力未加载，无法导出内容。`)
@@ -423,6 +465,12 @@ export class Studio {
       const target = this.providers.get(input.to)
       const action = target?.provider?.actions?.[input.action]
       if (!action || action.handoffIdempotent !== true) throw new Error('目标能力未加载或交接动作不支持幂等重试，已停止。')
+      // A manuscript body is never sent out by the background runner. Even if
+      // a state file was edited by hand, the body needs an explicit manual
+      // confirmation before it can leave the studio.
+      if (Array.isArray(action.accepts) && action.accepts.includes('script')) {
+        throw new Error('稿件正文不能由后台计划自动外发；请手动确认后进入配音。')
+      }
       const { result, replayed } = await this.#handoff(state, {
         from: input.from, id: input.id, version: input.version, to: input.to, action: input.action,
         instruction: input.instruction || '',
@@ -672,10 +720,33 @@ export class Studio {
       // handoff already carries, so the target pack needs no knowledge of the
       // studio's preference store.
       const merged = resolveStudioPreferences(state, { series: row.series || '' })
+      // The account a work was created under supplies the writing identity.
+      // Older works without a creatorId are never silently attributed to
+      // whichever account happens to be active now.
+      const creator = row.creatorId ? state.creators.find(item => item.id === row.creatorId) : null
+      // Account-level values are the general layer for this work. An explicit
+      // series/platform/one-off preference is more specific, so it must win;
+      // the account only fills fields that layer does not set.
       const profile = { ...state.profile }
-      if (merged.values.audience) profile.audience = merged.values.audience
-      if (merged.values.style) profile.style = merged.values.style
-      return { ...row, type: 'idea', profile }
+      if (creator) {
+        if (creator.name) profile.name = creator.name
+        if (creator.audience) profile.audience = creator.audience
+        if (creator.style) profile.style = creator.style
+      }
+      for (const key of ['audience', 'style']) {
+        const layer = merged.sources[key]?.layer
+        if (merged.values[key] && layer && layer !== 'general') profile[key] = merged.values[key]
+      }
+      const type = workType(row)
+      return {
+        ...row, type, profile,
+        ...(creator ? {
+          creator: {
+            id: creator.id, name: creator.name, audience: creator.audience, style: creator.style,
+            channels: creator.channels.map(channel => ({ platform: channel.platform, expected: channel.expected })),
+          },
+        } : {}),
+      }
     }
     const artifact = await read()
     if (!artifact || artifact.version !== input.version || !action.accepts.includes(artifact.type)) {
@@ -720,6 +791,126 @@ export class Studio {
     return { result, replayed: false }
   }
 
+  /**
+   * Creator accounts and history learning are local-only. The browser sends
+   * text from files the user explicitly picked; this method never reads a
+   * path and never persists the original text.
+   */
+  #applyCreatorLibrary(state, op, input, now) {
+    const creatorIndex = id => state.creators.findIndex(item => item.id === clean(id, 60))
+    const suggestionOf = id => state.library.suggestions.find(item => item.id === clean(id, 60))
+    if (op === 'creator-create') {
+      if (state.creators.length >= CREATOR_MAX) throw new Error(`最多保留 ${CREATOR_MAX} 个创作账号，请先删除不用的账号。`)
+      const creator = makeCreator(input, now)
+      state.creators.push(creator)
+      state.activeCreatorId = creator.id
+      return { creator, activeCreatorId: creator.id }
+    }
+    if (op === 'creator-update') {
+      const index = creatorIndex(input.id)
+      if (index === -1) throw new Error('找不到这个创作账号。')
+      const creator = updateCreator(state.creators[index], input, now)
+      state.creators[index] = creator
+      return { creator }
+    }
+    if (op === 'creator-switch') {
+      const id = clean(input.id, 60)
+      if (id && creatorIndex(id) === -1) throw new Error('找不到这个创作账号。')
+      state.activeCreatorId = id
+      return { activeCreatorId: id }
+    }
+    if (op === 'creator-remove') {
+      const index = creatorIndex(input.id)
+      if (index === -1) throw new Error('找不到这个创作账号。')
+      const [creator] = state.creators.splice(index, 1)
+      if (state.activeCreatorId === creator.id) state.activeCreatorId = ''
+      state.library.suggestions = state.library.suggestions.filter(item => item.creatorId !== creator.id)
+      state.library.imports = state.library.imports.filter(item => item.creatorId !== creator.id)
+      state.library.updatedAt = now
+      return { removed: true, id: creator.id, activeCreatorId: state.activeCreatorId }
+    }
+    if (op === 'library-ingest') {
+      const requested = clean(input.creatorId, 60)
+      if (requested && requested !== state.activeCreatorId) throw new Error('请先切换到该创作账号，再学习历史稿。')
+      const creatorId = requested || state.activeCreatorId
+      if (!creatorId) throw new Error('请先创建或选择一个创作账号，再学习历史稿。')
+      const creator = state.creators.find(item => item.id === creatorId)
+      if (!creator) throw new Error('找不到这个创作账号。')
+      const prepared = prepareHistorySources(input.sources)
+      const analysis = analyzeHistory(prepared.sources, { now })
+      const generated = analysis.suggestions.slice(0, LIBRARY_SUGGESTION_MAX)
+      state.library.suggestions = mergeCreatorSuggestions(state.library.suggestions, creatorId, generated, now)
+      const record = {
+        id: randomUUID(), creatorId, at: now,
+        accepted: prepared.sources.length, skipped: prepared.skipped.length,
+        chars: prepared.chars, suggestions: generated.length,
+      }
+      state.library.imports.unshift(record)
+      state.library.imports = state.library.imports.slice(0, LIBRARY_IMPORT_MAX)
+      state.library.updatedAt = now
+      return {
+        ingested: true, creatorId, accepted: record.accepted, skipped: record.skipped,
+        skippedReasons: prepared.skipped, chars: record.chars,
+        suggestions: generated.length, metrics: analysis.metrics, import: record,
+        note: '只在本机归纳；原文没有保存，也没有上传或执行 Skill。建议需要你逐条采纳后才会成为账号风格。',
+      }
+    }
+    if (op === 'library-adopt') {
+      const item = suggestionOf(input.id)
+      if (!item) throw new Error('找不到这条历史习惯建议。')
+      if (item.status === 'adopted') throw new Error('这条建议已经采纳。')
+      if (item.status === 'ignored') throw new Error('这条建议已被忽略；如需采纳，请先删除后重新提取。')
+      const creator = state.creators.find(row => row.id === item.creatorId)
+      if (!creator) throw new Error('该建议所属的创作账号已被删除。')
+      if (state.activeCreatorId !== creator.id) throw new Error('请先切换到这条建议所属的创作账号，再采纳。')
+      const appliedStyle = composeCreatorStyle(creator.style, item)
+      if (appliedStyle === creator.style) throw new Error('账号风格已达 500 字上限，请先精简现有风格后再采纳。')
+      item.previousStyle = creator.style
+      item.appliedStyle = appliedStyle
+      creator.style = item.appliedStyle
+      creator.updatedAt = now
+      item.status = 'adopted'
+      item.adoptedAt = now
+      item.updatedAt = now
+      return { adopted: true, suggestion: item, creator }
+    }
+    if (op === 'library-undo') {
+      const item = suggestionOf(input.id)
+      if (!item) throw new Error('找不到这条历史习惯建议。')
+      if (item.status !== 'adopted') throw new Error('这条建议尚未采纳，无需撤销。')
+      const creator = state.creators.find(row => row.id === item.creatorId)
+      if (!creator) throw new Error('该建议所属的创作账号已被删除。')
+      if (creator.style !== item.appliedStyle) {
+        throw new Error('当前账号风格已在采纳后手动修改；为避免覆盖你的编辑，请直接编辑账号风格。')
+      }
+      creator.style = item.previousStyle || ''
+      creator.updatedAt = now
+      item.status = 'suggested'
+      item.updatedAt = now
+      delete item.previousStyle
+      delete item.appliedStyle
+      delete item.adoptedAt
+      return { undone: true, suggestion: item, creator }
+    }
+    if (op === 'library-ignore') {
+      const item = suggestionOf(input.id)
+      if (!item) throw new Error('找不到这条历史习惯建议。')
+      if (item.status === 'adopted') throw new Error('已采纳的建议请先撤销，再忽略。')
+      item.status = 'ignored'
+      item.updatedAt = now
+      return { ignored: true, suggestion: item }
+    }
+    if (op === 'library-delete') {
+      const index = state.library.suggestions.findIndex(item => item.id === clean(input.id, 60))
+      if (index === -1) throw new Error('找不到这条历史习惯建议。')
+      if (state.library.suggestions[index].status === 'adopted') throw new Error('已采纳的建议请先撤销，再删除；否则账号风格会保留无法撤销的文字。')
+      const [removed] = state.library.suggestions.splice(index, 1)
+      state.library.updatedAt = now
+      return { deleted: true, id: removed.id }
+    }
+    throw new Error('未知的创作账号或历史稿操作。')
+  }
+
   async change(input) {
     return this.queue.run('studio', async () => {
       const state = await this.read()
@@ -733,7 +924,9 @@ export class Studio {
       if (input?.revision !== state.revision) throw new Error('工作室有新内容，请刷新后重试。')
       const { op } = input
       let result
-      if (op === 'profile') {
+      if (typeof op === 'string' && (op.startsWith('creator-') || op.startsWith('library-'))) {
+        result = this.#applyCreatorLibrary(state, op, input, now)
+      } else if (op === 'profile') {
         state.profile = { name: clean(input.name, 60), audience: clean(input.audience, 300), style: clean(input.style, 500) }
       } else if (op === 'brief') {
         const title = clean(input.title)
@@ -741,15 +934,65 @@ export class Studio {
         const current = input.id && state.briefs.find(row => row.id === input.id)
         if (input.id && !current) throw new Error('找不到这条内容。')
         const row = { title, day: clean(input.day, 10), series: clean(input.series, 80), note: clean(input.note, 4000), updatedAt: now }
-        if (current) Object.assign(current, row, { version: current.version + 1 })
-        else state.briefs.unshift({ ...row, id: randomUUID(), version: 1 })
+        let brief
+        if (current) {
+          // Editing keeps the original creator binding; it must not rewrite
+          // who an old work belongs to.
+          Object.assign(current, row, { version: current.version + 1 })
+          brief = current
+        } else {
+          const requested = clean(input.creatorId, 60)
+          // An explicit account must exist. Falling back to whichever account
+          // happens to be active would silently move the work across accounts.
+          if (requested && !state.creators.some(creator => creator.id === requested)) {
+            throw new Error('找不到这个创作账号。')
+          }
+          const creatorId = requested || state.activeCreatorId
+          brief = { ...row, id: randomUUID(), version: 1, ...(creatorId ? { creatorId } : {}) }
+          state.briefs.unshift(brief)
+        }
+        // Return the stable id/version even for a fresh brief. The browser must
+        // bind its guidance card to this record, not to a same-titled work.
+        result = { saved: true, brief, revision: state.revision + 1 }
+      } else if (op === 'script-import') {
+        // An imported manuscript is authored elsewhere. Keep it as one local
+        // work record so it can be reopened and edited without a pack, and do
+        // not run it through the 160/4000-character idea fields: truncating a
+        // manuscript would silently change what the creator wrote.
+        const title = clean(input.title)
+        if (!title) throw new Error('先写作品标题。')
+        if (typeof input.scriptText !== 'string' || !input.scriptText.trim()) throw new Error('先粘贴或导入稿件全文。')
+        if (input.scriptText.length > 30000) throw new Error(`稿件全文 ${input.scriptText.length} 字，超过 30000 字上限；未保存，也不会截断。`)
+        const current = input.id && state.briefs.find(row => row.id === input.id)
+        if (input.id && !current) throw new Error('找不到这篇作品稿。')
+        // Editing keeps the creator this work was imported under; only a new
+        // manuscript uses an explicitly chosen account, or the active one.
+        const requested = clean(input.creatorId, 60)
+        if (!current && requested && !state.creators.some(creator => creator.id === requested)) {
+          throw new Error('找不到这个创作账号。')
+        }
+        const creatorId = current ? current.creatorId : requested || state.activeCreatorId
+        const row = {
+          title, scriptText: input.scriptText, updatedAt: now,
+          creatorId,
+        }
+        if (current) {
+          // Re-saving an unchanged manuscript must not bump its version: the
+          // handoff key contains the version, and a retry after a failed link
+          // write has to reuse the pending handoff instead of creating a
+          // second project.
+          if (current.title !== row.title || current.scriptText !== row.scriptText) {
+            Object.assign(current, row, { version: current.version + 1 })
+          }
+        } else state.briefs.unshift({ ...row, id: randomUUID(), version: 1 })
+        result = { brief: current ?? state.briefs[0], revision: state.revision + 1 }
       } else if (op === 'plan') {
         if (!Array.isArray(input.ideas) || !input.ideas.length || input.ideas.length > 7) throw new Error('请选择 1 至 7 条内容。')
         const ideas = input.ideas.map(item => {
           const title = clean(item.title)
           if (!title) throw new Error('内容标题不能为空。')
           return { id: randomUUID(), version: 1, title, series: clean(item.series, 80), note: clean(item.note, 4000),
-            day: clean(item.day, 10), updatedAt: now }
+            day: clean(item.day, 10), updatedAt: now, ...(state.activeCreatorId ? { creatorId: state.activeCreatorId } : {}) }
         })
         state.briefs.unshift(...ideas)
       } else if (op === 'archive') {
