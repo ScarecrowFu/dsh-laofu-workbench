@@ -1503,6 +1503,9 @@ export class SpokenVideoContentStore {
         stage: 'script',
         payload: { body: normalized.draft.script },
         idempotencyKey: `script-generation-${id}`,
+        // Keeps AI auto-saves distinguishable from a person's edit, so the
+        // manual-edit undo never offers to revert an unattended generation.
+        source: 'automation',
       })
     } catch (error) {
       await this.mutateScriptGeneration(workspace, generationsPath, id, (record) => {

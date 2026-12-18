@@ -717,6 +717,7 @@ window.__ModuleLoader__.load({
       .sv-sc-open:hover { background:var(--sv-accent-soft); }
       /* 稿件抽屉：承载「AI 稿件 → 编辑 → 润色 → 质检 → 确认」整条生命线，故加宽 */
       .sv-drawer-wide { width:min(860px,100vw); }
+      .sv-sc-drawer { container-type:inline-size; }
       .sv-sc-drawer-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; }
       .sv-sc-drawer-title { display:grid; min-width:0; gap:5px; }
       .sv-sc-drawer-titleline { display:flex; flex-wrap:wrap; width:100%; min-width:0; align-items:center; gap:8px; }
@@ -754,6 +755,16 @@ window.__ModuleLoader__.load({
       .sv-sc-editor-label span { color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); }
       .sv-sc-editor { display:grid; gap:10px; min-width:0; }
       .sv-sc-editor .sv-textarea { min-height:420px; overflow:hidden; resize:none; font-size:var(--lwb-text-lg,16px); line-height:1.9; }
+      .sv-sc-impact { display:grid; gap:8px; padding:11px 12px; border:1px solid var(--lwb-line); border-radius:8px; background:var(--lwb-page); }
+      .sv-sc-impact[data-changed="true"] { border-color:var(--sv-accent-line); background:var(--sv-accent-soft); }
+      .sv-sc-impact-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px; }
+      .sv-sc-impact-head strong { color:var(--lwb-ink); font-size:var(--lwb-text-base,14px); }
+      .sv-sc-impact-head span,.sv-sc-impact p { margin:0; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.55; }
+      .sv-sc-impact p strong { color:var(--lwb-ink); }
+      .sv-sc-diff { max-height:180px; overflow:auto; margin:0; padding:9px 10px; border:1px solid var(--lwb-line); border-radius:6px; background:var(--lwb-surface); color:var(--lwb-ink); font-size:var(--lwb-text-sm,13px); line-height:1.7; white-space:pre-wrap; word-break:break-word; }
+      .sv-sc-diff-del { color:var(--sv-err); background:var(--sv-err-soft); text-decoration:line-through; }
+      .sv-sc-diff-ins { color:var(--sv-ok); background:var(--sv-ok-soft); text-decoration:underline; }
+      .sv-sc-diff-meta { color:var(--lwb-muted); font-size:var(--lwb-text-xs,12px); }
       .sv-sc-ai-actions { display:grid; gap:14px; max-width:720px; }
       .sv-sc-ai-action { display:grid; gap:9px; padding:0 0 14px; border-bottom:1px solid var(--lwb-line); }
       .sv-sc-ai-action:last-child { padding-bottom:0; border-bottom:0; }
@@ -779,6 +790,14 @@ window.__ModuleLoader__.load({
       .sv-sc-ritual-info strong { color:var(--sv-ok); font-size:var(--lwb-text-base,14px); }
       .sv-sc-ritual-info span { color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); }
       .sv-sc-gate-note { margin:0; color:var(--lwb-muted); font-size:var(--lwb-text-sm,13px); line-height:1.55; }
+      .sv-sc-drawer-foot { flex-wrap:wrap; }
+      .sv-sc-foot-actions { display:flex; flex:none; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+      /* 按抽屉容器宽度收拢：状态/说明独占一行，操作组换行，避免窄屏被按钮挤成逐字竖排。 */
+      @container (max-width:600px) {
+        .sv-sc-drawer-foot > .sv-sc-ritual,
+        .sv-sc-drawer-foot > .sv-sc-gate-note { flex:1 1 100%; }
+        .sv-sc-drawer-foot > .sv-sc-foot-actions { flex:1 1 100%; justify-content:flex-start; }
+      }
       /* 稿件辅助信息不再替换正文，而是显示在独立弹窗中。 */
       .sv-sc-modal-backdrop { position:fixed; z-index:44; inset:0; display:grid; place-items:center; padding:24px; background:rgba(27,39,53,.32); }
       .sv-sc-modal { display:flex; flex-direction:column; width:min(720px,100%); max-height:min(780px,calc(100vh - 48px)); overflow:hidden; border:1px solid var(--lwb-line); border-radius:12px; background:var(--lwb-surface); box-shadow:0 18px 50px rgba(20,34,49,.22); }
@@ -1115,7 +1134,15 @@ window.__ModuleLoader__.load({
     }
     function useDetail(packId, projectId) {
       const [detail, setDetail] = React.useState(null); const [error, setError] = React.useState(null);
-      const reload = React.useCallback(async (id = projectId) => { if (!packId || !id) { setDetail(null); return null; } try { const next = await remote(packId, 'get', { projectId: id }); setDetail(next); setError(null); return next; } catch (cause) { setError(cause.message); return null; } }, [packId, projectId]);
+      const requestRef = React.useRef(0);
+      const reload = React.useCallback(async (id = projectId) => {
+        // Switching projects while a read is in flight must not let the older
+        // response overwrite the newly opened script.
+        const token = requestRef.current + 1; requestRef.current = token;
+        if (!packId || !id) { setDetail(null); return null; }
+        try { const next = await remote(packId, 'get', { projectId: id }); if (requestRef.current !== token) return null; setDetail(next); setError(null); return next; }
+        catch (cause) { if (requestRef.current !== token) return null; setError(cause.message); return null; }
+      }, [packId, projectId]);
       React.useEffect(() => { void reload(); }, [reload]); return { detail, error, reload };
     }
     function StageDots({ project }) {
@@ -2333,6 +2360,87 @@ window.__ModuleLoader__.load({
       return `${Math.floor(secs / 60)} 分 ${String(secs % 60).padStart(2, '0')} 秒`;
     }
     function charCount(text) { return Array.from(String(text || '').replace(/\s+/g, '')).length; }
+    // --- 写稿页保存前差异与影响：以下纯函数由 client-script-diff.test.mjs 直接加载 ---
+    const SCRIPT_DOWNSTREAM_STAGES = ['voiceover', 'subtitles', 'video', 'qc', 'packaging'];
+    function scriptSourceLabel(source) {
+      return source === 'manual-undo' ? '撤回恢复' : source === 'automation' ? 'AI 自动保存' : source === 'manual' ? '人工保存' : '来源未记录';
+    }
+    /** What an actual save changes: version numbers and the existing assets it invalidates. */
+    function scriptSaveImpact(detail, draftBody) {
+      const savedBody = stageData(detail, 'script')?.body || '';
+      const changed = Boolean(detail) && String(draftBody ?? '') !== savedBody;
+      return {
+        changed,
+        currentRevision: detail?.artifacts?.script?.revision ?? null,
+        nextRevision: changed ? (detail?.revision || 0) + 1 : detail?.revision ?? null,
+        downstream: changed ? SCRIPT_DOWNSTREAM_STAGES.filter((stage) => Boolean(detail?.artifacts?.[stage])) : [],
+        approvalLost: changed && Boolean(detail?.scriptApproval?.current),
+        currentSource: detail?.artifacts?.script?.source || null,
+      };
+    }
+    function pushDiffPart(parts, type, text) {
+      if (!text) return;
+      const last = parts[parts.length - 1];
+      if (last && last.type === type) last.text += text;
+      else parts.push({ type, text });
+    }
+    /**
+     * Character diff for the manuscript preview. Common prefix/suffix keeps the
+     * expensive part small; a rewrite that is still too large falls back to one
+     * removed block plus one added block rather than freezing the drawer.
+     */
+    function diffScriptText(before, after) {
+      const left = Array.from(String(before ?? ''));
+      const right = Array.from(String(after ?? ''));
+      let prefix = 0;
+      while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) prefix += 1;
+      let suffix = 0;
+      while (suffix < left.length - prefix && suffix < right.length - prefix && left[left.length - 1 - suffix] === right[right.length - 1 - suffix]) suffix += 1;
+      const leftMiddle = left.slice(prefix, left.length - suffix);
+      const rightMiddle = right.slice(prefix, right.length - suffix);
+      const parts = [];
+      pushDiffPart(parts, 'same', left.slice(0, prefix).join(''));
+      if (!leftMiddle.length) pushDiffPart(parts, 'ins', rightMiddle.join(''));
+      else if (!rightMiddle.length) pushDiffPart(parts, 'del', leftMiddle.join(''));
+      else if (leftMiddle.length * rightMiddle.length > 160000) {
+        pushDiffPart(parts, 'del', leftMiddle.join(''));
+        pushDiffPart(parts, 'ins', rightMiddle.join(''));
+      } else {
+        const rows = leftMiddle.length;
+        const columns = rightMiddle.length;
+        const width = columns + 1;
+        const table = new Uint32Array((rows + 1) * width);
+        for (let i = rows - 1; i >= 0; i -= 1) {
+          for (let j = columns - 1; j >= 0; j -= 1) {
+            table[i * width + j] = leftMiddle[i] === rightMiddle[j]
+              ? table[(i + 1) * width + j + 1] + 1
+              : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+          }
+        }
+        let i = 0;
+        let j = 0;
+        while (i < rows && j < columns) {
+          if (leftMiddle[i] === rightMiddle[j]) { pushDiffPart(parts, 'same', leftMiddle[i]); i += 1; j += 1; }
+          else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) { pushDiffPart(parts, 'del', leftMiddle[i]); i += 1; }
+          else { pushDiffPart(parts, 'ins', rightMiddle[j]); j += 1; }
+        }
+        if (i < rows) pushDiffPart(parts, 'del', leftMiddle.slice(i).join(''));
+        if (j < columns) pushDiffPart(parts, 'ins', rightMiddle.slice(j).join(''));
+      }
+      pushDiffPart(parts, 'same', left.slice(left.length - suffix).join(''));
+      return parts;
+    }
+    function diffStats(parts) {
+      return parts.reduce((stats, part) => {
+        if (part.type === 'del') stats.removed += Array.from(part.text).length;
+        else if (part.type === 'ins') stats.added += Array.from(part.text).length;
+        return stats;
+      }, { added: 0, removed: 0 });
+    }
+    function scriptDiffNode(parts) {
+      return h('div', { className: 'sv-sc-diff' }, parts.map((part, index) => h('span', { key: index, className: `sv-sc-diff-${part.type}` }, part.text)));
+    }
+    // --- 写稿页保存前差异与影响结束 ---
     function originalityLabel(risk) { return risk === 'high' ? '高' : risk === 'medium' ? '中' : '低'; }
 
     /**
@@ -2365,6 +2473,10 @@ window.__ModuleLoader__.load({
       const [moreFilter, setMoreFilter] = React.useState('all');
       const [moreQuery, setMoreQuery] = React.useState('');
       const [body, setBody] = React.useState('');
+      const [versionView, setVersionView] = React.useState(null);
+      const [undoBusy, setUndoBusy] = React.useState(false);
+      const loadedScriptRef = React.useRef({ id: null, saved: '' });
+      const compareTokenRef = React.useRef(0);
       const [report, setReport] = React.useState(null);
       const [reportBody, setReportBody] = React.useState('');
       const [reportBusy, setReportBusy] = React.useState(false);
@@ -2481,9 +2593,20 @@ window.__ModuleLoader__.load({
       const account = topicData?.account || null;
       const signalItems = stageData(detail, 'signals')?.items || [];
       const savedScript = stageData(detail, 'script')?.body || '';
-      const approved = Boolean(savedScript.trim());
+      const hasSavedScript = Boolean(savedScript.trim());
+      const approvalCurrent = Boolean(detail?.scriptApproval?.current);
       const dirty = Boolean(detail) && body !== savedScript;
-      React.useEffect(() => { setBody(stageData(detail, 'script')?.body || ''); setReport(null); setReportBody(''); }, [detail?.id, detail?.revision]);
+      React.useEffect(() => {
+        const projectId = detail?.id || null;
+        const saved = stageData(detail, 'script')?.body || '';
+        const loaded = loadedScriptRef.current;
+        // Same project + local edits that differ from what was loaded: keep them.
+        // A project switch, a clean editor, or a save we just made may sync.
+        setBody((current) => loaded.id === projectId && current !== loaded.saved ? current : saved);
+        loadedScriptRef.current = { id: projectId, saved };
+        compareTokenRef.current += 1;
+        setVersionView(null); setReport(null); setReportBody('');
+      }, [detail?.id, detail?.revision]);
 
       const projectRecords = openProject ? history.filter((item) => item.projectId === openProject) : [];
       const activeRunningRecord = history.find((item) => item.status === 'running') || null;
@@ -2518,6 +2641,7 @@ window.__ModuleLoader__.load({
       const selectTarget = (topic) => patchForm((current) => ({ ...current, targetId: topic.projectId, takeaway: topic.takeaway || '' }));
       const resetDrawer = () => { setOpenProject(null); setDrawerMode('read'); setScriptModal(null); };
       const openDraft = (projectId) => {
+        if (saving || undoBusy) return;
         const open = () => { setOpenProject(projectId); setOpenMore(false); setDrawerMode('edit'); setScriptModal(null); };
         if (dirty && projectId !== openProject) {
           ask({ title: '放弃未保存的修改？', danger: true, confirm: '放弃修改', copy: '切换稿件后会丢失当前未保存的修改。', onConfirm: open });
@@ -2526,6 +2650,7 @@ window.__ModuleLoader__.load({
         open();
       };
       const closeDraft = () => {
+        if (saving || undoBusy) return;
         if (!dirty) { resetDrawer(); return; }
         ask({
           title: '放弃未保存的修改？', danger: true, confirm: '放弃修改',
@@ -2583,21 +2708,104 @@ window.__ModuleLoader__.load({
         }
         catch (cause) { setError(cause.message); } finally { setReportBusy(false); }
       };
-      const approve = () => ask({
-        title: dirty ? '保存并进入配音' : '进入配音', confirm: dirty ? '保存并进入' : '进入配音',
-        copy: dirty ? `保存「${detail.title}」当前修改并进入配音？` : `选择「${detail.title}」进入配音模块？`,
-        onConfirm: async () => {
-          setBusy(true);
-          try {
-            const saved = dirty ? await commit(detail, 'script', { body }) : { project: detail };
-            if (!saved) return;
-            await refresh(); await reload(); await loadTopics(); setError(null);
-            // The next page owns its selected-project state, so carry the approved project across navigation.
-            audioCaptionsHandoff = saved.project.id;
-            openPackMenu?.('audio-captions');
-          } catch (cause) { setError(cause.message); } finally { setBusy(false); }
-        },
-      });
+      const approveRevision = async (scriptRevision) => {
+        if (!Number.isSafeInteger(scriptRevision)) throw new Error('当前稿件版本不可用，请刷新后重试。');
+        // The confirmation is bound to the exact version the person is looking
+        // at; if another save landed first the store rejects it instead of
+        // silently confirming different text.
+        await remote(packId, 'approveScript', { projectId: detail.id, expectedScriptRevision: scriptRevision });
+      };
+      const approve = () => {
+        const impact = scriptSaveImpact(detail, body);
+        const affected = impact.downstream.map((stage) => LABEL[stage]).join('、');
+        const scriptRevision = detail?.artifacts?.script?.revision;
+        return ask({
+          title: impact.changed ? '保存并进入配音' : '进入配音', confirm: impact.changed ? '保存并进入' : '进入配音',
+          copy: impact.changed
+            ? `保存「${detail.title}」当前修改并进入配音？保存后会确认这一版稿件并打开配音页；不会调用配音服务生成音频，也不会自动重做配音、字幕或视频。${affected ? `${affected}的已有产物会失效并需要重做。` : '当前没有已有下游产物会失效。'}`
+            : `进入配音模块？会确认当前稿件${Number.isSafeInteger(scriptRevision) ? ` v${scriptRevision}` : ''}并打开配音页；不会调用配音服务生成音频，也不会新建稿件版本或作废已有下游产物。`,
+          onConfirm: async () => {
+            setBusy(true);
+            try {
+              const saved = dirty ? await commit(detail, 'script', { body }) : { project: detail, artifact: detail?.artifacts?.script };
+              if (!saved) return;
+              await approveRevision(saved.artifact?.revision ?? detail?.artifacts?.script?.revision);
+              await refresh(); await reload(); await loadTopics(); setError(null);
+              // The next page owns its selected-project state, so carry the approved project across navigation.
+              audioCaptionsHandoff = detail.id;
+              openPackMenu?.('audio-captions');
+            } catch (cause) { setError(cause.message); } finally { setBusy(false); }
+          },
+        });
+      };
+      // Re-confirm the version already saved without leaving the drawer. This is
+      // the path the read view needs after a manual save or undo invalidated
+      // the previous confirmation.
+      const confirmCurrentScript = async () => {
+        const scriptRevision = detail?.artifacts?.script?.revision;
+        if (!detail || !Number.isSafeInteger(scriptRevision) || busy || saving || undoBusy) return;
+        setBusy(true);
+        try {
+          await approveRevision(scriptRevision);
+          await refresh(); await reload(); await loadTopics(); setError(null);
+        } catch (cause) { setError(cause.message); } finally { setBusy(false); }
+      };
+      // Save without leaving the drawer: the read view then offers "compare with
+      // previous" and "undo this manual edit" against the frozen snapshots.
+      const saveOnly = async () => {
+        if (!detail || saving || busy || projectBusy) return;
+        if (!dirty) { setDrawerMode('read'); return; }
+        setBusy(true);
+        try {
+          const saved = await commit(detail, 'script', { body });
+          if (!saved) return;
+          await loadTopics(); setError(null);
+          setDrawerMode('read'); setScriptModal(null); setReport(null); scrollDrawerTop();
+        } catch (cause) { setError(cause.message); } finally { setBusy(false); }
+      };
+      const openCompare = async () => {
+        if (!detail?.scriptPrevious) return;
+        const token = compareTokenRef.current + 1;
+        compareTokenRef.current = token;
+        setScriptModal('compare');
+        setVersionView({ loading: true, revision: detail.scriptPrevious.revision });
+        try {
+          const version = await remote(packId, 'readScriptVersion', { projectId: detail.id, revision: detail.scriptPrevious.revision });
+          if (compareTokenRef.current !== token) return;
+          setVersionView({ ...version, loading: false });
+        } catch (cause) {
+          if (compareTokenRef.current !== token) return;
+          setVersionView({ loading: false, revision: detail.scriptPrevious.revision, error: cause.message });
+        }
+      };
+      const undoLastManual = () => {
+        if (!detail?.artifacts?.script || !detail.scriptPrevious || saving || undoBusy) return;
+        // A one-click undo must never overwrite text that exists only in the
+        // editor. Save or cancel the local edit first.
+        if (dirty) { setError('当前编辑尚未保存，请先保存或取消编辑，再撤回上一处手改。'); return; }
+        const downstream = SCRIPT_DOWNSTREAM_STAGES.filter((stage) => Boolean(detail.artifacts[stage]));
+        const affected = downstream.map((stage) => LABEL[stage]).join('、');
+        ask({
+          title: '撤回上一处手改', confirm: '撤回手改', danger: downstream.length > 0,
+          copy: `将把稿件恢复到版本 ${detail.scriptPrevious.revision}（当前版本 ${detail.artifacts.script.revision}）。${affected ? `已有${affected}会失效并需要重做。` : '当前没有已有下游产物会失效。'}${detail.scriptApproval?.current ? '当前稿件确认也会失效。' : ''}撤回只写回稿件历史，不会自动发起配音、字幕、视频生成或任何付费任务。`,
+          onConfirm: async () => {
+            setUndoBusy(true);
+            try {
+              await remote(packId, 'undoScript', {
+                projectId: detail.id, expectedRevision: detail.revision,
+                expectedScriptRevision: detail.artifacts.script.revision,
+                previousRevision: detail.scriptPrevious.revision,
+                idempotencyKey: actionKey('script-undo'),
+              });
+              await refresh(); await reload(); await loadTopics();
+              setDrawerMode('read'); setScriptModal(null); setReport(null); setError(null); scrollDrawerTop();
+            } catch (cause) {
+              setError(cause.message);
+              await reload();
+            } finally { setUndoBusy(false); }
+          },
+        });
+      };
 
       const stepPills = (record) => h('div', { className: 'sv-tp-steps' }, (record.steps || []).map((step) => h('span', { key: step.id, className: 'sv-tp-step', 'data-state': step.status, title: step.detail || step.label }, h('i', null), step.detail || step.label)));
       const generationStatus = (record, currentProject) => h('section', { className: 'sv-sc-run-status', 'data-current': currentProject ? 'true' : 'false' },
@@ -2705,7 +2913,7 @@ window.__ModuleLoader__.load({
       const automaticReportIsCurrent = Boolean(automaticReport && candidateScript.trim() && candidateScript.trim() === readableScript.trim());
       const visibleReport = reportIsCurrent ? report : automaticReportIsCurrent ? automaticReport : null;
       const visibleReportSource = reportIsCurrent ? 'manual' : automaticReportIsCurrent ? 'automatic' : null;
-      const drawerState = approved ? 'approved' : savedScript.trim() ? 'draft' : candidateScript ? 'candidate' : 'none';
+      const drawerState = approvalCurrent ? 'approved' : hasSavedScript ? 'draft' : candidateScript ? 'candidate' : 'none';
       const drawerStateLabel = drawerState === 'candidate' ? '历史 AI 候选稿' : SCRIPT_STATE_LABEL[drawerState];
       const enterEditor = (text = readableScript) => { setBody(text); setDrawerMode('edit'); setScriptModal(null); scrollDrawerTop(); };
       const discardEdits = () => {
@@ -2796,6 +3004,17 @@ window.__ModuleLoader__.load({
         reportBusy ? h('p', { className: 'sv-note' }, '正在分析长度、结构、口播表达与相似度，请稍候。') : null,
         reportPanel,
       );
+      const compareParts = versionView && typeof versionView.body === 'string' ? diffScriptText(versionView.body, savedScript) : [];
+      const compareStats = diffStats(compareParts);
+      const compareContent = h(React.Fragment, null,
+        versionView?.loading ? h('p', { className: 'sv-note' }, '正在读取上一版冻结快照…')
+          : versionView?.error ? h('p', { className: 'sv-error', role: 'alert' }, versionView.error)
+            : versionView && detail ? h(React.Fragment, null,
+              h('p', { className: 'sv-sc-modal-note' }, `当前版 v${detail.artifacts?.script?.revision ?? '—'}（${scriptSourceLabel(detail.artifacts?.script?.source)}）与上一版 v${versionView.revision}（${scriptSourceLabel(versionView.source)}）的差异。上一版是只读快照。`),
+              h('p', { className: 'sv-sc-diff-meta' }, compareParts.length ? `新增 ${compareStats.added} 字 · 删除 ${compareStats.removed} 字` : '两版正文没有文字差异。'),
+              compareParts.length ? scriptDiffNode(compareParts) : null,
+            ) : null,
+      );
       const modalConfig = scriptModal === 'context'
         ? { title: '创作依据', copy: '账号定位、选题角度与本次写稿使用的信号素材。', content: contextContent }
         : scriptModal === 'ai'
@@ -2808,7 +3027,9 @@ window.__ModuleLoader__.load({
                 ? { title: '未采用的新稿', copy: '这是一份与当前正式稿不同的候选版本。', content: candidateContent }
                 : scriptModal === 'quality'
                   ? { title: visibleReport ? '稿件质检报告' : '开始稿件质检', copy: '质检不会修改正文，只生成当前版本的诊断报告。', content: qualityContent }
-                  : null;
+                  : scriptModal === 'compare'
+                    ? { title: '与上一版比较', copy: '上一版是冻结快照，只读，不会改动当前稿件。', content: compareContent }
+                    : null;
       const closeScriptModal = () => { if (!reportBusy) setScriptModal(null); };
       const scriptModalFoot = scriptModal === 'polish'
         ? h(React.Fragment, null, h('button', { type: 'button', className: 'lwb-plain-button', disabled: busy || saving || projectBusy, onClick: closeScriptModal }, '取消'), h('button', { type: 'button', className: 'lwb-primary-button', disabled: busy || saving || projectBusy || !body.trim(), onClick: () => { void startPolish(); } }, '开始润色'))
@@ -2818,16 +3039,36 @@ window.__ModuleLoader__.load({
             ? h(React.Fragment, null, h('button', { type: 'button', className: 'lwb-plain-button', onClick: closeScriptModal }, '关闭'), h('button', { type: 'button', className: 'lwb-primary-button', disabled: busy || projectBusy, onClick: useCandidateForEditing }, '以此版本继续编辑'))
             : scriptModal === 'quality'
               ? h(React.Fragment, null, h('button', { type: 'button', className: 'lwb-plain-button', disabled: reportBusy, onClick: closeScriptModal }, visibleReport ? '关闭' : '取消'), h('button', { type: 'button', className: 'lwb-primary-button', disabled: reportBusy || !readableScript.trim(), onClick: () => { void analyze(readableScript); } }, reportBusy ? '正在质检…' : visibleReport ? '重新质检' : '开始质检'))
-              : h('button', { type: 'button', className: 'lwb-primary-button', onClick: closeScriptModal }, '完成');
+              : scriptModal === 'compare'
+                ? h('button', { type: 'button', className: 'lwb-primary-button', onClick: closeScriptModal }, '关闭')
+                : h('button', { type: 'button', className: 'lwb-primary-button', onClick: closeScriptModal }, '完成');
       const runStatus = runningRecord ? generationStatus(runningRecord, true) : otherRunningRecord ? generationStatus(otherRunningRecord, false) : null;
       const automaticQualityPanel = automaticReportIsCurrent && !reportIsCurrent ? h('section', { className: 'sv-sc-auto-quality' }, h('p', null, '自动质检结果'), reportPanel) : null;
+      const saveImpact = detail ? scriptSaveImpact(detail, body) : null;
+      const saveDiffParts = saveImpact?.changed ? diffScriptText(savedScript, body) : [];
+      const saveDiffStats = diffStats(saveDiffParts);
+      const saveImpactNode = saveImpact ? h('section', { className: 'sv-sc-impact', 'data-changed': saveImpact.changed ? 'true' : 'false' },
+        h('div', { className: 'sv-sc-impact-head' },
+          h('strong', null, saveImpact.changed ? '保存前预览' : '正文未变化'),
+          h('span', null, saveImpact.changed ? `当前稿件 v${saveImpact.currentRevision ?? '—'} · 保存后项目 v${saveImpact.nextRevision}` : `当前稿件 v${saveImpact.currentRevision ?? '—'} · 不新增版本`),
+        ),
+        saveImpact.changed ? h(React.Fragment, null,
+          h('p', null, `文字差异：新增 ${saveDiffStats.added} 字 · 删除 ${saveDiffStats.removed} 字。`),
+          h('p', null, saveImpact.downstream.length
+            ? `已有${saveImpact.downstream.map((stage) => LABEL[stage]).join('、')}会失效并需要重做。`
+            : '当前没有已有配音、字幕、视频、质检或发布资料会失效。'),
+          saveImpact.approvalLost ? h('p', null, h('strong', null, '当前确认会失效'), '；如后续流程依赖稿件确认，需要重新确认。') : null,
+          saveDiffParts.length ? scriptDiffNode(saveDiffParts) : null,
+        ) : h('p', null, '正文与当前版完全相同，保存不会生成新版本，也不会作废配音、字幕、视频、质检或发布资料。'),
+      ) : null;
       const scriptView = drawerMode === 'edit'
         ? h('div', { className: 'sv-sc-drawer-body' },
             runStatus,
             h('div', { className: 'sv-sc-editor' },
               h('div', { className: 'sv-sc-editor-label' }, h('strong', null, '编辑稿件'), h('span', null, `${charCount(body)} 字（不含空白） · 预估口播 ${scriptDurationLabel(body)}`)),
-              h('textarea', { ref: editorRef, className: 'sv-textarea', value: body, maxLength: 30000, placeholder: '编写可口播、可审阅的脚本正文', disabled: projectBusy, onChange: (event) => setBody(event.target.value), onInput: (event) => { event.currentTarget.style.height = 'auto'; event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px`; } }),
+              h('textarea', { ref: editorRef, className: 'sv-textarea', value: body, maxLength: 30000, placeholder: '编写可口播、可审阅的脚本正文', disabled: projectBusy || saving || undoBusy, onChange: (event) => setBody(event.target.value), onInput: (event) => { event.currentTarget.style.height = 'auto'; event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px`; } }),
             ),
+            saveImpactNode,
           )
           : h('div', { className: 'sv-sc-drawer-body' },
             runStatus,
@@ -2843,13 +3084,20 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sv-sc-modal-foot' }, scriptModalFoot),
         ),
       );
+      const currentScript = detail?.artifacts?.script || null;
+      const canCompare = Boolean(currentScript && detail?.scriptPrevious);
+      const canUndo = Boolean(currentScript && detail?.scriptPrevious && currentScript.source === 'manual' && !dirty);
+      const versionActions = h(React.Fragment, null,
+        canCompare ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: busy || saving || undoBusy, onClick: () => { void openCompare(); } }, '与上一版比较') : null,
+        canUndo ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: busy || saving || undoBusy, onClick: undoLastManual }, undoBusy ? '正在撤回…' : '撤回上一处手改') : null,
+      );
       const draftDrawer = detail && h(React.Fragment, null,
         h('button', { type: 'button', className: 'sv-drawer-backdrop', 'aria-label': '关闭面板', onClick: closeDraft }),
-        h('aside', { className: 'sv-drawer sv-drawer-wide', role: 'dialog', 'aria-modal': 'true', 'aria-label': `稿件 · ${detail.title}` },
+        h('aside', { className: 'sv-drawer sv-drawer-wide sv-sc-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': `稿件 · ${detail.title}` },
           h('div', { className: 'sv-drawer-head sv-sc-drawer-head' },
             h('div', { className: 'sv-sc-drawer-title' },
               h('div', { className: 'sv-sc-drawer-titleline' }, h('h3', null, detail.title), h('span', { className: 'sv-sc-state', 'data-state': drawerState }, drawerStateLabel), dirty ? h('span', { className: 'sv-tag' }, '未保存') : null),
-              h('p', { className: 'sv-sc-drawer-meta' }, `${charCount(readableScript)} 字 · 预估口播 ${scriptDurationLabel(readableScript)}`),
+              h('p', { className: 'sv-sc-drawer-meta' }, `${charCount(readableScript)} 字 · 预估口播 ${scriptDurationLabel(readableScript)}${currentScript ? ` · 当前 v${currentScript.revision}（${scriptSourceLabel(currentScript.source)}）` : ''}`),
             ),
             h('div', { className: 'sv-sc-drawer-tools' },
               h('button', { type: 'button', className: 'sv-sc-drawer-tool', 'data-tone': 'context', 'data-active': scriptModal === 'context', onClick: () => setScriptModal('context') }, `创作依据${signalItems.length ? ` · ${signalItems.length}` : ''}`),
@@ -2859,18 +3107,31 @@ window.__ModuleLoader__.load({
             ),
           ),
           h('div', { ref: drawerScrollRef, className: 'sv-drawer-scroll' }, scriptView),
-          h('div', { className: 'sv-tp-drawer-foot' },
+          h('div', { className: 'sv-tp-drawer-foot sv-sc-drawer-foot' },
             drawerMode === 'edit' ? h(React.Fragment, null,
-              h('p', { className: 'sv-sc-gate-note' }, dirty ? '保存当前修改并进入配音' : '当前稿件可直接进入配音'),
-              h('span', { style: { display: 'flex', gap: '8px', flex: 'none' } }, h('button', { type: 'button', className: 'lwb-plain-button', disabled: saving || anyRunning, onClick: discardEdits }, '取消编辑'), h('button', { type: 'button', className: 'lwb-primary-button sv-sc-approve', disabled: busy || saving || projectBusy || !body.trim(), onClick: approve }, busy || saving ? '正在处理…' : dirty ? '保存并进入配音' : '进入配音')),
-            ) : approved ? h(React.Fragment, null,
-              h('div', { className: 'sv-sc-ritual' }, h('div', { className: 'sv-sc-ritual-info' }, h('strong', null, '稿件已保存 · 可进入配音'), h('span', null, `版本 ${detail.artifacts?.script?.revision || '—'}`))),
-              h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => enterEditor(readableScript) }, '编辑稿件'),
-            ) : h(React.Fragment, null,
-              h('p', { className: 'sv-sc-gate-note' }, savedScript.trim() ? '已保存，可直接进入配音' : showingCandidate ? '历史 AI 候选稿尚未保存' : '尚未保存稿件'),
-              h('span', { style: { display: 'flex', gap: '8px', flex: 'none' } },
+              h('p', { className: 'sv-sc-gate-note' }, dirty ? (saveImpact?.downstream.length ? '保存会作废已列出的下游产物，请先核对差异' : '保存前请核对文字差异') : '正文与当前版一致，可直接进入配音'),
+              h('span', { className: 'sv-sc-foot-actions' },
+                h('button', { type: 'button', className: 'lwb-plain-button', disabled: saving || undoBusy || anyRunning, onClick: discardEdits }, '取消编辑'),
+                dirty ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: busy || saving || undoBusy || projectBusy || !body.trim(), onClick: () => { void saveOnly(); } }, saving ? '正在保存…' : '保存') : null,
+                h('button', { type: 'button', className: 'lwb-primary-button sv-sc-approve', disabled: busy || saving || undoBusy || projectBusy || !body.trim(), onClick: approve }, busy || saving ? '正在处理…' : dirty ? '保存并进入配音' : '进入配音'),
+              ),
+            ) : hasSavedScript ? h(React.Fragment, null,
+              h('div', { className: 'sv-sc-ritual' }, h('div', { className: 'sv-sc-ritual-info' },
+                h('strong', null, approvalCurrent ? '稿件已确认 · 可进入配音' : '稿件已保存 · 待确认'),
+                h('span', null, `版本 ${detail.artifacts?.script?.revision || '—'}${approvalCurrent && detail.scriptApproval?.revision ? ` · 确认 v${detail.scriptApproval.revision}` : ''}`),
+                detail.scriptPreviousUnavailable ? h('span', null, '更早的稿件版本已超出本机历史窗口，无法比较或撤回。') : null,
+              )),
+              h('span', { className: 'sv-sc-foot-actions' },
+                versionActions,
+                !approvalCurrent ? h('button', { type: 'button', className: 'lwb-plain-button', disabled: busy || saving || undoBusy || projectBusy, onClick: () => { void confirmCurrentScript(); } }, '确认当前稿件') : null,
                 h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => enterEditor(readableScript) }, '编辑稿件'),
-                savedScript.trim() ? h('button', { type: 'button', className: 'lwb-primary-button sv-sc-approve', disabled: busy || saving || projectBusy, onClick: approve }, '进入配音') : null,
+                h('button', { type: 'button', className: 'lwb-primary-button sv-sc-approve', disabled: busy || saving || undoBusy || projectBusy, onClick: approve }, '进入配音'),
+              ),
+            ) : h(React.Fragment, null,
+              h('p', { className: 'sv-sc-gate-note' }, showingCandidate ? '历史 AI 候选稿尚未保存' : '尚未保存稿件'),
+              h('span', { className: 'sv-sc-foot-actions' },
+                versionActions,
+                h('button', { type: 'button', className: 'lwb-plain-button', onClick: () => enterEditor(readableScript) }, '编辑稿件'),
               ),
             ),
           ),

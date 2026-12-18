@@ -190,7 +190,7 @@ function projectRecord(value) {
     }
     : null
   const handoff = sourceHandoff(input.sourceHandoff, '项目文件.sourceHandoff')
-  return {
+  const project = {
     schemaVersion: PROJECT_SCHEMA_VERSION,
     id,
     title: text(input.title, '项目文件.title', 160),
@@ -206,6 +206,15 @@ function projectRecord(value) {
     // Older projects predate this field and stay eligible for writing.
     topicSelected: input.topicSelected !== false,
   }
+  // Read-only metadata. project.json stores only the last 100 entries, and the
+  // first commit (revision 2) is always part of a complete history, so an
+  // earliest revision above 2 means the window has rotated older versions out.
+  const earliestHistoryRevision = input.history.find((item) => Number.isSafeInteger(item?.revision))?.revision
+  Object.defineProperty(project, 'historyTruncated', {
+    value: input.history.length > 0 && Number.isSafeInteger(earliestHistoryRevision) && earliestHistoryRevision > 2,
+    enumerable: false,
+  })
+  return project
 }
 
 async function readProject(workspace, id) {
@@ -214,14 +223,109 @@ async function readProject(workspace, id) {
   return { root, project: projectRecord(await readJson(join(root, 'project.json'), '口播项目')) }
 }
 
-async function readArtifact(root, artifactPointer) {
+async function readArtifact(root, artifactPointer, projectId) {
   const target = resolve(root, artifactPointer.file)
   if (!pathInside(root, target)) throw failure('SPOKEN_VIDEO_FILE_INVALID', '阶段产物路径无效。')
   const artifact = object(await readJson(target, '阶段产物'), '阶段产物')
-  if (artifact.projectId === undefined || artifact.id !== artifactPointer.id || artifact.stage !== artifactPointer.stage) {
+  // The artifact must belong to this project and match the pointer exactly.
+  // Checking only that projectId exists let a copied or orphaned file from
+  // another project masquerade as this project's version.
+  if (artifact.projectId !== projectId || artifact.id !== artifactPointer.id ||
+      artifact.stage !== artifactPointer.stage || artifact.revision !== artifactPointer.revision) {
     throw failure('SPOKEN_VIDEO_FILE_INVALID', '阶段产物与项目不匹配。')
   }
+  if (artifact.data === null || typeof artifact.data !== 'object' || Array.isArray(artifact.data)) {
+    throw failure('SPOKEN_VIDEO_FILE_INVALID', '阶段产物内容无效。')
+  }
+  let actual
+  try {
+    actual = await realpath(target)
+  } catch {
+    throw failure('SPOKEN_VIDEO_FILE_INVALID', '阶段产物路径无效。')
+  }
+  // readJson already rejects a symlink file itself; this also catches a
+  // symlinked artifacts directory or any other component that escapes the
+  // project root.
+  if (actual !== target) throw failure('SPOKEN_VIDEO_FILE_INVALID', '阶段产物路径无效。')
   return artifact
+}
+
+const SCRIPT_ARTIFACT_FILE = /^artifacts\/(\d+)-script-([a-f0-9-]{36})\.json$/iu
+
+/**
+ * A history entry is trusted only when it is a complete, relative script
+ * pointer whose file name carries the same revision and id. Anything else is
+ * skipped: an unverifiable older draft must not appear in compare/undo.
+ */
+function scriptHistoryPointer(item) {
+  try {
+    const candidate = pointer(item, '稿件历史')
+    const match = SCRIPT_ARTIFACT_FILE.exec(candidate.file)
+    if (!match || Number(match[1]) !== candidate.revision || match[2] !== candidate.id) return null
+    return candidate
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Committed script pointers that belong to the project's current topic line.
+ * Topic commits invalidate the script, so a script is on the current line only
+ * when its revision is newer than the current topic artifact. Conflicting
+ * pointers for one revision are treated as unverifiable and dropped rather
+ * than picking one arbitrarily.
+ */
+function scriptVersionPointers(project) {
+  const current = project.artifacts.script
+  if (!current) return new Map()
+  const topicRevision = project.artifacts.topic?.revision
+  const pointers = new Map()
+  const conflicts = new Set()
+  const remember = (candidate) => {
+    if (!candidate || candidate.revision > current.revision) return
+    if (topicRevision === undefined) {
+      // A legacy project without a topic artifact cannot prove that an older
+      // script came from the same line, so only the current script is trusted.
+      if (candidate.id !== current.id) return
+    } else if (candidate.revision <= topicRevision) {
+      return
+    }
+    const existing = pointers.get(candidate.revision)
+    if (existing && (existing.id !== candidate.id || existing.file !== candidate.file)) {
+      conflicts.add(candidate.revision)
+      return
+    }
+    pointers.set(candidate.revision, candidate)
+  }
+  remember(current)
+  for (const item of project.history) remember(scriptHistoryPointer(item))
+  for (const revision of conflicts) pointers.delete(revision)
+  return pointers
+}
+
+/**
+ * The nearest committed script version below the current one. Only the
+ * immediate predecessor is read: if it cannot be verified (missing file,
+ * mismatched project/id/revision, symlink), old text stays hidden instead of
+ * silently falling back to an unrelated older draft.
+ */
+async function previousScriptSnapshot(root, project) {
+  const current = project.artifacts.script
+  if (!current) return null
+  const pointers = scriptVersionPointers(project)
+  const revision = [...pointers.keys()]
+    .filter((value) => value < current.revision)
+    .sort((left, right) => right - left)[0]
+  if (revision === undefined) return null
+  const snapshot = pointers.get(revision)
+  try {
+    const artifact = await readArtifact(root, snapshot, project.id)
+    if (typeof artifact.data?.body !== 'string') return null
+    return { ...snapshot, source: artifact.source || null, body: artifact.data.body }
+  } catch (error) {
+    if (error instanceof SpokenVideoStoreError) return null
+    throw error
+  }
 }
 
 function stageData(stage, payload) {
@@ -621,7 +725,7 @@ async function projectSummaryWithAccount(root, project) {
   let account = null
   try {
     const topic = project.artifacts.topic
-    if (topic) account = (await readArtifact(root, topic)).data?.account || null
+    if (topic) account = (await readArtifact(root, topic, project.id)).data?.account || null
   } catch (_) { account = null }
   return { ...projectSummary(project), account }
 }
@@ -671,7 +775,7 @@ export class SpokenVideoProjectStore {
         const project = projectRecord(await readJson(join(projectRoot, 'project.json'), '口播项目'))
         const pointer = project.artifacts.script
         if (!pointer) continue
-        const body = (await readArtifact(projectRoot, pointer)).data?.body
+        const body = (await readArtifact(projectRoot, pointer, project.id)).data?.body
         if (typeof body !== 'string' || !body.trim()) continue
         const searchable = `${project.title}\n${body}`.toLowerCase()
         if (query && !searchable.includes(query)) continue
@@ -737,10 +841,22 @@ export class SpokenVideoProjectStore {
     const { root, project } = await readProject(workspace, projectId(object(request, '读取项目请求').projectId))
     const artifacts = {}
     for (const [stage, artifactPointer] of Object.entries(project.artifacts)) {
-      const artifact = await readArtifact(root, artifactPointer)
-      artifacts[stage] = { ...artifactPointer, data: artifact.data, passed: artifact.data?.passed === true }
+      const artifact = await readArtifact(root, artifactPointer, project.id)
+      artifacts[stage] = { ...artifactPointer, source: artifact.source, data: artifact.data, passed: artifact.data?.passed === true }
     }
-    return { ...(await projectSummaryWithAccount(root, project)), artifacts }
+    const previousScript = await previousScriptSnapshot(root, project)
+    return {
+      ...(await projectSummaryWithAccount(root, project)),
+      artifacts,
+      scriptPrevious: previousScript
+        ? { id: previousScript.id, revision: previousScript.revision, createdAt: previousScript.createdAt, source: previousScript.source || null }
+        : null,
+      // The bounded project.history can rotate an older script out. Say so
+      // instead of letting the current script look like the first version.
+      ...(!previousScript && project.artifacts.script && project.historyTruncated === true
+        ? { scriptPreviousUnavailable: 'history-window' }
+        : {}),
+    }
   }
 
   async commit(agent, request) {
@@ -750,6 +866,9 @@ export class SpokenVideoProjectStore {
     const key = idempotencyKey(input.idempotencyKey)
     const stage = stageName(input.stage)
     const expected = expectedRevision(input.expectedRevision)
+    // Browser saves are manual; an unattended generation records automation so
+    // the manual-edit undo only ever reverts a person's save.
+    const source = input.source === 'automation' ? 'automation' : 'manual'
     const writeKey = `${workspace}\u0000${id}`
     return this.writes.run(writeKey, async () => {
       const { root, project } = await readProject(workspace, id)
@@ -764,14 +883,29 @@ export class SpokenVideoProjectStore {
       }
       satisfied(project, stage)
       if (stage === 'qc' && project.artifacts.qc) {
-        const priorQc = await readArtifact(root, project.artifacts.qc)
+        const priorQc = await readArtifact(root, project.artifacts.qc, project.id)
         if (priorQc.data?.mode === 'automatic' && priorQc.data?.passed === false) {
           throw failure('SPOKEN_VIDEO_QC_FAILED', '自动技术质检未通过。请修复并重新生成视频后再次运行技术质检，不能用人工质检覆盖失败结果。')
         }
       }
       const data = stageData(stage, input.payload)
+      // Saving the same words again is not a new manuscript. Reusing the
+      // existing revision keeps voiceover, subtitles, video, QC and packaging
+      // intact; only a real text change may invalidate them.
+      if (stage === 'script') {
+        const currentPointer = project.artifacts.script
+        const current = currentPointer ? await readArtifact(root, currentPointer, project.id) : null
+        if (current && current.data?.body === data.body) {
+          const response = { project: projectSummary(project), artifact: currentPointer, unchanged: true }
+          // Record the operation so a retry of the same request cannot later
+          // commit a different body under the same idempotency key.
+          project.receipts = [...project.receipts, { operation, result: response }].slice(-64)
+          await writeJson(join(root, 'project.json'), project)
+          return response
+        }
+      }
       if (stage === 'signals') {
-        const current = project.artifacts.signals ? await readArtifact(root, project.artifacts.signals) : undefined
+        const current = project.artifacts.signals ? await readArtifact(root, project.artifacts.signals, project.id) : undefined
         data.items = [...(Array.isArray(current?.data?.items) ? current.data.items : []), data.appendSignal]
         delete data.appendSignal
       }
@@ -780,7 +914,7 @@ export class SpokenVideoProjectStore {
       const artifactId = randomUUID()
       const createdAt = new Date().toISOString()
       const file = `artifacts/${revision}-${stage}-${artifactId}.json`
-      const artifact = { schemaVersion: PROJECT_SCHEMA_VERSION, id: artifactId, projectId: project.id, stage, revision, createdAt, source: 'manual', data }
+      const artifact = { schemaVersion: PROJECT_SCHEMA_VERSION, id: artifactId, projectId: project.id, stage, revision, createdAt, source, data }
       await writeJson(join(root, file), artifact)
       const artifactPointer = { id: artifactId, stage, revision, file, createdAt, ...(data.passed === true ? { passed: true } : {}) }
       project.artifacts[stage] = artifactPointer
@@ -853,14 +987,124 @@ export class SpokenVideoProjectStore {
     const input = object(request, '确认稿件请求')
     const id = projectId(input.projectId)
     const source = input.source === 'automation' ? 'automation' : 'manual'
+    const expectedScript = input.expectedScriptRevision === undefined
+      ? null
+      : expectedRevision(input.expectedScriptRevision)
     const writeKey = `${workspace}\u0000${id}`
     return this.writes.run(writeKey, async () => {
       const { root, project } = await readProject(workspace, id)
       const scriptPointer = project.artifacts.script
       if (!scriptPointer) throw failure('SPOKEN_VIDEO_STAGE_BLOCKED', '当前项目还没有口播稿，无法确认。')
+      if (expectedScript !== null && scriptPointer.revision !== expectedScript) {
+        throw failure('SPOKEN_VIDEO_REVISION_CONFLICT', '当前稿件版本已变化，请刷新后再确认。')
+      }
+      // Approval must name a real, current artifact — not a pointer whose file
+      // was replaced or whose revision no longer matches.
+      await readArtifact(root, scriptPointer, project.id)
       project.scriptApproval = { approvedAt: new Date().toISOString(), revision: scriptPointer.revision, source }
       await writeJson(join(root, 'project.json'), project)
       return projectSummary(project)
+    })
+  }
+
+  /** Read one frozen script snapshot for the "compare with previous" view. */
+  async readScriptVersion(agent, request) {
+    const input = object(request, '读取稿件版本请求')
+    const workspace = await workspaceForAgent(agent)
+    const { root, project } = await readProject(workspace, projectId(input.projectId))
+    const revision = expectedRevision(input.revision)
+    // Only committed script pointers on the current topic line are eligible.
+    // The artifact directory is deliberately not scanned: files there can be
+    // orphaned writes or drafts from a topic this project has since replaced.
+    const snapshot = scriptVersionPointers(project).get(revision)
+    if (!snapshot) {
+      throw failure('SPOKEN_VIDEO_NOT_FOUND', '该稿件版本不在当前选题的已提交历史中，无法读取。')
+    }
+    const artifact = await readArtifact(root, snapshot, project.id)
+    const body = artifact.data?.body
+    if (typeof body !== 'string') throw failure('SPOKEN_VIDEO_FILE_INVALID', '该稿件版本没有正文。')
+    return {
+      revision,
+      createdAt: snapshot.createdAt,
+      source: artifact.source || null,
+      body,
+      chars: Array.from(body.replace(/\s+/g, '')).length,
+    }
+  }
+
+  /**
+   * Undo the last manual script save by writing the previous frozen body as a
+   * new revision. This stays inside the normal revision contract: downstream
+   * artifacts are invalidated against the restored text, approval remains
+   * revision-bound, and a save or media task that landed after the edit makes
+   * the stale undo fail instead of silently overwriting it. No media task,
+   * model call or paid service is started here.
+   */
+  async undoScript(agent, request) {
+    const input = object(request, '撤回手改请求')
+    const workspace = await workspaceForAgent(agent)
+    const id = projectId(input.projectId)
+    const key = idempotencyKey(input.idempotencyKey)
+    const expected = expectedRevision(input.expectedRevision)
+    const expectedScript = expectedRevision(input.expectedScriptRevision)
+    const writeKey = `${workspace}\u0000${id}`
+    return this.writes.run(writeKey, async () => {
+      const { root, project } = await readProject(workspace, id)
+      const operation = `script-undo:${key}`
+      const prior = project.receipts.find((receipt) => receipt.operation === operation)
+      if (prior) return prior.result
+      if (project.revision !== expected) throw failure('SPOKEN_VIDEO_REVISION_CONFLICT', '项目已被其他操作更新，请刷新后重试。')
+      const currentPointer = project.artifacts.script
+      if (!currentPointer || currentPointer.revision !== expectedScript) {
+        throw failure('SPOKEN_VIDEO_REVISION_CONFLICT', '当前稿件版本已变化，请刷新后重试。')
+      }
+      // The current pointer itself must belong to the verifiable current topic
+      // line; a pointer left behind by a replaced topic is not undoable.
+      const linePointers = scriptVersionPointers(project)
+      const lineCurrent = linePointers.get(currentPointer.revision)
+      if (!lineCurrent || lineCurrent.id !== currentPointer.id) {
+        throw failure('SPOKEN_VIDEO_SCRIPT_UNDO_UNAVAILABLE', '当前稿件不在可核对的选题版本中，无法撤回手改。')
+      }
+      const current = await readArtifact(root, currentPointer, project.id)
+      if (current.source !== 'manual') {
+        throw failure('SPOKEN_VIDEO_SCRIPT_UNDO_UNAVAILABLE', '当前稿件不是人工保存的版本，无法撤回手改。')
+      }
+      // Only the immediate committed predecessor on this topic line may be
+      // restored. A malformed, orphaned or replaced file makes undo
+      // unavailable rather than reverting to some other project's text.
+      const previous = await previousScriptSnapshot(root, project)
+      if (!previous) throw failure('SPOKEN_VIDEO_SCRIPT_UNDO_UNAVAILABLE', '当前稿件没有可核对的更早版本可撤回。')
+      if (input.previousRevision !== undefined && expectedRevision(input.previousRevision) !== previous.revision) {
+        throw failure('SPOKEN_VIDEO_REVISION_CONFLICT', '上一版稿件已变化，请刷新后重试。')
+      }
+      invalidateDownstream(project, 'script')
+      const revision = project.revision + 1
+      const artifactId = randomUUID()
+      const createdAt = new Date().toISOString()
+      const file = `artifacts/${revision}-script-${artifactId}.json`
+      const artifact = {
+        schemaVersion: PROJECT_SCHEMA_VERSION, id: artifactId, projectId: project.id, stage: 'script',
+        revision, createdAt, source: 'manual-undo',
+        // Preserve the restored version's recorded origin; a legacy snapshot
+        // with no source must not be relabelled as a manual save.
+        data: { body: previous.body, ...(previous.source ? { source: previous.source } : {}) },
+      }
+      await writeJson(join(root, file), artifact)
+      const artifactPointer = { id: artifactId, stage: 'script', revision, file, createdAt }
+      project.artifacts.script = artifactPointer
+      project.revision = revision
+      project.stage = 'script'
+      project.updatedAt = createdAt
+      project.history = [...project.history, { ...artifactPointer }].slice(-100)
+      const response = {
+        project: projectSummary(project),
+        artifact: artifactPointer,
+        revertedFrom: { revision: currentPointer.revision, createdAt: currentPointer.createdAt },
+        restored: { revision: previous.revision, createdAt: previous.createdAt, source: previous.source || null },
+      }
+      project.receipts = [...project.receipts, { operation, result: response }].slice(-64)
+      await writeJson(join(root, 'project.json'), project)
+      return response
     })
   }
 
@@ -907,11 +1151,11 @@ export class SpokenVideoProjectStore {
         if (!project.topicSelected) continue
         const topicPointer = project.artifacts.topic
         if (!topicPointer) continue
-        const topic = (await readArtifact(projectRoot, topicPointer)).data
+        const topic = (await readArtifact(projectRoot, topicPointer, project.id)).data
         const signalsPointer = project.artifacts.signals
-        const signalItems = signalsPointer ? (await readArtifact(projectRoot, signalsPointer)).data?.items : null
+        const signalItems = signalsPointer ? (await readArtifact(projectRoot, signalsPointer, project.id)).data?.items : null
         const scriptPointer = project.artifacts.script
-        const scriptBody = scriptPointer ? (await readArtifact(projectRoot, scriptPointer)).data?.body : null
+        const scriptBody = scriptPointer ? (await readArtifact(projectRoot, scriptPointer, project.id)).data?.body : null
         const hasScript = typeof scriptBody === 'string' && Boolean(scriptBody.trim())
         const approved = Boolean(
           project.scriptApproval &&
@@ -963,7 +1207,7 @@ export class SpokenVideoProjectStore {
         const project = projectRecord(await readJson(join(root, entry.name, 'project.json'), '口播项目'))
         const scriptPointer = project.artifacts.script
         if (!scriptPointer) continue
-        const artifact = await readArtifact(join(root, entry.name), scriptPointer)
+        const artifact = await readArtifact(join(root, entry.name), scriptPointer, project.id)
         const body = artifact?.data?.body
         if (typeof body !== 'string' || !body.trim()) continue
         corpus.push({ projectId: project.id, title: project.title, body })

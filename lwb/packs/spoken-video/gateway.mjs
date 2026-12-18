@@ -38,6 +38,8 @@ export class SpokenVideoGateway extends LwbPackGateway {
   get(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoProjects.get(context, request)) }
   commit(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoProjects.commit(context, request)) }
   approveScript(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoProjects.approveScript(context, request)) }
+  readScriptVersion(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoProjects.readScriptVersion(context, request)) }
+  undoScript(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoProjects.undoScript(context, request)) }
   sources() { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoContent.sources(context)) }
   sourceRuns() { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoContent.sourceRuns(context)) }
   setSourceEnabled(request) { return this.ctx.spokenVideoScope.request((context) => this.ctx.spokenVideoContent.setSourceEnabled(context, request)) }
@@ -122,6 +124,8 @@ decorateRemote(SpokenVideoGateway.prototype, 'create', 'create')
 decorateRemote(SpokenVideoGateway.prototype, 'get', 'get')
 decorateRemote(SpokenVideoGateway.prototype, 'commit', 'commit')
 decorateRemote(SpokenVideoGateway.prototype, 'approveScript', 'approveScript')
+decorateRemote(SpokenVideoGateway.prototype, 'readScriptVersion', 'readScriptVersion')
+decorateRemote(SpokenVideoGateway.prototype, 'undoScript', 'undoScript')
 decorateRemote(SpokenVideoGateway.prototype, 'sources', 'sources')
 decorateRemote(SpokenVideoGateway.prototype, 'sourceRuns', 'sourceRuns')
 decorateRemote(SpokenVideoGateway.prototype, 'setSourceEnabled', 'setSourceEnabled')
