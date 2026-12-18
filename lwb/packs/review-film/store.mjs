@@ -6,7 +6,12 @@ import { SerialQueue, writeAtomic, writeJsonAtomic } from '../../pack-sdk/store.
 const EPISODE_ID = /^[a-f0-9-]{36}$/iu
 const NUMBER = /^EP\d{1,3}$/u
 const SCRIPT_LIMIT = 2 * 1024 * 1024
-const JSON_LIMIT = 1024 * 1024
+/**
+ * The one on-disk JSON budget for facts and assets. Exported so an intake can
+ * check the exact bytes it is about to write before it creates an episode or
+ * consumes a single media stream; the writer still enforces it on its own.
+ */
+export const JSON_LIMIT = 1024 * 1024
 
 /** A store rejection the gateway can show verbatim. */
 export class ReviewFilmStoreError extends Error {

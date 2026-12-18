@@ -42,6 +42,157 @@ function iso(ms) {
 /** A target that accepts {handoffId, key} must never create the same thing twice. */
 const HANDOFF_UNCERTAIN = '上次交接可能已完成，请在目标核对。这条待确认记录已保留，不会自动重复交接；核对后可在工作室清除它。'
 
+/**
+ * One merged handoff carries 1..20 finished evaluations. The limit is the same
+ * one the source packs enforce, so the host refuses an oversized selection
+ * before it asks any pack to read files.
+ */
+const EXPERIMENT_SET_LIMIT = 20
+/** A selection may reference at most this many recordings in total. */
+const EXPERIMENT_SET_MEDIA_LIMIT = 100
+const MEDIA_PATH_LIMIT = 500
+
+/**
+ * A recorded artifact is addressed by a `/`-separated path relative to its
+ * run. Absolute paths, drive letters, backslashes and traversal never cross
+ * the host: the target must not be able to name a file elsewhere on disk.
+ */
+function relativeMediaPath(value) {
+  if (typeof value !== 'string') return false
+  const path = value.trim()
+  if (!path || path.length > MEDIA_PATH_LIMIT) return false
+  if (path.includes('\0') || path.includes('\\')) return false
+  if (path.startsWith('/') || /^[A-Za-z]:/u.test(path)) return false
+  return path.split('/').every(part => part && part !== '.' && part !== '..')
+}
+
+function absolutePath(value) {
+  return typeof value !== 'string' || value.startsWith('/') || value.startsWith('\\') || /^[A-Za-z]:[\\/]/u.test(value)
+}
+
+/** The page's selection is a request; the ids, versions and media are bounded here. */
+function normalizeExperimentSelection(items) {
+  if (!Array.isArray(items) || !items.length || items.length > EXPERIMENT_SET_LIMIT) {
+    throw new Error(`合并制片需选择 1 至 ${EXPERIMENT_SET_LIMIT} 道已结束的测评。`)
+  }
+  const seen = new Set()
+  let mediaCount = 0
+  const selection = items.map((row, index) => {
+    if (!row || typeof row !== 'object') throw new Error(`第 ${index + 1} 道测评缺少任务信息。`)
+    const id = typeof row.id === 'string' ? row.id.trim() : ''
+    if (!id || id.length > 200) throw new Error(`第 ${index + 1} 道测评缺少任务编号。`)
+    if (seen.has(id)) throw new Error('同一道测评不能重复加入同一期制片。')
+    seen.add(id)
+    if (row.version === undefined || row.version === null || row.version === '') {
+      throw new Error(`第 ${index + 1} 道测评缺少版本，请刷新后重新选择。`)
+    }
+    if (!['string', 'number'].includes(typeof row.version) || String(row.version).length > 200) {
+      throw new Error(`第 ${index + 1} 道测评的版本无效。`)
+    }
+    const media = normalizeExperimentMedia(row.media, index)
+    mediaCount += media.length
+    if (mediaCount > EXPERIMENT_SET_MEDIA_LIMIT) {
+      throw new Error(`一次最多附加 ${EXPERIMENT_SET_MEDIA_LIMIT} 段已登记的视频。`)
+    }
+    return { id, version: row.version, media }
+  })
+  return selection
+}
+
+function normalizeExperimentMedia(value, index) {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new Error(`第 ${index + 1} 道测评的视频选择无效。`)
+  if (value.length > EXPERIMENT_SET_MEDIA_LIMIT) {
+    throw new Error(`一次最多附加 ${EXPERIMENT_SET_MEDIA_LIMIT} 段已登记的视频。`)
+  }
+  const seen = new Set()
+  return value.map(entry => {
+    const runId = typeof entry?.runId === 'string' ? entry.runId.trim() : ''
+    if (!runId || runId.length > 200) throw new Error(`第 ${index + 1} 道测评的视频缺少运行编号。`)
+    if (!relativeMediaPath(entry?.path)) throw new Error('视频只能使用已登记产物的相对路径。')
+    const key = `${runId}\0${entry.path}`
+    if (seen.has(key)) throw new Error('同一段视频不能重复附加到一期制片。')
+    seen.add(key)
+    return { runId, path: entry.path }
+  })
+}
+
+function mediaKey(row) {
+  return `${row?.taskId}\0${row?.runId}\0${row?.path}`
+}
+
+/**
+ * Independently check what the source actually exported against the page's
+ * selection. The returned experiments must be the selected tasks in the
+ * selected order, each at the selected version, and a recording may only be a
+ * run artifact that the creator explicitly checked.
+ */
+function verifyExperimentSet(value, selection) {
+  if (!value || typeof value !== 'object') throw new Error('来源没有返回合并测评内容。')
+  if (value.type !== 'experiment-set') throw new Error('来源返回的内容不是合并测评。')
+  const title = typeof value.title === 'string' ? value.title.trim().slice(0, 120) : ''
+  if (!title) throw new Error('来源没有给出这期制片的标题。')
+  if (!Array.isArray(value.experiments) || value.experiments.length !== selection.length) {
+    throw new Error('来源返回的测评数量与已选择的不一致，已停止交接。')
+  }
+  const byId = new Map()
+  const experiments = value.experiments.map((experiment, index) => {
+    const chosen = selection[index]
+    if (!experiment || typeof experiment !== 'object') throw new Error(`来源返回的第 ${index + 1} 道测评无效。`)
+    if (experiment.id !== chosen.id) throw new Error('来源返回的测评与已选择的顺序不一致，已停止交接。')
+    if (String(experiment.version) !== String(chosen.version)) {
+      throw new Error(`第 ${index + 1} 道测评已有更新，请刷新后重新选择。`)
+    }
+    if (!Array.isArray(experiment.runs) || !experiment.runs.length) {
+      throw new Error(`第 ${index + 1} 道测评没有运行记录。`)
+    }
+    const runIds = new Set()
+    for (const run of experiment.runs) {
+      if (!run || typeof run !== 'object') throw new Error(`第 ${index + 1} 道测评的运行记录无效。`)
+      if (typeof run.id !== 'string' || !run.id) throw new Error(`第 ${index + 1} 道测评缺少运行编号。`)
+      if (runIds.has(run.id)) throw new Error('来源返回了重复的运行记录，已停止交接。')
+      runIds.add(run.id)
+      if (run.status === 'running' || run.status === 'queued') {
+        throw new Error(`第 ${index + 1} 道测评还没有结束，请等运行完成后再合并制片。`)
+      }
+      if (!Array.isArray(run.artifacts) || run.artifacts.some(path => absolutePath(path))) {
+        throw new Error('来源返回了绝对路径产物；交接已停止，未导入任何素材。')
+      }
+    }
+    byId.set(chosen.id, experiment)
+    return experiment
+  })
+
+  const requested = selection.flatMap(item => item.media.map(media => ({
+    taskId: item.id, runId: media.runId, path: media.path,
+  })))
+  if (!Array.isArray(value.media)) throw new Error('来源没有返回视频清单。')
+  if (value.media.length !== requested.length) throw new Error('来源返回的视频与已勾选的不一致，已停止交接。')
+  const remaining = new Map(requested.map(entry => [mediaKey(entry), entry]))
+  const media = value.media.map(entry => {
+    if (!entry || typeof entry !== 'object') throw new Error('来源返回的视频条目无效。')
+    const taskId = typeof entry.taskId === 'string' ? entry.taskId : ''
+    const runId = typeof entry.runId === 'string' ? entry.runId : ''
+    const wanted = remaining.get(mediaKey({ taskId, runId, path: entry.path }))
+    if (!wanted) throw new Error('来源返回了未勾选或无关的视频，已停止交接。')
+    remaining.delete(mediaKey(wanted))
+    const experiment = byId.get(taskId)
+    const run = experiment?.runs.find(item => item.id === runId)
+    if (!run) throw new Error('来源返回的视频不属于所选测评的运行。')
+    if (!run.artifacts.includes(entry.path)) {
+      throw new Error('视频不是这次运行登记过的产物，不能当作录屏。')
+    }
+    if (!Number.isSafeInteger(entry.bytes) || entry.bytes < 0) throw new Error('视频大小无效，已停止交接。')
+    if (typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/iu.test(entry.sha256)) {
+      throw new Error('视频内容摘要无效，已停止交接。')
+    }
+    if (typeof entry.open !== 'function') throw new Error('来源没有提供只读视频流，已停止交接。')
+    return { taskId, runId, path: entry.path, bytes: entry.bytes, sha256: entry.sha256, open: entry.open }
+  })
+  if (remaining.size) throw new Error('来源没有返回全部已勾选的视频，已停止交接。')
+  return { title, experiments, media }
+}
+
 export class Studio {
   /**
    * @param root product data root (studio/index.json lives under it).
@@ -699,6 +850,10 @@ export class Studio {
   }
 
   async #handoff(state, input, now) {
+    // A multi-experiment handoff is a distinct, manual-only operation. Plans
+    // never build `items`, so this branch cannot be reached by the background
+    // runner; a hand-edited plan has its step input rebuilt without them.
+    if (Array.isArray(input?.items)) return this.#handoffMany(state, input, now)
     const target = this.providers.get(input.to)
     const actions = target?.provider.actions
     if (!actions || !Object.hasOwn(actions, input.action)) throw new Error('请先加载目标能力。')
@@ -789,6 +944,120 @@ export class Studio {
     state.pendingHandoffs = state.pendingHandoffs.filter(row => row.key !== key && row.handoffId !== handoffId)
     state.links.unshift({ key, from: input.from, id: input.id, to: input.to, at: now, label: action.label, result })
     return { result, replayed: false }
+  }
+
+  /**
+   * One handoff carrying several finished evaluations into one target project.
+   *
+   * The source's `exportMany` runs inside the source scope; the target's
+   * `receive` is consumed inside that same scope, so the recordings exist only
+   * for the duration of the call. Nothing here stores a stream, an answer or an
+   * absolute path: the durable pending link keeps only the selection, and the
+   * idempotency key also carries every selected video's content fingerprint.
+   */
+  async #handoffMany(state, input, now) {
+    const target = this.providers.get(input.to)
+    const actions = target?.provider.actions
+    if (!actions || !Object.hasOwn(actions, input.action)) throw new Error('请先加载目标能力。')
+    const action = actions[input.action]
+    const from = this.providers.get(input.from)
+    if (!from?.provider?.exportMany) throw new Error('来源能力未加载，或来源能力不支持合并测评。')
+    if (!Array.isArray(action.accepts) || !action.accepts.includes('experiment-set')) {
+      throw new Error('目标动作不接受合并测评，请加载测评制片能力后再试。')
+    }
+    const selection = normalizeExperimentSelection(input.items)
+    if (input.id !== selection[0].id || String(input.version) !== String(selection[0].version)) {
+      throw new Error('交接的主任务与所选第一道测评不一致，请刷新后重新选择。')
+    }
+    const instruction = clean(input.instruction, 500)
+    const items = selection.map(item => ({
+      id: item.id,
+      version: item.version,
+      media: item.media.map(media => ({ runId: media.runId, path: media.path })),
+    }))
+    let outcome = null
+
+    await from.request(async context => {
+      // The visible list is re-read here: a selection is only a request, and
+      // the target's action must still match the current source versions.
+      if (typeof from.provider.list === 'function') {
+        const rows = await from.provider.list(context)
+        const byId = new Map((Array.isArray(rows) ? rows : []).map(row => [row?.id, row]))
+        for (const item of selection) {
+          const row = byId.get(item.id)
+          if (!row) throw new Error('所选测评不在来源能力中，请刷新后重新选择。')
+          if (String(row.version) !== String(item.version)) throw new Error('所选测评已有更新，请刷新后重新选择。')
+          if (row.type === 'running') throw new Error('所选测评还没有结束，请等运行完成后再合并制片。')
+        }
+      }
+
+      const artifact = await from.provider.exportMany(context, items)
+      const prepared = verifyExperimentSet(artifact, selection)
+
+      // The key binds the source, action, ordered selection and versions, and
+      // the content fingerprint of every recording. A re-encoded or replaced
+      // file is therefore a new handoff, while an unchanged retry reuses the
+      // durable pending record and the target's handoffId.
+      const fingerprints = new Map(prepared.media.map(entry => [mediaKey(entry), entry.sha256]))
+      const key = JSON.stringify([
+        input.from, 'handoff', input.to, input.action,
+        selection.map(item => [item.id, item.version]),
+        selection.flatMap(item => item.media.map(media => [
+          item.id, media.runId, media.path, fingerprints.get(mediaKey({ taskId: item.id, runId: media.runId, path: media.path })),
+        ])),
+      ])
+
+      const existing = state.links.find(link => link.key === key)
+      if (existing) { outcome = { result: existing.result, replayed: true }; return }
+      if (state.pendingHandoffs.some(row => row.key === key) && action.handoffIdempotent !== true) {
+        throw new Error(HANDOFF_UNCERTAIN)
+      }
+
+      let pending = state.pendingHandoffs.find(row => row.key === key)
+      if (!pending) {
+        pending = {
+          key, handoffId: randomUUID(), from: input.from, id: selection[0].id, version: selection[0].version,
+          to: input.to, action: input.action, label: action.label, instruction,
+          items, createdAt: now, updatedAt: now, attempts: 0,
+        }
+        state.pendingHandoffs.unshift(pending)
+        await this.writeState(state)
+      }
+      const handoffId = pending.handoffId
+      let result
+      try {
+        // `items` is included because the target re-checks every recording
+        // against the selection it was shown. Streams and answers live only in
+        // this call. The target request stays nested inside the source request.
+        const material = { type: 'experiment-set', title: prepared.title, items, experiments: prepared.experiments, media: prepared.media }
+        result = await target.request(targetContext => action.receive(targetContext, material, instruction, { handoffId, key }))
+      } catch (error) {
+        const current = state.pendingHandoffs.find(row => row.handoffId === handoffId)
+        if (current) {
+          current.attempts = (current.attempts ?? 0) + 1
+          current.lastError = clean(error?.message, 300)
+          current.updatedAt = iso(this.now())
+          await this.writeState(state).catch(() => {})
+        }
+        throw error
+      }
+      state.pendingHandoffs = state.pendingHandoffs.filter(row => row.key !== key && row.handoffId !== handoffId)
+      // All source ids and versions stay on the single link record. The studio
+      // home groups by the first source, so one project is shown once; every
+      // other source can still find its destination through `sources`.
+      state.links.unshift({
+        key, from: input.from, id: selection[0].id, version: selection[0].version,
+        to: input.to, at: now, label: action.label, result,
+        sources: selection.map(item => ({ from: input.from, id: item.id, version: item.version })),
+        media: prepared.media.map(entry => ({
+          taskId: entry.taskId, runId: entry.runId, path: entry.path, bytes: entry.bytes, sha256: entry.sha256,
+        })),
+      })
+      outcome = { result, replayed: false }
+    })
+
+    if (!outcome) throw new Error('来源在交接过程中被中断，请重试。')
+    return outcome
   }
 
   /**

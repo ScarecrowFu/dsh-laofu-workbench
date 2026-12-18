@@ -246,6 +246,30 @@ window.__ModuleLoader__.load({
       .mr-pickbar{position:sticky;bottom:0;z-index:6;display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 2px 2px;padding:10px 14px;border:1px solid var(--lwb-line);border-radius:9px;background:var(--lwb-surface);box-shadow:0 -2px 14px rgba(15,20,25,.07)}
       .mr-pickstats{display:flex;align-items:center;gap:18px;flex:none}
       .mr-pickhint{flex:1;min-width:180px;color:var(--lwb-muted);font-size:12px}
+      /* The produce selection is its own block above the report bar: one is a
+         fact report, the other starts an episode, and they must not look like
+         two buttons of the same choice. */
+      .mr-produce{display:grid;gap:10px;min-width:0;padding:12px;border:1px solid var(--mr-brand-line);border-radius:9px;background:var(--lwb-page)}
+      .mr-produce-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;min-width:0}
+      .mr-produce-title{display:grid;gap:3px;flex:1 1 240px;min-width:0}
+      .mr-produce-title h3{font-size:14px;font-weight:700;line-height:1.4}
+      .mr-produce-title p{color:var(--lwb-muted);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+      .mr-produce-hint{color:var(--lwb-muted);font-size:12px;line-height:1.6}
+      .mr-produce-list{display:grid;gap:6px;min-width:0}
+      .mr-produce-item{display:grid;gap:6px;min-width:0;padding:9px 10px;border:1px solid var(--lwb-line);border-radius:8px;background:var(--lwb-surface)}
+      .mr-produce-task{display:flex;align-items:center;gap:6px 9px;flex-wrap:wrap;min-width:0}
+      .mr-produce-task strong{min-width:0;font-size:13px;font-weight:650;overflow-wrap:anywhere}
+      .mr-produce-order{flex:none;display:inline-grid;place-items:center;min-width:24px;height:20px;padding:0 5px;border-radius:5px;background:var(--mr-tone-soft);color:var(--mr-tone);font-size:11px;font-weight:800;font-variant-numeric:tabular-nums}
+      .mr-produce-media{display:flex;flex-wrap:wrap;gap:4px 12px;min-width:0}
+      .mr-produce-media label{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%;color:var(--lwb-muted);font-size:12px;cursor:pointer}
+      .mr-produce-media input{width:15px;height:15px;flex:none;margin:0;accent-color:var(--mr-brand)}
+      .mr-produce-model{flex:none;color:var(--lwb-ink);font-weight:600}
+      .mr-produce-media code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--lwb-muted);font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+      .mr-produce-size{flex:none;font-variant-numeric:tabular-nums}
+      .mr-produce-empty{color:var(--lwb-muted);font-size:12px;line-height:1.6}
+      .mr-produce-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+      .mr-produce-next{flex:1 1 280px;min-width:0}
+      .mr-produce-limit{margin-left:auto;color:var(--mr-amber);font-size:12px}
       .mr-report{position:fixed;inset:0;z-index:100;display:grid;grid-template-rows:auto minmax(0,1fr);background:rgba(15,20,25,.72);padding:22px}
       .mr-report-bar{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:9px 9px 0 0;background:var(--lwb-surface);border:1px solid var(--lwb-line);border-bottom:none}
       .mr-report-bar strong{font-size:14px;font-weight:650}
@@ -270,7 +294,7 @@ window.__ModuleLoader__.load({
       @media(max-width:1200px){.mr-setup-grid{grid-template-columns:minmax(0,1fr)}.mr-mgroups{max-height:320px}}
       @media(max-width:1100px){.mr-bank-list{--mr-list-floor:422px}.mr-run-grid{grid-template-columns:minmax(0,1fr)!important}}
       @media(max-width:700px){.mr-compare{grid-auto-flow:row;grid-auto-columns:auto}.mr-top{align-items:flex-start;flex-wrap:wrap}.mr-pair{grid-template-columns:1fr}.mr-hrow{grid-template-columns:minmax(0,1fr) auto}.mr-hrow-models{display:none}.mr-stat{gap:10px 16px}}
-      @media(max-width:520px){.mr-startbar{align-items:stretch;flex-direction:column}.mr-startbar .mr-button{width:100%}.mr-drawer-head,.mr-drawer-foot{padding:14px}.mr-drawer-body{padding:14px}.mr-confirm{padding:16px}.mr-confirm-actions .mr-button{flex:1}.mr-run-grid{grid-template-columns:minmax(0,1fr)!important}}
+      @media(max-width:520px){.mr-startbar{align-items:stretch;flex-direction:column}.mr-startbar .mr-button{width:100%}.mr-drawer-head,.mr-drawer-foot{padding:14px}.mr-drawer-body{padding:14px}.mr-confirm{padding:16px}.mr-confirm-actions .mr-button{flex:1}.mr-run-grid{grid-template-columns:minmax(0,1fr)!important}.mr-produce-media label{width:100%}.mr-produce-head{flex-direction:column}.mr-produce-actions .mr-button{width:100%}.mr-produce-limit{margin-left:0}}
       @media(prefers-reduced-motion:reduce){.mr-page *{scroll-behavior:auto!important;animation:none!important}}
     `;
 
@@ -366,6 +390,33 @@ window.__ModuleLoader__.load({
     };
     const answerChars = answer => answerText(answer).length;
     const runModels = task => (task?.runs || []).map(run => run.model?.displayName || run.model?.model || '');
+    /**
+     * Which recorded files are moving pictures. A run directory also holds HTML,
+     * screenshots and scratch output; none of those may be offered as footage,
+     * because a checked "video" is the one thing the target cannot verify itself.
+     */
+    const VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'mov', 'webm', 'mkv']);
+    const isVideoArtifact = path => {
+      const name = typeof path === 'string' ? path.toLowerCase() : '';
+      const dot = name.lastIndexOf('.');
+      return dot > 0 && VIDEO_EXTENSIONS.has(name.slice(dot + 1));
+    };
+    /** The produce handoff is one episode, not an archive: 1..20 evaluations. */
+    const PRODUCE_LIMIT = 20;
+    const footageKey = (taskId, runId, path) => `${taskId}\u0000${runId}\u0000${path}`;
+    const taskVideos = task => {
+      const videos = new Map();
+      for (const run of task?.runs || []) {
+        for (const artifact of run.artifacts || []) {
+          if (!isVideoArtifact(artifact?.path)) continue;
+          const key = footageKey(task.id, run.id, artifact.path);
+          if (videos.has(key)) continue;
+          videos.set(key, { runId: run.id, path: artifact.path, bytes: artifact.bytes,
+            model: run.model?.displayName || run.model?.model || '模型' });
+        }
+      }
+      return [...videos.values()];
+    };
     const taskDuration = task => (task?.runs || []).reduce((max, run) => Math.max(max, runDuration(run) || 0), 0);
     const modelKey = (provider, model) => `${provider}:${model}`;
 
@@ -1850,6 +1901,24 @@ ${closed}
        * reporting on, and the task-level status alone cannot tell the two apart.
        */
       const [picked, setPicked] = React.useState(() => new Set());
+      /**
+       * The version each task was at when it was ticked.
+       *
+       * A refresh can update a task or remove it from the list. Rebuilding the
+       * handoff from whatever is on screen would silently switch to a newer
+       * version or a smaller subset, so the produce handoff is checked against
+       * this snapshot and paused until the creator ticks again.
+       */
+      const [pickedVersions, setPickedVersions] = React.useState(() => new Map());
+      /**
+       * Which recorded videos the produce handoff carries.
+       *
+       * This is separate from the task ticks: a task can be in the report without
+       * footage, or carry footage without being the same set the report covers.
+       * A key names the task, run and relative path, so a refresh that removes a
+       * file also removes the stale tick.
+       */
+      const [footage, setFootage] = React.useState(() => new Set());
       const [reportBusy, setReportBusy] = React.useState(false);
       const [reportView, setReportView] = React.useState(null);
       // The list is the one box that can absorb the height the task list does not use: see
@@ -1857,16 +1926,84 @@ ${closed}
       // their own height and the page stays short.
       const listRef = React.useRef(null);
       const pageRef = React.useRef(null);
+      // The merged-episode panel sits after the history list. This ref lets the
+      // always-visible footer button take the creator there on demand.
+      const produceRef = React.useRef(null);
       useViewportFill(listRef, pageRef, (data.busy || !filtered.length) ? 'no-list' : 'list');
       const settledTask = task => (task.runs || []).every(run => ['succeeded', 'failed', 'cancelled'].includes(run.status));
       const selectableTasks = all.filter(settledTask);
+      // The picked Set keeps insertion order: that is the question order the
+      // episode uses, so the filter must not re-sort it back to list order.
+      const pickedOrder = [...picked].map(id => all.find(task => task.id === id)).filter(Boolean);
       const pickedTasks = all.filter(task => picked.has(task.id));
       const pickedModels = [...new Set(pickedTasks.flatMap(task => runModels(task)))];
-      const togglePick = id => setPicked(previous => {
+      // Compare every tick with the version it was made against. A task that
+      // vanished is just as disqualifying as one that changed: either way the
+      // current list is not the set the creator selected.
+      const pickedChecks = [...picked].map(id => {
+        const version = pickedVersions.get(id);
+        const task = all.find(item => item.id === id);
+        if (!task) return { id, reason: 'missing' };
+        if (version === undefined || version === null || version === '' || String(task.updatedAt) !== String(version)) return { id, reason: 'changed', task };
+        if (!settledTask(task) || !(task.runs || []).length) return { id, reason: 'unsettled', task };
+        return { id, reason: '', task };
+      });
+      const produceIssues = pickedChecks.filter(item => item.reason);
+      const produceStale = produceIssues.length > 0;
+      const produceTasks = pickedChecks.filter(item => !item.reason).map(item => item.task);
+      const produceOverLimit = produceTasks.length > PRODUCE_LIMIT;
+      const produceModels = [...new Set(produceTasks.flatMap(task => runModels(task)))];
+      const produceVideos = produceTasks.flatMap(task => taskVideos(task)
+        .filter(video => footage.has(footageKey(task.id, video.runId, video.path)))
+        .map(video => ({ taskId: task.id, ...video })));
+      const toggleFootage = key => setFootage(previous => {
         const next = new Set(previous);
-        if (next.has(id)) next.delete(id); else next.add(id);
+        if (next.has(key)) next.delete(key); else next.add(key);
         return next;
       });
+      const togglePick = id => {
+        const task = all.find(item => item.id === id);
+        setPicked(previous => {
+          const next = new Set(previous);
+          if (next.has(id)) next.delete(id); else next.add(id);
+          return next;
+        });
+        setPickedVersions(previous => {
+          const next = new Map(previous);
+          if (next.has(id)) next.delete(id);
+          else if (task?.updatedAt !== undefined && task.updatedAt !== null && task.updatedAt !== '') next.set(id, task.updatedAt);
+          return next;
+        });
+      };
+      /**
+       * Take the creator to the merge panel and its first video choice without
+       * changing the selection or navigating away. It is a deliberate jump from
+       * the footer button, never something selection does on its own.
+       */
+      const focusProduce = () => {
+        const node = produceRef.current;
+        if (node && typeof node.scrollIntoView === 'function') {
+          node.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+        if (typeof window === 'undefined' || typeof window.setTimeout !== 'function') return;
+        window.setTimeout(() => {
+          const target = node && typeof node.querySelector === 'function'
+            ? node.querySelector('[data-produce-video]')
+            : null;
+          if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+          else if (node && typeof node.focus === 'function') node.focus({ preventScroll: true });
+        }, 0);
+      };
+      // A refresh can remove a task or a file after it was ticked. Drop those
+      // keys instead of handing a stale path to the next export.
+      React.useEffect(() => {
+        const allowed = new Set(pickedOrder.flatMap(task => taskVideos(task)
+          .map(video => footageKey(task.id, video.runId, video.path))));
+        setFootage(previous => {
+          if ([...previous].every(key => allowed.has(key))) return previous;
+          return new Set([...previous].filter(key => allowed.has(key)));
+        });
+      }, [picked, all]);
       /** Gather one report's inputs: the tasks, plus every renderable artifact inlined. */
       const collectReport = async chosen => {
         const tasks = [];
@@ -2026,23 +2163,136 @@ ${closed}
             task.runs.some(run => answerChars(run.answer) > 0)
               ? h('span', { className: 'mr-num' }, `回答 ${charText(task.runs.reduce((sum, run) => sum + answerChars(run.answer), 0))}`)
               : h('span', { className: 'mr-num' }, '无快照')))));
+      /**
+       * The same ticks, read as one episode instead of a report.
+       *
+       * The item is a request to the host: it names the first task for the
+       * version check, and every task in the picked order with only the videos
+       * the user ticked. The page never reads files or builds the set itself.
+       */
+      const produceItem = produceStale || !produceTasks.length || produceOverLimit ? null : {
+        from: 'model-review',
+        id: produceTasks[0].id,
+        // The snapshot version, never the refreshed one: the host re-reads the
+        // task and must see the exact version this selection described.
+        version: pickedVersions.get(produceTasks[0].id),
+        type: 'experiment-set',
+        title: produceTasks.length === 1
+          ? produceTasks[0].question?.title || '这次测评'
+          : `${produceTasks[0].question?.title || '测评合集'} 等 ${produceTasks.length} 道测评`,
+        items: produceTasks.map(task => ({
+          id: task.id,
+          version: pickedVersions.get(task.id),
+          media: taskVideos(task)
+            .filter(video => footage.has(footageKey(task.id, video.runId, video.path)))
+            .map(video => ({ runId: video.runId, path: video.path })),
+        })),
+        labels: { produce: '合并为一期制片' },
+      };
+      const produceActions = h('div', { className: 'mr-produce-actions' },
+        produceStale
+          ? h('span', { className: 'mr-produce-limit' }, '原勾选已失效；测评报告仍可单独生成。')
+          : h(React.Fragment, null,
+            h('button', {
+              className: 'mr-button ghost', type: 'button', disabled: !footage.size,
+              onClick: () => setFootage(new Set()),
+            }, '取消视频勾选'),
+            produceItem
+              ? (StudioNext
+                ? h('div', { className: 'mr-produce-next' }, h(StudioNext, {
+                  item: produceItem,
+                  label: '交给测评制片',
+                  openPacks,
+                  compact: true,
+                }))
+                : h('span', { className: 'mr-produce-limit' }, '宿主未提供接续入口，请刷新后重试。'))
+              : h('span', { className: 'mr-produce-limit' }, `最多合并 ${PRODUCE_LIMIT} 道题，请减少勾选。`)));
+      const producePanel = picked.size ? h('section', {
+        className: 'mr-produce',
+        'aria-label': '合并为一期制片',
+        'data-produce-panel': 'true',
+        tabIndex: -1,
+        ref: produceRef,
+      },
+        h('div', { className: 'mr-produce-head' },
+          h('div', { className: 'mr-produce-title' },
+            h('h3', null, '合并为一期制片'),
+            h('p', null, '按勾选顺序合并为同一期，附上要用的视频。这不是测评报告。')),
+          h('div', { className: 'mr-actions' },
+            produceStale
+              ? h(Chip, { tone: 'warning' }, `需重新勾选 ${produceIssues.length}`)
+              : h(React.Fragment, null,
+                h(Chip, { tone: 'info' }, `${produceTasks.length} 题`),
+                h(Chip, { tone: 'neutral' }, `${produceModels.length} 个模型`),
+                h(Chip, { tone: produceVideos.length ? 'success' : 'neutral' },
+                  produceVideos.length ? `已关联视频 ${produceVideos.length}` : '待补画面')))),
+        produceStale
+          ? h('p', { className: 'mr-produce-hint', role: 'status' },
+            `勾选后已有 ${produceIssues.length} 道测评发生变化或不在当前列表中。为避免按更新后的版本或剩余题目创建，已暂停合并制片；请重新勾选这些题目（先取消原来的勾选）。测评报告不受影响，仍可单独生成。`)
+          : h('p', { className: 'mr-produce-hint' }, produceOverLimit
+            ? `最多合并 ${PRODUCE_LIMIT} 道题；当前 ${produceTasks.length} 道，请减少勾选后再交接。`
+            : '题序按勾选先后排列。视频只带本机已登记的文件；未勾选视频的题会显示「待补画面」，到制片里再补。'),
+        produceActions,
+        produceStale ? null : h('ol', { className: 'mr-produce-list' }, produceTasks.map((task, index) => {
+          const videos = taskVideos(task);
+          const selected = videos.filter(video => footage.has(footageKey(task.id, video.runId, video.path)));
+          return h('li', { key: task.id, className: 'mr-produce-item' },
+            h('div', { className: 'mr-produce-task' },
+              h('span', { className: 'mr-produce-order' }, String(index + 1).padStart(2, '0')),
+              h('strong', null, task.question?.title || '未命名测评'),
+              h(Chip, { tone: 'neutral' }, `${(task.runs || []).length} 个模型`),
+              h(Chip, { tone: selected.length ? 'success' : 'warning' },
+                selected.length ? `已关联视频 ${selected.length}` : '待补画面')),
+            videos.length
+              ? h('div', { className: 'mr-produce-media' }, videos.map(video => {
+                const key = footageKey(task.id, video.runId, video.path);
+                return h('label', { key, title: video.path },
+                  h('input', {
+                    type: 'checkbox', checked: footage.has(key),
+                    'data-produce-video': 'true',
+                    'aria-label': `为「${task.question?.title || '这次测评'}」选择视频 ${video.path}`,
+                    onChange: () => toggleFootage(key),
+                  }),
+                  h('span', { className: 'mr-produce-model' }, video.model),
+                  h('code', null, video.path),
+                  h('span', { className: 'mr-produce-size' }, bytesText(video.bytes)));
+              }))
+              : h('p', { className: 'mr-produce-empty' }, '这道题没有已登记的视频产物；可以直接合并，之后在制片里补画面。'),
+            videos.length && !selected.length
+              ? h('p', { className: 'mr-produce-empty' }, '未勾选视频：这一题会显示「待补画面」。')
+              : null);
+        }))) : null;
       /** The one place the report is asked for; it stays visible while the list scrolls. */
       const pickBar = all.length ? h('div', { className: 'mr-pickbar' },
         h('div', { className: 'mr-pickstats' },
           h('div', { className: 'mr-stat' }, h('b', null, pickedTasks.length), h('span', null, '已选任务')),
           h('div', { className: 'mr-stat' }, h('b', null, pickedModels.length), h('span', null, '模型并集'))),
         h('span', { className: 'mr-pickhint' }, pickedTasks.length
-          ? `报告将覆盖 ${pickedTasks.length} 道题；产物会内联进 HTML。`
-          : '勾选「已结束」的任务即可生成报告；含失败模型的任务也可以选。'),
+          ? `报告将覆盖 ${pickedTasks.length} 道题；产物会内联进 HTML。要合并为一期制片，点「准备制片」查看面板和视频选择。`
+          : '勾选「已结束」的任务即可生成报告，或合并为一期制片；含失败模型的任务也可以选。'),
         h('div', { className: 'mr-actions' },
           h('button', {
             // Selecting everything is the first thing a user reaches for, so it stays
             // available while nothing is picked yet; only a list with no settled task
             // has nothing to select.
             className: 'mr-button ghost', type: 'button', disabled: !selectableTasks.length || reportBusy,
-            onClick: () => setPicked(new Set(selectableTasks.map(task => task.id))),
+            onClick: () => {
+              setPicked(new Set(selectableTasks.map(task => task.id)));
+              setPickedVersions(new Map(selectableTasks.map(task => [task.id, task.updatedAt])));
+            },
           }, '选中全部可勾选'),
-          h('button', { className: 'mr-button ghost', type: 'button', disabled: !pickedTasks.length || reportBusy, onClick: () => setPicked(new Set()) }, '清空'),
+          h('button', { className: 'mr-button ghost', type: 'button', disabled: !picked.size || reportBusy, onClick: () => {
+            setPicked(new Set());
+            setPickedVersions(new Map());
+          } }, '清空'),
+          h('button', {
+            className: 'mr-button ghost',
+            type: 'button',
+            'data-produce-jump': 'true',
+            'aria-label': '准备制片：查看合并面板和视频选择',
+            disabled: !picked.size || reportBusy,
+            onClick: focusProduce,
+          }, '准备制片'),
           h('button', { className: 'mr-button', type: 'button', disabled: !pickedTasks.length || reportBusy, onClick: viewReport }, reportBusy ? '生成中…' : '在工作台内查看'),
           h('button', { className: 'mr-button primary', type: 'button', disabled: !pickedTasks.length || reportBusy, onClick: exportReport }, reportBusy ? '生成中…' : '导出测评报告'))) : null;
       const listPanel = h('section', { className: 'mr-l1' },
@@ -2070,6 +2320,7 @@ ${closed}
           : h('div', { className: 'mr-l1-body' }, filtered.length
             ? h('div', { className: 'mr-bank-list', ref: listRef }, rows)
             : h(Empty, { glyph: '史', title: '没有符合条件的历史任务', copy: '换个关键词、状态或时间范围试试；也可以先去「开始测评」跑一次。' })),
+        producePanel ? h('div', { className: 'mr-l1-body' }, producePanel) : null,
         pickBar);
       const detailPanel = !detail ? null : h(React.Fragment, null,
         h('section', { className: 'mr-l1' },

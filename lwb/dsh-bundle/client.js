@@ -2465,9 +2465,18 @@ window.__ModuleLoader__.load({
     // current facts are reported: an available writing action removes the
     // tool reminder, and a recorded downstream row means the brief has moved
     // on, so the row stays quiet instead of repeating old advice.
+    // A merged handoff keeps one link record for the whole selection. Home
+    // groups by the first source so the created project is shown once; every
+    // other source can still find the same destination through `sources`.
+    const studioLinkSources = link => Array.isArray(link?.sources) && link.sources.length
+      ? link.sources.filter(source => source && typeof source.from === 'string' && typeof source.id === 'string')
+      : [];
+    const studioLinkCovers = (link, from, id) => Boolean(link
+      && ((link.from === from && link.id === id)
+        || studioLinkSources(link).some(source => source.from === from && source.id === id)));
     const studioBriefBlockers = (row, { links = [], hasWritingAction = false } = {}) => {
       if (!row || row.from !== 'studio' || row.type !== 'idea' || row.archived) return null;
-      if ((Array.isArray(links) ? links : []).some(link => link && link.from === 'studio' && link.id === row.id)) return null;
+      if ((Array.isArray(links) ? links : []).some(link => studioLinkCovers(link, 'studio', row.id))) return null;
       const text = [row.title, row.note].filter(Boolean).join('\n');
       const unverified = /版本|发布|v?\d+\.\d+/u.test(text);
       const missingTool = !hasWritingAction;
@@ -3090,7 +3099,7 @@ window.__ModuleLoader__.load({
       // The guidance card follows the id the host returned, not the title.
       const flowBrief = flow?.id ? data.briefs.find(row => row.id === flow.id && !row.archived) || null : null;
       const flowCheckName = flowBrief ? creatorNameOf(flowBrief.creatorId) : '';
-      const flowHanded = Boolean(flowBrief && writingAction && data.links.some(link => link.from === 'studio' && link.id === flowBrief.id && link.to === writingAction.to));
+      const flowHanded = Boolean(flowBrief && writingAction && data.links.some(link => studioLinkCovers(link, 'studio', flowBrief.id) && link.to === writingAction.to));
       const homeBriefing = studioHomeBriefing({
         pending: data.pendingHandoffs?.length || 0,
         attention: attentionRows,
@@ -3188,7 +3197,7 @@ window.__ModuleLoader__.load({
         // A local manuscript must pass through the editor's explicit “已定稿”
         // checkbox. Direct handoff shortcuts in this menu skipped it.
         const next = localScript ? [] : actions.filter(action => action.accepts.includes(row.type));
-        const linked = related ? [] : data.links.filter(link => link.from === row.from && link.id === row.id);
+        const linked = related ? [] : data.links.filter(link => studioLinkCovers(link, row.from, row.id));
         const group = depth === 0 ? groupByKey.get(identity(row.from, row.id)) : null;
         const latest = group?.latest?.row || row;
         const step = studioNextStep(latest, safeActions);
@@ -4725,6 +4734,31 @@ window.__ModuleLoader__.load({
       return rows.sort((left, right) => rank(left.action.key) - rank(right.action.key));
     }
 
+    /** A selection recording is always a `/`-separated path relative to its run. */
+    function studioNextMediaPath(value) {
+      if (typeof value !== 'string' || !value || value.length > 500) return false;
+      if (value.includes('\0') || value.includes('\\')) return false;
+      if (value.startsWith('/') || /^[A-Za-z]:/u.test(value)) return false;
+      return value.split('/').every(part => part && part !== '.' && part !== '..');
+    }
+
+    /**
+     * Exactly what the studio is allowed to receive for a merged handoff:
+     * every selected task id/version in the page's order, each with only the
+     * explicitly checked recording references. Unknown fields never travel.
+     */
+    function studioNextSelection(item) {
+      return Array.isArray(item?.items) ? item.items.map(row => ({
+        id: row?.id,
+        version: row?.version,
+        media: (Array.isArray(row?.media) ? row.media : []).map(media => ({ runId: media?.runId, path: media?.path })),
+      })) : [];
+    }
+
+    function studioNextSelectionKey(item) {
+      return JSON.stringify(studioNextSelection(item));
+    }
+
     /** Why this exact version cannot be continued, or '' when it can. */
     function studioNextProblem(overview, item) {
       if (!item || typeof item !== 'object') return '没有指定要接续的作品。';
@@ -4734,7 +4768,41 @@ window.__ModuleLoader__.load({
       if (!overview) return '';
       const source = (overview.sources || []).find(entry => entry.id === item.from);
       if (source?.error) return `来源能力读取失败：${source.error}`;
-      const row = (source?.rows || []).find(entry => entry.id === item.id);
+      const rows = source?.rows || [];
+      // A merged handoff names one task in `id` for routing, but the actual
+      // selection is `items`. Every source id and version is checked here, so
+      // a stale or unloaded question cannot be smuggled into the request.
+      if (item.type === 'experiment-set') {
+        const items = Array.isArray(item.items) ? item.items : [];
+        if (!items.length || items.length > 20) return '合并制片需选择 1 至 20 道测评。';
+        const seen = new Set();
+        let mediaCount = 0;
+        for (let index = 0; index < items.length; index += 1) {
+          const selected = items[index];
+          if (!selected || typeof selected !== 'object' || typeof selected.id !== 'string' || !selected.id
+            || selected.version === undefined || selected.version === null) {
+            return `第 ${index + 1} 道测评缺少任务或版本，无法合并。`;
+          }
+          if (seen.has(selected.id)) return '同一道测评不能重复加入同一期制片。';
+          seen.add(selected.id);
+          const media = selected.media === undefined ? [] : selected.media;
+          if (!Array.isArray(media) || media.some(entry => !entry || typeof entry.runId !== 'string'
+            || !entry.runId || !studioNextMediaPath(entry.path))) {
+            return `第 ${index + 1} 道测评的视频选择无效。`;
+          }
+          mediaCount += media.length;
+          if (mediaCount > 100) return '一次最多附加 100 段已登记的视频。';
+          const row = rows.find(entry => entry.id === selected.id);
+          if (!row) return `第 ${index + 1} 道测评不在来源能力中，或来源能力尚未加载。请刷新后重试。`;
+          if (String(row.version) !== String(selected.version)) return `第 ${index + 1} 道测评已有更新，请刷新后在最新版本上继续。`;
+          if (row.type === 'running') return `第 ${index + 1} 道测评尚未结束，请等结束后再合并制片。`;
+        }
+        if (item.id !== items[0].id || String(item.version) !== String(items[0].version)) {
+          return '交接的主任务与所选第一道测评不一致，请刷新后重新选择。';
+        }
+        return '';
+      }
+      const row = rows.find(entry => entry.id === item.id);
       if (!row) return '这条记录不在来源能力中，或来源能力尚未加载。请刷新后重试。';
       if (String(row.version) !== String(item.version)) return '这条记录已有更新，请刷新后在最新版本上继续。';
       if (row.type !== item.type) return `这条记录当前类型是「${row.type}」，不能按「${item.type}」接续。`;
@@ -4747,7 +4815,14 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('');
       const [notice, setNotice] = React.useState('');
       const [busy, setBusy] = React.useState('');
+      const [finished, setFinished] = React.useState(false);
       const [ticket, setTicket] = React.useState(0);
+      // Click-time guards, not only rendered state: a double click can land
+      // before React re-renders, and a completed handoff must not be submitted
+      // again by a second click.
+      const inFlight = React.useRef(false);
+      const done = React.useRef(false);
+      const selectionKey = studioNextSelectionKey(item);
       React.useEffect(() => {
         let live = true;
         setLoading(true);
@@ -4757,11 +4832,23 @@ window.__ModuleLoader__.load({
           .finally(() => { if (live) setLoading(false); });
         return () => { live = false; };
       }, [item?.from, item?.id, item?.version, item?.type, ticket]);
+      React.useEffect(() => {
+        // A new selection is a new handoff; the old "done" guard no longer applies.
+        done.current = false;
+        setFinished(false);
+      }, [selectionKey]);
       const problem = overview ? studioNextProblem(overview, item) : '';
       const targets = studioNextTargets(overview, item);
+      const selectedCount = Array.isArray(item?.items) ? item.items.length : 0;
       const retry = () => { setError(''); setTicket(value => value + 1); };
       const handoff = async (target) => {
-        if (busy) return;
+        if (inFlight.current || done.current) return;
+        // The selection is captured once per click. If the page mutates it
+        // during the await, this exact snapshot is still what gets sent and
+        // the change is refused rather than silently widened.
+        const selectionSignature = studioNextSelectionKey(item);
+        const payloadItems = studioNextSelection(item);
+        inFlight.current = true;
         setBusy(target.action.key); setError(''); setNotice('');
         try {
           // The displayed overview may be a moment old; the click re-reads it
@@ -4770,6 +4857,9 @@ window.__ModuleLoader__.load({
           setOverview(fresh);
           const stale = studioNextProblem(fresh, item);
           if (stale) throw new Error(stale);
+          if (studioNextSelectionKey(item) !== selectionSignature) {
+            throw new Error('选择的题目在交接过程中发生变化，请重新确认后再继续。');
+          }
           const available = studioNextTargets(fresh, item)
             .some(row => row.to === target.to && row.action.key === target.action.key);
           if (!available) throw new Error('目标能力已卸载或这个接续动作已不可用，请刷新后重试。');
@@ -4777,9 +4867,12 @@ window.__ModuleLoader__.load({
             revision: fresh.revision, op: 'handoff',
             from: item.from, id: item.id, version: item.version,
             to: target.to, action: target.action.key,
+            ...(item.type === 'experiment-set' ? { items: payloadItems } : {}),
             ...(item.instruction ? { instruction: item.instruction } : {}),
           });
           studioNextOverview = null;
+          done.current = true;
+          setFinished(true);
           if (!result?.menu) {
             setNotice('已交接完成。请打开目标能力包核对新建的本地草稿。');
             return;
@@ -4789,6 +4882,7 @@ window.__ModuleLoader__.load({
         } catch (cause) {
           setError(cause.message);
         } finally {
+          inFlight.current = false;
           setBusy('');
         }
       };
@@ -4800,7 +4894,8 @@ window.__ModuleLoader__.load({
       },
         h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'baseline' } },
           h('strong', { style: { fontSize: '14px' } }, label),
-          item?.title ? h('span', { style: muted }, `基于「${item.title}」`) : null),
+          item?.title ? h('span', { style: muted }, `基于「${item.title}」`) : null,
+          selectedCount ? h('span', { style: muted }, `已选 ${selectedCount} 道测评`) : null),
         description ? h('p', { style: muted }, description) : null,
         loading ? h('p', { style: muted, role: 'status' }, '正在读取可接续的能力…') : null,
         !loading && error ? h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
@@ -4817,7 +4912,7 @@ window.__ModuleLoader__.load({
             targets.map(target => button('lwb-primary-button',
               `${item.labels?.[target.action.key] || target.action.label} · ${target.packName}`,
               () => void handoff(target),
-              { key: `${target.to}:${target.action.key}`, disabled: Boolean(busy) })))
+              { key: `${target.to}:${target.action.key}`, disabled: Boolean(busy) || finished })))
           : null,
         notice ? h('p', { className: 'lwb-pack-feedback', role: 'status', 'data-tone': 'success', style: { margin: 0 } }, notice) : null,
         targets.length ? h('p', { style: muted }, '只创建本地草稿或项目；不会上传、提交或调用发布。') : null,

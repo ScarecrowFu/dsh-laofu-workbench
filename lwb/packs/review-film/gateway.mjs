@@ -27,6 +27,10 @@ import { buildVoiceTimeline, parseWav } from './engine/timeline.mjs'
 import { buildCovers as runCovers, readCover as runReadCover } from './engine/cover.mjs'
 import { archiveEpisode as runArchive, checkArchive as runCheckArchive } from './engine/archive.mjs'
 import {
+  linkManualFootage,
+  unlinkManualFootage,
+} from './engine/link-footage.mjs'
+import {
   RECORD_LIMITS,
   RecordingError,
   adoptRecording,
@@ -117,6 +121,57 @@ export class ReviewFilmGateway extends LwbPackGateway {
       const episode = await this.store.saveFacts(request?.id, request?.source, request?.expectedRevision)
       return { episode, plan: await this.planFor(request.id) }
     })
+  }
+
+  /**
+   * Manually attach one video that already belongs to this episode to one
+   * question/model run of a multi-question handoff. The browser only names the
+   * three ids; the path, bytes and hash are read from this episode's assets and
+   * verified on disk. The existing revision guard still decides conflicts.
+   */
+  async linkFootage(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const project = await this.store.readProject(request?.id)
+      const outcome = await linkManualFootage({
+        episodeDir: project.dir,
+        facts: project.facts,
+        assets: project.assets,
+        selection: { taskId: request?.taskId, runId: request?.runId, alias: request?.alias },
+        signal: this.scope.signal,
+      })
+      return this.persistFootage(request, project, outcome)
+    })
+  }
+
+  /** Remove one manual reference only; asset files and automatic entries stay. */
+  unlinkFootage(request) {
+    return this.scope.request(async (context) => {
+      this.store.assertWorkspace(context)
+      const project = await this.store.readProject(request?.id)
+      const outcome = unlinkManualFootage({
+        facts: project.facts,
+        selection: { taskId: request?.taskId, runId: request?.runId, alias: request?.alias },
+      })
+      return this.persistFootage(request, project, outcome)
+    })
+  }
+
+  /** Save the manual evidence change under the caller's revision, then re-plan. */
+  async persistFootage(request, project, outcome) {
+    const episode = outcome.changed
+      ? await this.store.saveFacts(
+        request?.id,
+        `${JSON.stringify(outcome.facts, null, 2)}\n`,
+        request?.expectedRevision ?? project.episode.revision,
+      )
+      : (await this.store.getEpisode(request?.id)).episode
+    return {
+      episode,
+      media: outcome.media,
+      changed: outcome.changed,
+      plan: await this.planFor(request?.id),
+    }
   }
 
   async saveStoryboard(request) {
@@ -1067,6 +1122,8 @@ const remotes = declareRemotes(ReviewFilmGateway.prototype, [
   'getEpisode',
   'saveScript',
   'saveFacts',
+  'linkFootage',
+  'unlinkFootage',
   'saveStoryboard',
   'saveAssets',
   'saveNumbers',

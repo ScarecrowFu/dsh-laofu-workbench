@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import { SIZES } from './engine/cover.mjs'
+import { applyExperimentSet } from './engine/experiment-set.mjs'
 
 function handoffOf(value) {
   if (!value || typeof value !== 'object') return null
@@ -60,8 +61,9 @@ export function filmStudio(store, runs) {
     },
     actions: {
       produce: {
-        accepts: ['experiment', 'idea'], label: '创建制片项目', handoffIdempotent: true,
+        accepts: ['experiment', 'idea', 'experiment-set'], label: '创建制片项目', handoffIdempotent: true,
         async receive(ctx, material, _instruction, handoff) {
+          if (material?.type === 'experiment-set') return applyExperimentSet(store, material, handoff)
           const sourceHandoff = handoffOf(handoff)
           if (sourceHandoff) {
             const existing = store.entries().find(entry => entry.sourceHandoff?.handoffId === sourceHandoff.handoffId)

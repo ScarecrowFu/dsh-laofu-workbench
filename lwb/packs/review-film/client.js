@@ -384,6 +384,600 @@ window.__ModuleLoader__.load({
       return btoa(binary);
     }
 
+    /* multi-evidence helpers: pure, no React or DOM. */
+    function evidenceJson(text, fallback) {
+      try { return JSON.parse(text); } catch { return fallback; }
+    }
+
+    function sameEvidenceId(left, right) {
+      if (left === undefined || left === null || right === undefined || right === null) return false;
+      return String(left) === String(right);
+    }
+
+    function evidenceText(value) {
+      return typeof value === 'string' && value.trim() ? value.trim() : '';
+    }
+
+    function evidenceModel(run) {
+      const value = run && run.model;
+      if (typeof value === 'string' && value.trim()) return { label: value.trim(), known: true };
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const key of ['model', 'id', 'name', 'label', 'displayName']) {
+          const label = evidenceText(value[key]);
+          if (label) return { label, known: true };
+        }
+      }
+      return { label: '模型未提供', known: false };
+    }
+
+    function evidenceStatus(value) {
+      const raw = evidenceText(value);
+      if (!raw) return { label: '状态未提供', tone: null, kind: 'missing', known: false };
+      const key = raw.toLowerCase();
+      if (['succeeded', 'success', 'ok', 'completed', 'complete', 'done', 'finished'].includes(key)) {
+        return { label: '成功', tone: 'green', kind: 'succeeded', known: true };
+      }
+      if (['failed', 'failure', 'error'].includes(key)) {
+        return { label: '失败', tone: 'red', kind: 'failed', known: true };
+      }
+      if (['cancelled', 'canceled', 'aborted'].includes(key)) {
+        return { label: '取消', tone: 'orange', kind: 'cancelled', known: true };
+      }
+      if (['running', 'queued', 'pending', 'cancelling'].includes(key)) {
+        return { label: '未结束', tone: 'orange', kind: 'running', known: true };
+      }
+      return { label: raw, tone: null, kind: 'unknown', known: true };
+    }
+
+    /**
+     * Render first/cumulative metrics without assuming missing fields are zero.
+     * Returns null when nothing trustworthy can be shown.
+     */
+    function evidenceMetricText(value) {
+      if (value === undefined || value === null) return null;
+      if (typeof value === 'number') return Number.isFinite(value) ? String(value) : null;
+      if (typeof value === 'string') return value.trim() || null;
+      if (typeof value !== 'object' || Array.isArray(value)) return null;
+      const parts = [];
+      const tokens = value.tokens && typeof value.tokens === 'object' && !Array.isArray(value.tokens) ? value.tokens : null;
+      if (tokens) {
+        const labels = [['uncachedInput', '未缓存输入'], ['input', '输入'], ['output', '输出'], ['cacheRead', '缓存读'], ['cacheWrite', '缓存写']];
+        const fields = [];
+        let total = 0;
+        let any = false;
+        for (const [key, label] of labels) {
+          const count = tokens[key];
+          if (Number.isSafeInteger(count) && count >= 0) {
+            fields.push(`${label} ${count}`);
+            total += count;
+            any = true;
+          }
+        }
+        if (any) parts.push(`Token ${fields.join(' · ')} · 合计 ${total}`);
+      }
+      for (const [key, label, unit] of [['seconds', '耗时', 's'], ['durationSeconds', '耗时', 's'], ['durationMs', '耗时', 'ms'], ['cost', '成本', ''], ['total', '总量', '']]) {
+        const item = value[key];
+        if (item === undefined || item === null) continue;
+        if (typeof item !== 'number' && typeof item !== 'string') continue;
+        parts.push(`${label} ${item}${unit}`);
+      }
+      if (!parts.length) {
+        for (const [key, item] of Object.entries(value)) {
+          if (key === 'tokens') continue;
+          if (!['string', 'number', 'boolean'].includes(typeof item)) continue;
+          parts.push(`${key} ${item}`);
+          if (parts.length >= 4) break;
+        }
+      }
+      return parts.length ? parts.join('；') : null;
+    }
+
+    function evidenceAssetHash(asset) {
+      const origin = asset && asset.origin && typeof asset.origin === 'object' && !Array.isArray(asset.origin) ? asset.origin : null;
+      return (evidenceText(asset && asset.sha256) || evidenceText(origin && origin.sha256)).toLowerCase();
+    }
+
+    function evidenceIsVideo(asset, file) {
+      const kind = evidenceText(asset && asset.kind).toLowerCase();
+      if (kind) return kind === 'video';
+      const origin = asset && asset.origin && typeof asset.origin === 'object' && !Array.isArray(asset.origin) ? asset.origin : null;
+      const originKind = evidenceText(origin && origin.kind).toLowerCase();
+      if (originKind) return originKind === 'page-recording' || originKind === 'experiment-video'
+        || FOOTAGE_VIDEO_EXT.some((ext) => file.toLowerCase().endsWith(ext));
+      return FOOTAGE_VIDEO_EXT.some((ext) => file.toLowerCase().endsWith(ext));
+    }
+
+    /**
+     * One media record against this episode's asset table. `linked` is true only
+     * when the alias resolves to an actual video asset whose recorded hash (when
+     * one exists) matches the record. A missing hash is normal for older native
+     * samples and is never reported as a swapped asset.
+     */
+    function evidenceMediaView(item, assets) {
+      const alias = evidenceText(item && item.alias);
+      const assetKnown = Boolean(assets);
+      const asset = assetKnown && alias ? assets[alias] : null;
+      const rawFile = evidenceText(asset && asset.file);
+      const file = rawFile ? rawFile.split('/').pop() : '';
+      const title = evidenceText(asset && asset.title);
+      const itemHash = evidenceText(item && item.sha256).toLowerCase();
+      const assetHash = evidenceAssetHash(asset);
+      const validHash = /^[a-f0-9]{64}$/u;
+      let status = 'ok';
+      let problem = '';
+      if (!assetKnown) {
+        status = 'unknown';
+        problem = '关联待核对';
+      } else if (!asset) {
+        status = 'missing';
+        problem = '素材未找到';
+      } else if (!rawFile) {
+        status = 'unparsed';
+        problem = '素材路径待核对';
+      } else if (!evidenceIsVideo(asset, file)) {
+        status = 'not-video';
+        problem = '不是视频，待核对';
+      } else if (itemHash && assetHash
+        && (itemHash !== assetHash || !validHash.test(itemHash) || !validHash.test(assetHash))) {
+        status = 'hash';
+        problem = '摘要不一致，待核对';
+      }
+      return {
+        alias,
+        // A file name or title is what the creator recognises; the internal
+        // alias is only kept for matching and for the detail line.
+        label: (title && title !== alias ? title : file) || alias || '未命名素材',
+        file,
+        status,
+        problem,
+        linked: status === 'ok',
+        assetKnown,
+        manual: Boolean(item && item.manual === true),
+        path: evidenceText(item && item.path),
+      };
+    }
+
+    /**
+     * Normalize an experiment-set handed to this episode. Only an explicit
+     * `evidence.experiments` array triggers the multi-evidence view, so old
+     * single-experiment projects and every other page keep their behaviour.
+     * Videos come only from `evidence.media`; run artifacts are never counted.
+     */
+    function multiEvidenceView(detail) {
+      const facts = evidenceJson(detail && detail.facts, null);
+      const evidence = facts && typeof facts === 'object' && !Array.isArray(facts) ? facts.evidence : null;
+      if (!evidence || typeof evidence !== 'object' || !Array.isArray(evidence.experiments) || evidence.experiments.length === 0) return null;
+      const rawAssets = typeof (detail && detail.assets) === 'string'
+        ? evidenceJson(detail.assets, null)
+        : (detail && detail.assets);
+      const assets = rawAssets && typeof rawAssets === 'object' && !Array.isArray(rawAssets) ? rawAssets : null;
+      const assetsKnown = Boolean(assets);
+      const mediaProvided = Array.isArray(evidence.media);
+      const media = mediaProvided
+        ? evidence.media.filter((item) => item && typeof item === 'object' && !Array.isArray(item))
+        : [];
+      const experiments = evidence.experiments.map((raw, index) => {
+        const exp = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+        const question = exp.question && typeof exp.question === 'object' && !Array.isArray(exp.question) ? exp.question : null;
+        const title = evidenceText(exp.title) || evidenceText(question && question.title) || `第 ${index + 1} 题`;
+        const prompt = evidenceText(question && question.prompt);
+        const runs = Array.isArray(exp.runs)
+          ? exp.runs.filter((run) => run && typeof run === 'object' && !Array.isArray(run))
+          : [];
+        const taskMedia = media.filter((item) => sameEvidenceId(item.taskId, exp.id));
+        const runsView = runs.map((run, runIndex) => {
+          const model = evidenceModel(run);
+          const status = evidenceStatus(run.status);
+          const answerProvided = typeof run.answer === 'string';
+          const answer = answerProvided ? run.answer : '';
+          const firstProvided = run.first !== undefined && run.first !== null;
+          const cumulativeProvided = run.cumulative !== undefined && run.cumulative !== null;
+          const firstText = evidenceMetricText(run.first);
+          const cumulativeText = evidenceMetricText(run.cumulative);
+          const runMedia = taskMedia
+            .filter((item) => sameEvidenceId(item.runId, run.id))
+            .map((item) => evidenceMediaView(item, assets));
+          const artifacts = Array.isArray(run.artifacts)
+            ? run.artifacts.filter((item) => typeof item === 'string' && item.trim())
+            : [];
+          const missing = [];
+          if (!model.known) missing.push('模型未提供');
+          if (!status.known) missing.push('状态未提供');
+          if (!answerProvided) missing.push('原始回答未提供');
+          else if (!answer.trim()) missing.push('原始回答为空');
+          if (!firstProvided) missing.push('首轮数据未提供');
+          else if (!firstText) missing.push('首轮数据无法展示');
+          if (!cumulativeProvided) missing.push('累计数据未提供');
+          else if (!cumulativeText) missing.push('累计数据无法展示');
+          if (!mediaProvided) missing.push('视频关联未提供');
+          else if (runMedia.length === 0) missing.push('待补画面');
+          else if (!assetsKnown) missing.push('画面关联待核对');
+          else if (!runMedia.some((item) => item.linked)) {
+            missing.push(runMedia.every((item) => item.status === 'missing') ? '素材未找到' : '画面关联待核对');
+          } else if (runMedia.some((item) => item.status !== 'ok')) {
+            missing.push('另有画面关联待核对');
+          }
+          if (runMedia.some((item) => !item.alias)) missing.push('视频文件名未提供');
+          if (runMedia.some((item) => item.status === 'missing') && !missing.includes('素材未找到')) missing.push('素材未找到');
+          return {
+            key: `${index}-${runIndex}`,
+            id: run.id === undefined || run.id === null ? '' : String(run.id),
+            model,
+            status,
+            answer: answerProvided ? (answer.trim() ? answer : '（空回答）') : '未提供原始回答',
+            answerProvided,
+            firstText,
+            cumulativeText,
+            media: runMedia,
+            artifacts,
+            missing,
+          };
+        });
+        const unmatchedMedia = taskMedia.filter((item) => !runs.some((run) => sameEvidenceId(item.runId, run.id)));
+        const missing = [];
+        if (!evidenceText(exp.id)) missing.push('题目标识未提供');
+        if (!question) missing.push('题目未提供');
+        if (runs.length === 0) missing.push('模型轮次未提供');
+        if (unmatchedMedia.length) missing.push(`${unmatchedMedia.length} 条视频未标注有效轮次`);
+        return { key: String(index), id: exp.id, title, prompt, question: Boolean(question), runs: runsView, missing };
+      });
+      const allRuns = experiments.flatMap((exp) => exp.runs);
+      const models = new Set();
+      let unlabeledModels = 0;
+      let failed = 0;
+      let cancelled = 0;
+      for (const run of allRuns) {
+        if (run.model.known) models.add(run.model.label);
+        else unlabeledModels += 1;
+        if (run.status.kind === 'failed') failed += 1;
+        if (run.status.kind === 'cancelled') cancelled += 1;
+      }
+      const matchedMedia = media.filter((item) => experiments.some((exp) => (
+        sameEvidenceId(exp.id, item.taskId) && exp.runs.some((run) => sameEvidenceId(run.id, item.runId))
+      )));
+      const orphanMedia = media.filter((item) => !experiments.some((exp) => (
+        sameEvidenceId(exp.id, item.taskId) && exp.runs.some((run) => sameEvidenceId(run.id, item.runId))
+      )));
+      // Coverage is per run: one resolvable, current-episode video asset is
+      // required, and a missing/mismatched/non-video asset does not count.
+      const uncoveredRuns = allRuns.filter((run) => !run.media.some((item) => item.linked));
+      const linkedVideos = mediaProvided && assets
+        ? matchedMedia.filter((item) => evidenceMediaView(item, assets).linked).length
+        : null;
+      const brokenMedia = mediaProvided && assets ? matchedMedia.length - linkedVideos : null;
+      // Unknown assets are null, not zero: the page must not claim coverage it
+      // cannot verify. `brokenRuns` separates "needs checking" from "no video".
+      const pending = mediaProvided && assets ? uncoveredRuns.length : null;
+      const brokenRuns = pending === null ? null : uncoveredRuns.filter((run) => run.media.length > 0).length;
+      return {
+        experiments,
+        runCount: allRuns.length,
+        modelCount: models.size,
+        unlabeledModels,
+        failed,
+        cancelled,
+        mediaProvided,
+        mediaCount: media.length,
+        linkedVideos,
+        brokenMedia,
+        orphanMedia: orphanMedia.length,
+        pending,
+        brokenRuns,
+        assetsKnown: Boolean(assets),
+      };
+    }
+
+    /* The manual-link card only offers files already registered under media/. */
+    const FOOTAGE_VIDEO_EXT = ['.mp4', '.mov', '.m4v', '.webm', '.mkv'];
+
+    function footageFile(file) {
+      const raw = evidenceText(file);
+      if (!raw || raw.includes('\\') || raw.startsWith('/') || /^[A-Za-z]:/u.test(raw)) return '';
+      const parts = raw.split('/');
+      if (parts.length < 2 || parts[0] !== 'media') return '';
+      if (parts.some((part) => !part || part === '.' || part === '..')) return '';
+      const name = parts[parts.length - 1].toLowerCase();
+      return FOOTAGE_VIDEO_EXT.some((ext) => name.endsWith(ext)) ? raw : '';
+    }
+
+    /**
+     * Everything the manual-link card needs, derived from the same evidence
+     * view: available episode videos, question/model choices and the existing
+     * manual references. Never invents a video from an artifact or a path.
+     */
+    function footageLinkView(detail, existingView) {
+      const view = existingView || multiEvidenceView(detail);
+      if (!view) return null;
+      const facts = evidenceJson(detail && detail.facts, null);
+      const evidence = facts && typeof facts === 'object' && !Array.isArray(facts)
+        && facts.evidence && typeof facts.evidence === 'object' && !Array.isArray(facts.evidence)
+        ? facts.evidence
+        : {};
+      const rawAssets = evidenceJson(detail && detail.assets, {});
+      const assets = rawAssets && typeof rawAssets === 'object' && !Array.isArray(rawAssets) ? rawAssets : {};
+      const videos = Object.entries(assets).map(([alias, asset]) => {
+        const file = footageFile(asset && asset.file);
+        if (!file) return null;
+        const name = file.split('/').pop() || alias;
+        const title = evidenceText(asset && asset.title);
+        return {
+          alias,
+          file,
+          title: title && title !== alias ? title : name,
+        };
+      }).filter(Boolean);
+      const questions = view.experiments.map((exp) => ({
+        id: exp.id === undefined || exp.id === null ? '' : String(exp.id),
+        title: exp.title,
+        runs: exp.runs.filter((run) => run.id).map((run) => ({
+          id: run.id,
+          label: run.model.label,
+          status: run.status.label,
+          mediaCount: run.media.length,
+        })),
+      })).filter((exp) => exp.id);
+      const rawMedia = Array.isArray(evidence.media) ? evidence.media : [];
+      const manualLinks = rawMedia.filter((item) => item && typeof item === 'object' && item.manual === true).map((item) => {
+        const question = view.experiments.find((exp) => sameEvidenceId(exp.id, item.taskId));
+        const run = question ? question.runs.find((candidate) => sameEvidenceId(candidate.id, item.runId)) : null;
+        const alias = evidenceText(item.alias);
+        const asset = alias ? assets[alias] : null;
+        const file = footageFile(asset && asset.file);
+        const name = file ? file.split('/').pop() : '';
+        const title = evidenceText(asset && asset.title);
+        return {
+          taskId: item.taskId === undefined || item.taskId === null ? '' : String(item.taskId),
+          runId: item.runId === undefined || item.runId === null ? '' : String(item.runId),
+          alias,
+          file,
+          videoLabel: (title && title !== alias ? title : name) || name || alias || '未命名素材',
+          title: question ? question.title : '未知题目',
+          model: run ? run.model.label : '未知模型',
+        };
+      });
+      return {
+        mediaProvided: view.mediaProvided,
+        assetsKnown: view.assetsKnown,
+        videos,
+        questions,
+        manualLinks,
+      };
+    }
+
+    function MultiEvidencePanel({ view, onFillMissing, manualOpen, onToggleManual }) {
+      const titles = view.experiments.map((exp) => exp.title).join('、');
+      const modelText = view.modelCount === 0
+        ? '模型未提供'
+        : `${view.modelCount} 个模型${view.unlabeledModels ? `（另 ${view.unlabeledModels} 个未标注）` : ''}`;
+      const videoText = !view.mediaProvided
+        ? '已关联视频未提供'
+        : !view.assetsKnown
+          ? `已关联视频未确认（${view.mediaCount} 条记录）`
+          : `${view.linkedVideos} 条已关联视频${view.brokenMedia ? ` · ${view.brokenMedia} 条待核对` : ''}`;
+      const pendingText = !view.mediaProvided
+        ? '待补画面未提供'
+        : !view.assetsKnown
+          ? `画面关联待核对（${view.runCount} 轮）`
+          : view.pending === 0
+            ? '画面已齐（仅关联状态）'
+            : view.brokenRuns === view.pending
+              ? `画面关联待核对 ${view.brokenRuns}`
+              : `待补画面 ${view.pending - view.brokenRuns}${view.brokenRuns ? ` · 待核对 ${view.brokenRuns}` : ''}`;
+      const notes = [];
+      const manualCount = view.experiments.reduce((total, exp) => total
+        + exp.runs.reduce((sum, run) => sum + run.media.filter((item) => item.manual).length, 0), 0);
+      if (!view.mediaProvided) notes.push('本题组没有提供视频关联清单，页面不会把缺口当成 0。');
+      if (view.mediaProvided && !view.assetsKnown) notes.push('素材表未提供或无法解析，画面关联只能待核对；这不代表没有画面，也不代表画面已齐。');
+      if (manualCount) notes.push(`${manualCount} 条画面是手动选的参考画面；可在下方「补画面 · 选题目与视频」单独撤销。`);
+      if (view.assetsKnown && view.brokenMedia) notes.push(`${view.brokenMedia} 条视频记录未对上有效视频素材（未登记、摘要不一致或不是视频），这只是关联状态，请先核对。`);
+      if (view.orphanMedia) notes.push(`${view.orphanMedia} 条视频不属于本轮题目或轮次，未计入已关联视频。`);
+      if (view.unlabeledModels) notes.push(`${view.unlabeledModels} 个模型轮次没有模型名，未计入模型数量。`);
+      return h('section', { className: 'rf-card', 'data-multi-evidence': 'true' },
+        h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+          h('div', { style: { minWidth: 0 } },
+            h('h2', null, '本期证据 · 多题合并'),
+            h('p', { className: 'rf-muted' }, `来自 ${view.experiments.length} 道题：${titles}`)),
+          h('div', { className: 'rf-actions' },
+            h('button', {
+              className: 'rf-button',
+              type: 'button',
+              'data-primary': view.pending > 0 ? 'true' : 'false',
+              onClick: onFillMissing,
+            }, view.pending > 0 ? `补画面（${view.pending}）` : '补画面 / 录屏'),
+            h('button', {
+              className: 'rf-button',
+              type: 'button',
+              'data-footage-toggle': 'true',
+              'aria-expanded': manualOpen ? 'true' : 'false',
+              'aria-controls': 'rf-footage-link',
+              onClick: onToggleManual,
+            }, manualOpen ? '收起选择' : '手动选画面'))),
+        h('div', { className: 'rf-episode-meta' },
+          h(Chip, { tone: 'blue' }, `来源 ${view.experiments.length} 道题`),
+          h(Chip, { tone: view.modelCount ? 'blue' : null }, modelText),
+          h(Chip, { tone: view.linkedVideos ? 'green' : null }, videoText),
+          h(Chip, { tone: view.pending ? 'orange' : view.pending === 0 ? 'green' : null }, pendingText),
+          view.runCount
+            ? h(Chip, null, `${view.runCount} 个模型轮次`)
+            : h(Chip, { tone: 'orange' }, '模型轮次未提供'),
+          view.failed ? h(Chip, { tone: 'red' }, `失败 ${view.failed}`) : null,
+          view.cancelled ? h(Chip, { tone: 'orange' }, `取消 ${view.cancelled}`) : null),
+        notes.length
+          ? h('ul', { className: 'rf-check-list' }, notes.map((note, index) => h('li', { key: index, className: 'rf-check', 'data-status': 'warn' },
+            h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+            h('div', null, h('span', null, note)))))
+          : null,
+        h('details', { className: 'rf-advanced', 'data-multi-evidence-details': 'true' },
+          h('summary', null, '逐题核对：模型、失败/取消、原始回答、首轮与累计、视频文件、缺项'),
+          h('div', { style: { display: 'grid', gap: 10 } }, view.experiments.map((exp, index) => h('article', {
+            key: exp.key,
+            className: 'rf-card',
+            style: { background: 'var(--lwb-page)' },
+          },
+          h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+            h('div', { style: { minWidth: 0 } },
+              h('b', null, `${index + 1}. ${exp.title}`),
+              h('p', { className: 'rf-muted' }, exp.prompt || (exp.question ? '题目没有描述。' : '题目未提供。'))),
+            h('div', { className: 'rf-actions' },
+              h(Chip, { tone: exp.runs.length ? 'blue' : 'orange' }, `${exp.runs.length} 个模型轮次`),
+              exp.missing.length
+                ? h(Chip, { tone: 'orange' }, `缺 ${exp.missing.length} 项`)
+                : h(Chip, { tone: 'green' }, '题面齐全'))),
+          exp.missing.length ? h('p', { className: 'rf-muted' }, `本题缺项：${exp.missing.join('、')}`) : null,
+          exp.runs.length === 0 ? h('p', { className: 'rf-error' }, '没有提供这一题的模型轮次。') : null,
+          exp.runs.map((run) => h('div', {
+            key: run.key,
+            className: 'rf-check',
+            'data-status': run.status.kind === 'failed' ? 'error' : run.status.kind === 'cancelled' || run.missing.length ? 'warn' : 'ok',
+          },
+          h('i', { className: 'rf-dot', 'aria-hidden': 'true' }),
+          h('div', { style: { display: 'grid', gap: 7, minWidth: 0 } },
+            h('div', { className: 'rf-actions' },
+              h('b', null, run.model.label),
+              h(Chip, { tone: run.status.tone }, run.status.label),
+              run.id ? h('code', null, `轮次 ${run.id}`) : null),
+            h('div', { className: 'rf-split' },
+              h('div', null, h('b', null, '首轮'), h('p', { className: 'rf-muted' }, run.firstText || '未提供')),
+              h('div', null, h('b', null, '累计'), h('p', { className: 'rf-muted' }, run.cumulativeText || '未提供'))),
+            h('div', null,
+              h('b', null, '原始回答'),
+              h('div', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.6 } }, run.answer)),
+            h('div', null,
+              h('b', null, '视频素材'),
+              run.media.length
+                ? h('div', { className: 'rf-actions', style: { marginTop: 4 } }, run.media.map((item, mediaIndex) => h(Chip, {
+                  key: mediaIndex,
+                  tone: item.linked ? (item.manual ? 'blue' : 'green') : 'orange',
+                }, item.manual
+                  ? (item.linked ? `手动参考 ${item.label}` : `${item.label} · 手动参考（${item.problem || '待核对'}）`)
+                  : (item.assetKnown
+                    ? (item.linked ? `已关联视频 ${item.label}` : `${item.label} · ${item.problem || '素材未找到'}`)
+                    : `视频 ${item.label} · 关联待核对`))))
+                : h('p', { className: 'rf-muted' }, view.mediaProvided ? '待补画面' : '视频关联未提供')),
+            run.artifacts.length
+              ? h('p', { className: 'rf-muted' }, `任务产物 ${run.artifacts.length} 个（不视为录屏）：${run.artifacts.join('、')}`)
+              : null,
+            h('div', { className: 'rf-actions' },
+              h('span', { className: 'rf-muted' }, '缺项'),
+              run.missing.length
+                ? run.missing.map((item, missingIndex) => h('span', { key: missingIndex, className: 'rf-chip', 'data-tone': 'orange' }, item))
+                : h('span', { className: 'rf-chip', 'data-tone': 'green' }, '无'))))))))),
+        h('p', { className: 'rf-muted' }, '只有你勾选并登记的视频会作为本期素材；手动选的画面只作参考；任务产物不会自动当作录屏，未提供的统计也不会按 0 推断。'));
+    }
+
+    /**
+     * "补画面" for a multi-question episode: pick a question, one of its model
+     * runs and a video that already belongs to this episode. The browser sends
+     * only the three ids; the gateway re-reads and verifies the asset on disk.
+     */
+    function FootageLinkPanel({ view, detail, busy, onLink, onUnlink }) {
+      const [taskId, setTaskId] = React.useState('');
+      const [runId, setRunId] = React.useState('');
+      const [alias, setAlias] = React.useState('');
+      const footage = footageLinkView(detail, view);
+      if (!footage) return null;
+      const question = footage.questions.find((item) => item.id === taskId) || null;
+      const runs = question ? question.runs : [];
+      const linkable = footage.mediaProvided && footage.assetsKnown
+        && Boolean(question) && runs.some((run) => run.id === runId)
+        && footage.videos.some((video) => video.alias === alias);
+      const alreadyManual = footage.manualLinks.some((item) => (
+        item.taskId === taskId && item.runId === runId && item.alias === alias
+      ));
+      const chooseQuestion = (value) => {
+        setTaskId(value);
+        const next = footage.questions.find((item) => item.id === value);
+        setRunId(next && next.runs.length === 1 ? next.runs[0].id : '');
+      };
+      return h('section', { className: 'rf-card', id: 'rf-footage-link', 'data-footage-link': 'true' },
+        h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
+          h('div', { style: { minWidth: 0 } },
+            h('h2', null, '补画面 · 选题目与视频'),
+            h('p', { className: 'rf-muted' }, '选哪道题，哪个模型，用哪段视频。补一条参考画面；撤销只移除这条记录，不删除视频文件。')),
+          h(Chip, { tone: footage.manualLinks.length ? 'blue' : null }, `已选画面 ${footage.manualLinks.length}`)),
+        !footage.mediaProvided
+          ? h('p', { className: 'rf-error' }, '这批题目还没有视频清单，暂时不能选画面。')
+          : null,
+        footage.mediaProvided && !footage.assetsKnown
+          ? h('p', { className: 'rf-muted' }, '还没有可用的本期视频。')
+          : null,
+        footage.mediaProvided && footage.assetsKnown && footage.videos.length === 0
+          ? h('p', { className: 'rf-muted' }, '本期还没有可用的视频。先在素材页上传或录屏，再来选画面。')
+          : null,
+        footage.mediaProvided && footage.questions.length === 0
+          ? h('p', { className: 'rf-muted' }, '这批题目里没有可选的模型轮次。')
+          : null,
+        h('div', { className: 'rf-rec-form' },
+          h('div', { className: 'rf-field' },
+            h('label', null, '选哪道题'),
+            h('select', {
+              className: 'rf-select',
+              'data-footage-task': 'true',
+              value: taskId,
+              disabled: busy || footage.questions.length === 0,
+              onChange: (event) => chooseQuestion(event.target.value),
+            },
+            h('option', { value: '' }, '选择题目'),
+            footage.questions.map((exp) => h('option', {
+              key: exp.id,
+              value: exp.id,
+              disabled: exp.runs.length === 0,
+            }, exp.runs.length === 0 ? `${exp.title}（没有模型轮次）` : exp.title)))),
+          h('div', { className: 'rf-field' },
+            h('label', null, '哪个模型'),
+            h('select', {
+              className: 'rf-select',
+              'data-footage-run': 'true',
+              value: runId,
+              disabled: busy || !question || runs.length === 0,
+              onChange: (event) => setRunId(event.target.value),
+            },
+            h('option', { value: '' }, '选择模型轮次'),
+            runs.map((run) => h('option', { key: run.id, value: run.id },
+              `${run.label} · ${run.status}${run.mediaCount ? ` · 已有 ${run.mediaCount} 条` : ''}`)))),
+          h('div', { className: 'rf-field' },
+            h('label', null, '用哪段视频'),
+            h('select', {
+              className: 'rf-select',
+              'data-footage-alias': 'true',
+              value: alias,
+              disabled: busy || footage.videos.length === 0,
+              onChange: (event) => setAlias(event.target.value),
+            },
+            h('option', { value: '' }, '选择本期视频'),
+            footage.videos.map((video) => h('option', { key: video.alias, value: video.alias, title: `文件：${video.file} · 别名：${video.alias}` },
+              `${video.title} · ${video.file}`))))),
+        h('div', { className: 'rf-actions' },
+          h('button', {
+            className: 'rf-button',
+            type: 'button',
+            'data-primary': 'true',
+            'data-footage-link-submit': 'true',
+            disabled: busy || !linkable || alreadyManual,
+            onClick: () => onLink(taskId, runId, alias),
+          }, alreadyManual ? '已补上这段画面' : busy ? '保存中…' : '用这段视频补画面'),
+          h('span', { className: 'rf-muted' }, '只新增一条记录，不改动视频文件。')),
+        footage.manualLinks.length
+          ? h('div', { 'data-footage-manual-list': 'true', style: { display: 'grid', gap: 8 } },
+            h('h3', null, `已选画面 · ${footage.manualLinks.length}`),
+            footage.manualLinks.map((item, index) => h('div', {
+              key: `${item.taskId}-${item.runId}-${item.alias}-${index}`,
+              className: 'rf-row',
+              'data-footage-manual-item': `${item.taskId}/${item.runId}/${item.alias}`,
+              style: { gridTemplateColumns: 'minmax(0,1fr) auto' },
+            },
+            h('div', { style: { minWidth: 0 } },
+              h('p', null, `${item.title} · ${item.model} · ${item.videoLabel}`),
+              h('p', { className: 'rf-row-sub' }, `手动参考${item.file ? ` · ${item.file}` : ''}${item.alias ? ` · 别名 ${item.alias}` : ''}`)),
+            h('button', {
+              className: 'rf-button',
+              type: 'button',
+              disabled: busy,
+              onClick: () => onUnlink(item.taskId, item.runId, item.alias),
+            }, '撤销关联'))))
+          : null);
+    }
+
     function RecordingPanel({ recordings, env, run, busy, onRecord, onCancel }) {
       const [url, setUrl] = React.useState('');
       const [seconds, setSeconds] = React.useState((env && env.defaultSeconds) || 8);
@@ -400,7 +994,7 @@ window.__ModuleLoader__.load({
         if (last && last.captured) phaseText += ` · 已抓 ${last.captured} 帧`;
         else if (last && last.frame) phaseText += ` · ${last.frame}/${last.total} 帧`;
       }
-      return h('div', { className: 'rf-card', 'data-recording-panel': 'true' },
+      return h('div', { className: 'rf-card', 'data-recording-panel': 'true', id: 'rf-evidence-recording' },
         h('div', { className: 'rf-actions', style: { justifyContent: 'space-between' } },
           h('div', null,
             h('h3', null, '自动录屏（本机页面）'),
@@ -1001,6 +1595,9 @@ window.__ModuleLoader__.load({
       const [voiceAccount, setVoiceAccount] = React.useState(null);
       const [advanced, setAdvanced] = React.useState(false);
       const [recordingEnv, setRecordingEnv] = React.useState(null);
+      // The manual question/model/video picker stays folded until asked for: it
+      // must not push the writing editor off the first screen.
+      const [footageOpen, setFootageOpen] = React.useState(false);
 
       React.useEffect(() => {
         api('voiceAccount').then(setVoiceAccount).catch(() => {});
@@ -1055,6 +1652,7 @@ window.__ModuleLoader__.load({
         setSemanticMode('');
         setSemanticError('');
         setAdvanced(false);
+        setFootageOpen(false);
         setStage('storyboard');
         load(episodeId)
           .catch((cause) => { if (alive) setError(cause.message); })
@@ -1448,6 +2046,68 @@ window.__ModuleLoader__.load({
         }
       };
 
+      // The evidence card is a shortcut into this episode's own media tab.
+      // Recording and upload stay in the existing panel; nothing new writes paths.
+      const focusEvidenceMedia = () => {
+        setAdvanced(true);
+        setStage('evidence');
+        setNotice('已打开本期素材与录屏：可上传视频，或用「自动录屏」补上待补画面。');
+        if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+          window.setTimeout(() => {
+            if (typeof document === 'undefined') return;
+            const node = document.getElementById('rf-evidence-recording');
+            if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          }, 0);
+        }
+      };
+
+      // Manual footage links only name existing ids. The gateway re-reads this
+      // episode's assets, verifies the file/hash and saves under the same
+      // revision guard; a refresh then re-counts pending runs from real data.
+      const linkEpisodeFootage = async (taskId, runId, alias) => {
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+          await api('linkFootage', {
+            id: episodeId,
+            taskId,
+            runId,
+            alias,
+            expectedRevision: detail.episode.revision,
+          });
+          await load(episodeId);
+          setNotice('已补上参考画面；待补画面已按当前证据重算。');
+        } catch (cause) {
+          if (/已在别处修改/u.test(cause.message)) await load(episodeId).catch(() => {});
+          setError(cause.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const unlinkEpisodeFootage = async (taskId, runId, alias) => {
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+          await api('unlinkFootage', {
+            id: episodeId,
+            taskId,
+            runId,
+            alias,
+            expectedRevision: detail.episode.revision,
+          });
+          await load(episodeId);
+          setNotice('已撤销这条参考画面；视频文件和其他记录未改动。');
+        } catch (cause) {
+          if (/已在别处修改/u.test(cause.message)) await load(episodeId).catch(() => {});
+          setError(cause.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
       const previewChapter = async (target) => {
         setError('');
         setPreviewImage(null);
@@ -1481,6 +2141,7 @@ window.__ModuleLoader__.load({
           error ? h('p', { className: 'rf-error' }, error) : null);
       }
 
+      const evidenceView = multiEvidenceView(detail);
       const stages = plan.stages.map((item) => {
         if (item.id === 'voice') {
           return {
@@ -1632,6 +2293,19 @@ window.__ModuleLoader__.load({
             h('button', { className: 'rf-button', type: 'button', onClick: () => setShowMeta((value) => !value) }, '设置'))),
         error ? h('p', { className: 'rf-error', role: 'alert' }, error) : null,
         notice ? h('p', { className: 'rf-notice' }, notice) : null,
+        evidenceView ? h(MultiEvidencePanel, {
+          view: evidenceView,
+          onFillMissing: focusEvidenceMedia,
+          manualOpen: footageOpen,
+          onToggleManual: () => setFootageOpen((value) => !value),
+        }) : null,
+        evidenceView && footageOpen ? h(FootageLinkPanel, {
+          view: evidenceView,
+          detail,
+          busy,
+          onLink: linkEpisodeFootage,
+          onUnlink: unlinkEpisodeFootage,
+        }) : null,
         deliverable && props.StudioNext ? h(props.StudioNext, {
           item: {
             from: 'review-film', id: detail.episode.id, version: detail.episode.revision, type: 'video',
