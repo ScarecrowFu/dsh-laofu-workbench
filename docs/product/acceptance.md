@@ -580,3 +580,12 @@
 **回归**　Node 24.22.3、本机 Chrome。`npm test` 退出 0：`check-syntax: 584 files OK`；宿主 618 项 + 能力包 1,900 项 = **2,518 项通过，零失败零跳过**。`npm run test:integration` 退出 0。新增 `client-script-leave-guard.test.mjs` 4 项；`client-work-item.test.mjs` 的 ScriptPage 签名断言同步。见 `round10/full/test.log`、`round10/full/int.log`。
 
 **未验**　auto-publish 账号页、复盘、测评等其它表单仍未接离页保护；刷新/关闭尚未在自动化中真正关窗；种子样包 `0.1.9-test.2026121805` 早于本轮，不含这次改动。
+
+## 2026-12-18 深夜 · 第十一轮最终种子包（覆盖第一至十轮）
+
+起点 `7fbc651`（第十轮文档提交，产品代码 `cc2c5db`）。隔离重建 Apple Silicon community 样包：
+
+- `.tooling/lead/round11/build/LaoFuWorkbench.app`：`0.1.9-test.2026121806`，`build.json.id=681b67f8d5129acf68d9dc0b`，约 1.5G。848 个源码文件 `missing=0 / extra=0 / changed=0`，`build-fingerprint.json` `pass=true`，打包验收通过，`codesign --verify --deep --strict` 通过（ad-hoc unsigned）。见 `round11/build.log`、`round11/build-result.md`。
+- 种子入口 `.tooling/artifacts/.../LaoFuWorkbench.app` 切到 1806；1805 备份在 `.tooling/lead/seed4-backup-2026121805/`（此前 1804 → `seed3-backup-2026121804/`，1802 → `seed2-backup-2026121802/`）。种子数据根仍不存在，无旧数据迁移。
+- 全新临时 HOME / 产品根 / 用户数据下再次通过实机 CDP 烟雾 9/9（空白工作室→保存 1 条作品→刷新保留→场景能力包）与重启后 3/3（恢复上次页→导航回工作室→作品仍在）；0 pageerror、无外联。见 `round11/desktopqa/`。
+- 本轮未新增产品代码。未验项同前：原生文件/目录选择器、完整生产、中断恢复、窄屏键盘、并行渲染波动、人工用时对照；真实长录屏/配音/投稿与付费未验。
