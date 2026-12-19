@@ -1,5 +1,11 @@
 # LWB 2.0 · 新会话交接
 
+## 2026-12-19 上午 · 合并 feat/lwb-2.0 到 main
+
+按用户要求，主工作树 `/Users/alanfu/Documents/projects/lwbProjects/dsh-laofu-workbench` 的 `main` 从 `414210f` 快进到 `a73fe55`（与 `feat/lwb-2.0` 相同，198 个提交，无冲突、无 merge commit）。`git diff main feat/lwb-2.0` 为空；未推送 `origin`（`main` 领先 `origin/main` 219 个提交）。合并前 main 干净，回退锚点是 `414210f`。
+
+主工作树的忽略运行时也同步到合并后的源码：`.tooling/artifacts/.../LaoFuWorkbench.app` 换成 1806（旧 `0.1.9-test.1` 备份在 `.tooling/lead/seed-main-before-merge/`）；`node_modules` 换成合并树的版本（旧目录备份 `.tooling/lead/node_modules-main-before-merge`），补上 3 个能力包依赖并重跑 `prepare:packs`；`check-syntax: 584 files OK`、4 个定向测试 20 项通过。原 `feat/lwb-2.0` worktree 与其中正在运行的 1806 种子窗口保持不变。
+
 ## 2026-12-18 23:30 · 第十一轮最终种子包与种子试用入口
 
 **从这里接续。** 起点 `7fbc651`。本轮没有改产品代码：隔离构建 `0.1.9-test.2026121806`（build `681b67f8d5129acf68d9dc0b`，848 源码文件匹配，打包验收与 ad-hoc 签名通过），种子入口切到 1806（1805 备份 `.tooling/lead/seed4-backup-2026121805/`）；在全新临时环境再次通过 CDP 实机烟雾 9/9 + 重启后 3/3。**1806 是第一个覆盖第一至十轮全部改动的种子样包**。详见[验收末节](acceptance.md)、[台账顶部](status.md)。
